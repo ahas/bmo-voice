@@ -610,11 +610,11 @@ The archive (its `docs/api.md`, 「Attachments」), called by the command alone,
   its entries ask for allowed (`docs/deploy.md`).
 - **`voice/servers`** asks for `room.tools`, is read-only and takes no arguments. **`voice/generate`** asks for
   `room.tools` and takes `voiceName`, `text`, and optionally `emotion`, `language` and the absolute `path` to
-  write; its manual, `tools/servers/generate.md`, placed beside the manifest, says that it is a sound that is not
-  the caller speaking and how its file is sent into a room. **`worker/voice_sound`** asks for
-  `room.send`, takes a `synthesisId`, the `key` the synthesis was taken in under and the absolute `path` to write,
-  and answers the path with the bytes written. The tool host keeps no clock on any call, which ends when the
-  engine has answered. The executable speaks the tool host's call protocol 1 itself: one request on standard
+  write. **`worker/voice_sound`** asks for `room.send`, takes a `synthesisId`, the `key` the synthesis was taken
+  in under and the absolute `path` to write, and answers the path with the bytes written. Each entry names a
+  manual placed beside the manifest (`servers.md`, `generate.md`, `voice_sound.md`): its arguments, its answer and
+  each refusal with what to do next; `generate.md` also says that the sound is not the caller speaking and how its
+  file is sent into a room. The tool host keeps no clock on any call, which ends when the engine has answered. The executable speaks the tool host's call protocol 1 itself: one request on standard
   input, one tool result of text on standard output.
 - **What `voice/servers` answers:** every page of `GET /voice-servers`, called through the engine's own client, as
   one line a voice server in the node list's order, with its node's name, its `state` and the voices it holds

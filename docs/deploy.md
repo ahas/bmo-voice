@@ -14,8 +14,8 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   from. The screen is generated in Korean, from the Korean one of the packs this repository holds,
   `studio/client/i18n/locales/ko.yaml`.
 - **The hosted tool:** before the flip, the release's `voice-servers-tool`, the manifest and its entries' schemas
-  of `tools/servers/` are copied into its `.placed/` and put into the tool host's registry for this service with
-  `room.tools` and `room.send` allowed (`docs/boundary-api.md`, 「The hosted tool」). The tool host reads the
+  and manuals of `tools/servers/` are copied into its `.placed/` and put into the tool host's registry for this
+  service with `room.tools` and `room.send` allowed (`docs/boundary-api.md`, 「The hosted tool」). The tool host reads the
   registry's copy, so a session sees the new tool with no restart.
 - **The units:** the files under `deploy/`, each kept as a user unit by the testbed and marked for it:
   `bmo-voice.service`, the voice service, the one whose health the deployment waits on; and

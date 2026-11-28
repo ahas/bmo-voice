@@ -1,84 +1,90 @@
 ---
 name: bmo-voice
-description: How a chat agent's own voice, another voice and a written sound are made with the hosted voice tools, and how the bmo-voice MCP tools speak a text in a trained voice, transcribe spoken files, read a text into a script for the ear and list the voices, with the arguments each takes and what each error means.
+description: How the hosted voice tools make your own voice, another voice and a written sound file, and how the bmo-voice MCP tools speak a text, transcribe spoken files, read a text into a script and list the voices, with each tool's arguments and each refusal's next step.
 ---
 
 # bmo-voice
 
-The voice engine keeps trained voices and speaks text in them on the voice servers of the nodes it is
-configured with. A synthesis is answered at once; the sound follows, and the member says when it is done.
+The voice engine keeps trained voices and speaks text in them on the voice nodes' servers. A synthesis is
+answered at once; its sound follows, and the synthesis says when it is done.
 
-## Which tool makes which sound
+## Hosted tools
 
-- **Your own voice in the room you answer** is `bmo/speak`, the receiver's: called with no argument it says your
-  round's answer in the neutral voice, `--arg emotion=<a feeling>` only where the person asks for one, and the
-  answer goes out as a voice note in your voice. Write that answer as you would say it aloud.
+- **Your own voice in the room you answer** is the receiver's `bmo/speak`: `bmo use bmo/speak` says your round's
+  answer in the neutral voice, `bmo use bmo/speak --arg emotion=<a feeling>` only where the person asks for one.
+  Write that answer as you would say it aloud.
 - **A sound that is not you speaking** (another voice, words read in a voice that is not yours, a sample) is
-  `voice/generate`: `bmo use voice/generate --json '{"voiceName": "<voice>", "text": "<the words>"}'`, with
-  `emotion`, `language` or an absolute `path` where needed. It answers the file it wrote; send that file into the
-  room with `bmo/file` and no caption, your words about it in your answer. It is generated media, never you
-  speaking: your face does not move for it. A voice it does not know is refused with the voices it has.
-- **Which voices the nodes hold loaded** is `voice/servers`, with no arguments.
-- **A run that took a line in under its own key writes its sound** with `worker/voice_sound`:
-  `{"synthesisId": <id>, "key": "<its key>", "path": "<absolute path>"}`.
-- An answer marked `isError` is a refusal: read its words for what to do next.
+  `voice/generate`:
 
-The MCP tools below reach the engine directly, for a harness that holds the `bmo-voice` server.
+      bmo use voice/generate --json '{"voiceName": "<voice>", "text": "<the words>"}'
 
-## Speaking a line
+  Optional: `emotion`, `language` (`ko` or `en`) and an absolute `path`. It waits for the sound and answers the
+  file it wrote. Send that file into the room with `bmo/file` and no caption, your words about it in your answer.
+  It is generated media: your face does not move for it.
+- **The voice nodes and the voices each has loaded:** `bmo use voice/servers --json '{}'`.
+- **The sound of a line you took in under your own `key`**, written to a file:
 
-1. `voice_voices` lists the trained voices: each one's `name`, `language`, `checkpoint`, `engine`, `served` and
-   `emotions`. Choose a voice by its name, among those `served`; one that is not is refused `retired-voice`.
-2. `voice_synthesize` with `{ "voiceName": "<name>", "text": "<the words>", "emotion": "<one of its emotions>" }`.
-   `text` is the written words, what people read of the line. `spoken`, optional, is the words the voice says:
-   the same words as a reader of the line's language says them aloud, every foreign name, acronym, product and
-   model name in that language's letters, every number, date and unit in words, and no address, path, code or
-   markup. Write them with judgement and pass them, or leave them out and the engine derives them. `language`,
-   `ko` or `en`, is optional: left out, a line with more English words than Korean is said in English and any
-   other in Korean, and a line of neither in the voice's own. `emotion`, `style` and `seed` are optional. `key`, optional, is your own name for the line: asked again with
-   the same `key` while its synthesis has not failed, that synthesis answers instead of a new one. The answer is the synthesis: its `id` and its state, `waiting` or
-   `speaking`.
-3. `voice_synthesis` with `{ "synthesisId": <id> }` until the state is `done` or `failed`. A `done`
-   synthesis carries `durationMs` and its `spoken` words. One that has not ended says what it waits on in
-   `wait` (its words, its card or its node) and in the sentence `waitingOn`. Keep reading it while you wait for
-   it: one its caller has not read for two minutes fails as its caller gone. A `failed` one says why in
-   `failure`.
-4. The sound is the synthesis's `sound` route of the engine's API, `GET /syntheses/{synthesisId}/sound`, an
-   OGG/Opus answer that honours `Range`. The MCP server names no tool for the bytes; read them through the
-   engine's client or its address.
+      bmo use worker/voice_sound --json '{"synthesisId": <id>, "key": "<your key>", "path": "/absolute/path/line.ogg"}'
 
-A call naming no `key` makes a new synthesis each time, even of a text and a voice already asked for; one naming
-a `key` already asked answers that synthesis while it has not failed, so a retry never speaks the line twice. A voice that stands at no node's server answers `not-found` at `voice_synthesize`, and a synthesis
-that could not be spoken ends `failed`.
+  The synthesis must be `done` and taken in under that same `key`.
 
-## Taking spoken files down
+An answer with `isError: true` is a refusal and its text says why. Each tool's manual lists its refusals with
+what to do next.
 
-`voice_transcribe` with `{ "language": "ko", "files": ["/path/one.ogg", "/path/two.ogg"] }`. The files stand
-on the engine's own machine, as paths it can read. The answer is the transcription with its `id` and state;
-`voice_transcribe` answers at once with state `waiting`, so read it again with `voice_transcription` and
-`{ "transcriptionId": <id> }` until the state is `done` or `failed`, then its `text` is what was heard, one file's
-words to a line, in the order given.
+## MCP tools
 
-## Reading a text as it is to be said
+These reach the engine directly, for a harness that holds the `bmo-voice` MCP server.
 
-`voice_script` with `{ "text": "<the text>", "language": "ko" }` answers the `script`, the text as the
-engine's own reading rules make it speakable, and its `sentences` in order. It asks no model and touches no
-card.
+### Speaking a line
 
-## When a tool answers an error
+1. `voice_voices` lists the trained voices: each one's `name`, `language`, `checkpoint`, `engine`, `served`,
+   `emotions` and `changedAt`. Pick a voice whose `served` is true.
+2. `voice_synthesize` with `{"voiceName": "<name>", "text": "<the words>"}`.
+   - `voiceName` (required), `text` (required): the written words, what people read of the line.
+   - `spoken`: the words the voice says. Write every foreign name, acronym and product name in the line's
+     language's letters and every number, date and unit in words, with no address, path, code or markup; or
+     leave it out and the engine derives it.
+   - `language`: `ko` or `en`; default: English where more of the words are English than Korean, Korean for
+     any other mix, the voice's own language for a line of neither.
+   - `emotion`, `style`, `seed`: optional.
+   - `key`: your own name for the line. Asked again with a `key` whose synthesis has not failed, the engine
+     answers that same synthesis and speaks nothing new, so a retry never speaks the line twice. With a `key`
+     whose synthesis failed, or with no `key`, it takes in a new synthesis every time.
+   The answer is the synthesis: its `id` and `state`, `waiting` or `speaking`.
+3. `voice_synthesis` with `{"synthesisId": <id>}` until `state` is `done`, `failed` or `stopped`. A `done` one
+   has `durationMs` and its `spoken` words. One still running says what it waits on in `wait` and `waitingOn`.
+   Read it at least every two minutes: one its caller has not read for two minutes fails as its caller gone.
+   A `failed` one says why in `failure`.
+4. The MCP server has no tool for the sound itself. Write it to a file with `worker/voice_sound` (above), passing
+   the `key` you gave in step 2.
 
-A tool error's text is JSON: `status`, `code` and `error`, the engine's English sentence. Match on `code`:
+### Taking spoken files down
 
-- `not-found`: no voice, synthesis or transcription stands at the name or id.
-- `bad-request`: the arguments are not the shape the tool takes; the sentence names what is wrong.
-- `unknown-emotion`: the emotion is not one the voice offers; `voice_voices` lists them.
-- `unconverted-run`: the `spoken` given holds a word a voice cannot say as written; the sentence names the first
-  one. Write that word in the line's language and ask again.
-- `unreadable-source`: an encoding's wav is not a file the engine can read.
-- `unauthorized`: the token is missing or wrong.
-- `failed`: the engine failed; the sentence is the failure.
+`voice_transcribe` with `{"language": "ko", "files": ["/path/one.ogg", "/path/two.ogg"]}`. The paths must be
+readable on the engine's own machine. It answers at once with the transcription's `id` and state `waiting`.
+Read it with `voice_transcription` and `{"transcriptionId": <id>}` until `state` is `done` or `failed`; a
+`done` one has `text`, one file's words to a line, in the order given.
 
-An error with no `code` means the engine could not be reached at all.
+### Reading a text as it is to be said
 
-The routes behind each tool are stated in the engine's `docs/boundary-api.md` and `docs/openapi.json`,
-whose `x-tools` lists every tool's input and output.
+`voice_script` with `{"text": "<the text>", "language": "ko"}` answers `script`, the text made speakable by the
+engine's reading rules, and its `sentences` in order. It asks no model and uses no card.
+
+### MCP refusals
+
+A refusal's text is JSON with `status`, `code` and `error`, the engine's sentence. Match on `code`:
+
+| `code` | What to do |
+|---|---|
+| `not-found` | No voice, synthesis or transcription has that name or id. List the voices with `voice_voices`, or check the id the first answer gave. |
+| `retired-voice` | The voice is not served. Pick one whose `served` is true. |
+| `bad-request` | Fix the argument the sentence names and call again. |
+| `unknown-emotion` | Pick one of the voice's `emotions` from `voice_voices`, or leave `emotion` out. |
+| `unconverted-run` | Write the word the sentence names in the line's language in `spoken` and call again. |
+| `unreadable-source` | The file is not one the engine can read. Pass a readable sound file. |
+| `unauthorized` | The server's token is missing or wrong. Report it; do not read the token yourself. |
+| `failed` | The engine failed; act on the sentence, or report it. |
+
+JSON with `error` and no `code` means the engine could not be reached. Try once more; if it still fails, report
+that the voice service is down. A synthesis that could not be spoken ends with `state` `failed`: act on its
+`failure`, then ask again with a new `key` or none.

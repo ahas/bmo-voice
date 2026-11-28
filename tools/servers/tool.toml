@@ -13,8 +13,9 @@ run = ["voice-servers-tool"]
 namespace = "voice"
 name = "servers"
 title = "Voice servers"
-description = "Say which voice nodes stand in the voice node list, in its order: each node's name, whether its voice server answers (running) or not (absent), and the voices it holds loaded; then where a line is spoken now. Takes no arguments."
+description = "List the voice nodes, whether each voice server answers, and the voices each has loaded."
 input = "servers.json"
+manual = "servers.md"
 capabilities = ["room.tools"]
 
 [entry.hints]
@@ -26,7 +27,7 @@ read_only = true
 namespace = "voice"
 name = "generate"
 title = "Generate a voice"
-description = "Make a sound of any words in any served voice and write it to a file to play or attach, as OGG/Opus: written at path where one is given, else under the temporary folder, and the answer names the file. It is generated media, never you speaking in a room: it drives no face and plays nowhere by itself."
+description = "Make a sound of any words in a served voice and write it to an OGG/Opus file."
 input = "generate.json"
 manual = "generate.md"
 capabilities = ["room.tools"]
@@ -38,8 +39,9 @@ capabilities = ["room.tools"]
 namespace = "worker"
 name = "voice_sound"
 title = "Write a synthesis's sound"
-description = "Write a finished synthesis's sound to a file the caller names, for a line the caller took in under its own key: OGG/Opus, its folders made where they do not stand and a file there replaced."
+description = "Write the sound of your own finished synthesis to an OGG/Opus file."
 input = "voice_sound.json"
+manual = "voice_sound.md"
 capabilities = ["room.send"]
 
 [entry.hints]
