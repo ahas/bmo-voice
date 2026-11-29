@@ -41,6 +41,20 @@ repository = "bmo-chat"
 # The service, the unit command, the script studio's server and the hosted tool, into the release's bin/.
 binaries = ["voice-server", "bmo-voice", "script-studio", "voice-servers-tool"]
 
+# The node scripts' packages, laid on the building machine from the lock and copied into the release, where the
+# deployment's node step, the card adapter and the scripts run by hand run them.
+[[build.step]]
+id = "scripts-packages"
+dir = "scripts"
+command = "bun install --frozen-lockfile --production && release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)/scripts\" && mkdir -p \"$release\" && rm -rf \"$release/node_modules\" && cp -r node_modules \"$release/\""
+
+# The script studio's screen, generated in Korean on the building machine from its locked packages into the
+# release, where its server serves it from.
+[[build.step]]
+id = "studio-screen"
+dir = "studio/client"
+command = "bun install --frozen-lockfile && release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)/studio/client\" && mkdir -p \"$release\" && rm -rf \"$release/.output\" && BMO_VOICE_STUDIO_PACK=i18n/locales/ko.yaml BMO_VOICE_STUDIO_LANGUAGE=ko BMO_VOICE_STUDIO_OUTPUT_DIR=\"$release/.output\" bun run generate"
+
 # The voice's own deploy tree and the shared data root its settings and everything it keeps stand under
 # (docs/deploy.md).
 [deploy]
@@ -79,12 +93,6 @@ cp bin/voice-servers-tool tools/servers/tool.toml tools/servers/servers.json too
 bmo-pocket put tools/servers/.placed --placed --service voice --allow room.tools --allow room.send
 '''
 
-# The script studio's screen, generated into the release where its server serves it from.
-[[deploy.step]]
-id = "studio-screen"
-phase = "before-flip"
-command = "cd studio/client && BMO_VOICE_STUDIO_PACK=i18n/locales/ko.yaml BMO_VOICE_STUDIO_LANGUAGE=ko bun run generate"
-
 # Every voice node brought up to date once the service answers, pushing only where a node's stamp differs.
 [[deploy.step]]
 id = "voice-nodes"
@@ -114,3 +122,12 @@ brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 [ -x "$brain" ] || exit 0
 "$brain" holder withdraw voice
 '''
+
+# The release a person's machine runs, packed as an artifact (bmo-testbed's docs/artifacts.md): the binaries, the
+# node scripts with their packages and the tables, prompts and settings they read, the Python side under synth/,
+# the card declaration, the studio's generated screen and its tools, the harness plugin's skill, the placed tool
+# and the brain holder, with Bun to run the scripts.
+[artifact]
+keep = ["settings.toml", "scripts", "synth", "weights", "data", "prompts", "plugin", "studio/client/.output", "studio/lib", "studio/scripts", "studio/package.json"]
+drop = ["scripts/vendor", "tools/servers/src", "tools/servers/tests", "tools/servers/Cargo.toml"]
+runtimes = ["bun"]

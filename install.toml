@@ -7,12 +7,14 @@ install = 1
 restart = "systemctl --user restart bmo-voice-studio.service bmo-voice.service"
 
 [[needs]]
+build = true
 program = "cargo"
 what = "Builds the service, the unit command, the script studio's server and the hosted tool; the Rust toolchain from https://rustup.rs."
 
 [[needs]]
+build = true
 program = "bun"
-what = "Installs and runs the node scripts, the studio's tools and the studio's screen, and the card adapter the master runs; the Bun runtime from https://bun.sh."
+what = "Installs the node scripts' and the studio's packages and generates the studio's screen, and runs the node scripts and the card adapter where the release carries no Bun of its own; the Bun runtime from https://bun.sh."
 
 [[needs]]
 program = "uv"
@@ -162,7 +164,8 @@ PY
 '''
 
 # BMO's own trained voice, published at https://huggingface.co/ahas-io/bmo-voice, installed as the first and
-# current voice with its delivery clips beside it (docs/voice-plan.md, 「The voices」).
+# current voice with its delivery clips beside it (docs/voice-plan.md, 「The voices」), by the Bun the release carries
+# where it carries one.
 [[after]]
 id = "bmo-voice"
 run = '''
@@ -171,6 +174,7 @@ from="$(mktemp -d)"
 trap 'rm -rf "$from"' EXIT
 uvx --from huggingface_hub hf download ahas-io/bmo-voice --local-dir "$from" >/dev/null
 cd "$BMO_INSTALL_PREFIX/bmo-voice/deploy"
+PATH="$PWD/runtime/bun:$HOME/.bun/bin:$PATH"
 bun scripts/voice-install.ts --add bmo --checkpoint "$from"
 cp "$from"/reference*.wav "$BMO_DATA_DIR/voice/voices/bmo/"
 '''

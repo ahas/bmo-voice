@@ -1,10 +1,11 @@
 # The voice server as the card master places it: on every node its placement names, joining the reservation of
 # each, below every service that stands alone there, and sharing its card by its tier (the arbiter's
 # docs/placement.md, 「A service declares itself」; docs/voice-plan.md, 「The voice nodes」). The adapter runs from
-# this folder and is the node scripts' own (docs/layout.md).
+# this folder and is the node scripts' own (docs/layout.md), run by the Bun the release carries where it carries one
+# (an artifact's runtime/bun), else the account's own.
 service = "voice"
 card_mib = 11300
 priority = 40
 spread = "many"
 alone = false
-adapter = ["bun", "../scripts/voice-node.ts", "adapter"]
+adapter = ["/bin/sh", "-c", 'PATH="../runtime/bun:$HOME/.bun/bin:$PATH" exec bun ../scripts/voice-node.ts adapter "$@"', "voice-node"]
