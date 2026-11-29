@@ -148,13 +148,17 @@ done = '''"$HOME/bmo-voice/.venv/bin/python" -c 'import soundfile, torch, transf
 id = "base-weights"
 inputs = ["voice.huggingface-token"]
 run = '''
+# The newest Python of 3.11 or above standing, whose tomllib reads the declarations; Ubuntu 22.04's python3 is
+# older and its python3.11 stands beside it.
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 set -eu
-pin="$(python3 -c 'import tomllib; b = tomllib.load(open("synth/engine.toml", "rb"))["base"]; print(b["repository"], b["revision"])')"
+pin="$("$py" -c 'import tomllib; b = tomllib.load(open("synth/engine.toml", "rb"))["base"]; print(b["repository"], b["revision"])')"
 set -- $pin
 HF_TOKEN_PATH="$BMO_INPUT_VOICE_HUGGINGFACE_TOKEN" uvx --from huggingface_hub hf download "$1" --revision "$2" >/dev/null
 '''
 done = '''
-python3 - <<'PY'
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$py" - <<'PY'
 import os, sys, tomllib
 base = tomllib.load(open("synth/engine.toml", "rb"))["base"]
 hub = os.environ.get("HF_HUB_CACHE") or os.path.join(os.environ.get("HF_HOME") or os.path.expanduser("~/.cache/huggingface"), "hub")
@@ -186,7 +190,8 @@ done = 'test -f "$BMO_DATA_DIR/voice/voices/bmo/lora.pt" && test -f "$BMO_DATA_D
 id = "voice-node"
 inputs = ["voice.node-ssh", "voice.node-name"]
 run = """
-python3 - "$BMO_INPUT_VOICE_NODE_NAME" "$BMO_INPUT_VOICE_NODE_SSH" <<'PY'
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$py" - "$BMO_INPUT_VOICE_NODE_NAME" "$BMO_INPUT_VOICE_NODE_SSH" <<'PY'
 import json, os, sys, tomllib, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 node = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["node"]
@@ -199,7 +204,8 @@ urllib.request.urlopen(urllib.request.Request(node["address"] + "/nodes", data=b
 PY
 """
 done = """
-python3 - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
 import os, sys, tomllib, urllib.parse, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 node = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["node"]
@@ -217,7 +223,8 @@ PY
 id = "place-voice"
 inputs = ["voice.node-name"]
 run = """
-python3 - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
 import json, os, sys, time, tomllib, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 master = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["arbiter"]
@@ -241,7 +248,8 @@ if placement["state"] == "failed":
 PY
 """
 done = """
-python3 - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
 import json, os, sys, tomllib, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 master = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["arbiter"]
