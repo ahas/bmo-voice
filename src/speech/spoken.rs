@@ -3,8 +3,9 @@
 //! name table handed to it first, and the check holds the answer to what a voice can say. An answer that fails is
 //! asked again, as is every refusal and every silence on the way and every slot the pool holds back — a held slot
 //! tells what holds it, and one held past its try's span fails that try — each wait longer than the one before,
-//! until the policy's count of tries is spent; the readings the model chose for names the table did not hold are
-//! written into it.
+//! until the policy's count of tries is spent. A road that refuses the very same cause on try after try is given up
+//! on as soon as that count of repeats is spent, its own count standing under the tries. The readings the model
+//! chose for names the table did not hold are written into it.
 
 use std::time::Duration;
 
@@ -52,10 +53,49 @@ struct Chosen {
 
 // Why one try gave no spoken words.
 enum Missed {
-  // The derivation's road failed on the way: agency refused or did not answer, or no agency is named.
-  Road(String),
+  // The road would not carry the try: it answered and refused, its turn ended with no answer, or no agency is named.
+  // The road answered, so its own words say whether the next try would go any differently.
+  Stopped(String),
+  // The try is waited on: agency answered nothing at all, or the pool's line has not let the slot in. What holds it
+  // may say nothing new while it holds, and the pacing's count of tries is what bounds the wait.
+  Waiting(String),
   // The model answered, and its answer did not read or failed the check.
   Answer(String),
+}
+
+impl Missed {
+  // The cause a repeat is counted on: what the road itself said, where asking it again asks a road that has already
+  // refused this work. `None` where the try is only being waited on, or where it is the model's answer that did not
+  // stand.
+  fn refused_cause(&self) -> Option<&str> {
+    match self {
+      Self::Stopped(why) => Some(why),
+      Self::Waiting(_) | Self::Answer(_) => None,
+    }
+  }
+
+  /// How a try that met `why` from agency on its way failed: a wait where agency answered nothing at all, and the
+  /// road's own refusal `said` wherever it answered.
+  fn on_the_way(why: &UnitError, said: impl Into<String>) -> Self {
+    match answered_nothing(why) {
+      true => Self::Waiting(said.into()),
+      false => Self::Stopped(said.into()),
+    }
+  }
+}
+
+// Whether `why` is agency answering nothing at all: it could not be reached, or a gateway carried nothing. Such a
+// try reached no road, so nothing about the road is settled and the try is waited on wherever on the way it met it;
+// the same answers are what a slot waiting in the line is asked again about (`admitted`).
+fn answered_nothing(why: &UnitError) -> bool {
+  matches!(
+    why,
+    UnitError::Unreached { .. }
+      | UnitError::Refused {
+        status: 502 | 503,
+        ..
+      }
+  )
 }
 
 impl Language {
@@ -70,7 +110,8 @@ impl Language {
 
 /// How the tries of one line's derivation are paced (`docs/boundary-api.md`, 「The clocks」): the span of the first
 /// try, doubled after each one after it up to the longest, which is both how long that try may wait in the pool's
-/// line for a slot and the wait after it once it has failed, and how many tries fail before the line does.
+/// line for a slot and the wait after it once it has failed, how many tries fail before the line does, and how many
+/// tries running the road's own same refusal is asked again before the line is given up on.
 #[derive(Clone, Copy, Debug)]
 pub struct Pacing {
   /// The wait after the first try that failed.
@@ -79,6 +120,8 @@ pub struct Pacing {
   pub longest_wait: Duration,
   /// How many tries fail before the line does.
   pub tries: u32,
+  /// How many tries running the same refusal of the road gives the line up before its tries are spent.
+  pub same_cause_tries: u32,
   /// How often the pool is asked again whether a waiting slot has its turn.
   pub ask_again: Duration,
 }
@@ -93,8 +136,8 @@ impl Pacing {
 }
 
 /// The spoken words of `text` said in `language`, asked until they stand on slots asked for `asker`, or why the last
-/// try failed once the pacing's tries are spent; `told` is handed an English sentence each time how the derivation
-/// stands changes.
+/// try failed: once the pacing's tries are spent, or once the road has refused one cause on `same_cause_tries` tries
+/// running; `told` is handed an English sentence each time how the derivation stands changes.
 pub async fn derived(
   context: &Context,
   id: i64,
@@ -107,6 +150,7 @@ pub async fn derived(
   let drawn = rand::random::<u32>();
   let mut failed: Option<Finding> = None;
   let mut held: Option<Held> = None;
+  let mut refused = Refused::default();
   let mut tried = 0;
 
   loop {
@@ -115,7 +159,7 @@ pub async fn derived(
 
     let missed = match context.units.agency.as_ref() {
       None => {
-        Missed::Road("no agency is named in the settings, so no spoken words can be derived".to_owned())
+        Missed::Stopped("no agency is named in the settings, so no spoken words can be derived".to_owned())
       }
       Some(agency) => {
         let standing = match held.take() {
@@ -130,7 +174,7 @@ pub async fn derived(
         };
 
         match standing {
-          Err(why) => Missed::Road(why),
+          Err(missed) => missed,
           Ok(standing) => {
             let turn = Try {
               name: format!("voice-synthesis-{id}-spoken-{drawn:08x}-{tried}"),
@@ -156,19 +200,65 @@ pub async fn derived(
       }
     };
     let why = missed.to_string();
+    let running = refused.record(&missed);
 
     if tried >= pacing.tries {
-      if let (Some(agency), Some(standing)) = (context.units.agency.as_ref(), held.take()) {
-        release(agency, standing, "failed").await;
-      }
+      give_the_line_up(context, held.take()).await;
 
       return Err(format!("its spoken words did not stand after {tried} tries: {why}"));
+    }
+
+    // The road answered, and answered the same way as the tries before it: it has refused this line, and waiting
+    // out the rest of its tries asks it nothing new.
+    if running >= pacing.same_cause_tries {
+      give_the_line_up(context, held.take()).await;
+
+      return Err(format!(
+        "its spoken words did not stand after {tried} tries: {why}; the road refused the same cause on {running} \
+         tries running, so the rest of its tries were not asked"
+      ));
     }
 
     let wait = pacing.wait_after(tried);
 
     told(&format!("{why}; try {tried} of {}, asked again in {} s", pacing.tries, wait.as_secs()));
     context.clocks.until(context.clocks.now() + wait).await;
+  }
+}
+
+/// How many tries running the road has refused with the one sentence it last gave. Every other ending of a try —
+/// the road's different words, a wait, an answer of the model's — begins the count again from one.
+#[derive(Default)]
+struct Refused {
+  cause: Option<String>,
+  running: u32,
+}
+
+impl Refused {
+  /// What this try leaves: how many tries running the road has refused one cause, or nought where the try waited or
+  /// where it was the model's answer that did not stand.
+  fn record(&mut self, missed: &Missed) -> u32 {
+    let Some(cause) = missed.refused_cause() else {
+      *self = Self::default();
+
+      return 0;
+    };
+
+    let running = match &self.cause {
+      Some(last) if last == cause => self.running + 1,
+      _ => 1,
+    };
+    self.cause = Some(cause.to_owned());
+    self.running = running;
+
+    running
+  }
+}
+
+// A derivation given up on: everything its last try holds of agency given back.
+async fn give_the_line_up(context: &Context, standing: Option<Held>) {
+  if let (Some(agency), Some(standing)) = (context.units.agency.as_ref(), standing) {
+    release(agency, standing, "failed").await;
   }
 }
 
@@ -192,12 +282,12 @@ enum Came {
 // longer holds, or whose turn ended with no answer, given up.
 async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &Try<'_>) -> Came {
   match one_try(context, agency, &standing, turn).await {
-    // A turn that ended with no answer leaves a session nothing is read from: it is given up, and the next try
-    // stands a new one.
+    // A turn that ended with no answer leaves a session nothing is read from: the road refused to carry the try,
+    // its session is given up, and the next try stands a new one.
     Ok(Tried::Ended(how)) => {
       release(agency, standing, "failed").await;
 
-      Came::Missed(Missed::Road(how), None, None)
+      Came::Missed(Missed::Stopped(how), None, None)
     }
     Ok(Tried::Answered(answer)) => match answer {
       Ok(answer) => {
@@ -212,16 +302,17 @@ async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &T
       }
     },
     Err(why) => {
-      let missed = Missed::Road(format!("the turn did not answer: {why}"));
-
+      let missed = Missed::on_the_way(&why, format!("the turn did not answer: {why}"));
       // A slot or a session agency no longer holds is given up, and the next try stands a new one.
-      if matches!(
+      let gone = matches!(
         why,
         UnitError::Refused {
           status: 404 | 409 | 410,
           ..
         }
-      ) {
+      );
+
+      if gone {
         release(agency, standing, "failed").await;
 
         Came::Missed(missed, None, None)
@@ -235,7 +326,9 @@ async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &T
 impl std::fmt::Display for Missed {
   fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::Road(why) => write!(out, "the spoken words could not be derived: {why}"),
+      Self::Stopped(why) | Self::Waiting(why) => {
+        write!(out, "the spoken words could not be derived: {why}")
+      }
       Self::Answer(why) => write!(out, "the derived spoken words did not stand: {why}"),
     }
   }
@@ -421,7 +514,7 @@ async fn stand(
   pacing: Pacing,
   tried: u32,
   told: &mut (dyn FnMut(&str) + Send),
-) -> Result<Held, String> {
+) -> Result<Held, Missed> {
   let spoken = &context.settings.spoken;
   let owner = owner(id);
   let ask = SlotAsk {
@@ -433,14 +526,17 @@ async fn stand(
     provider: spoken.provider.clone(),
     model: spoken.model.clone(),
   };
-  let slot = agency.ask_slot(&ask).await.map_err(|why| format!("no slot was given: {why}"))?;
+  let slot = agency
+    .ask_slot(&ask)
+    .await
+    .map_err(|why| Missed::on_the_way(&why, format!("no slot was given: {why}")))?;
   let token = slot.token.clone();
   let slot = match admitted(agency, &context.clocks, slot, pacing, tried, told).await {
     Ok(slot) => slot,
-    Err(why) => {
+    Err(missed) => {
       give_back(agency, &token, "cancelled: not let in", true).await;
 
-      return Err(why);
+      return Err(missed);
     }
   };
   let start = json!({
@@ -456,7 +552,7 @@ async fn stand(
     Err(why) => {
       give_back(agency, &slot.token, "cancelled: no session", true).await;
 
-      return Err(format!("no session was started: {why}"));
+      return Err(Missed::on_the_way(&why, format!("no session was started: {why}")));
     }
   };
 
@@ -552,9 +648,9 @@ async fn admitted(
   pacing: Pacing,
   tried: u32,
   told: &mut (dyn FnMut(&str) + Send),
-) -> Result<Slot, String> {
-  // A try may stand in the role's line for as long as the line waits after it, so the pacing's tries bound a road
-  // that cannot carry the work as surely as they bound an answer that will not stand.
+) -> Result<Slot, Missed> {
+  // A try may stand in the role's line for as long as the line waits after it, so the pacing's tries bound a wait
+  // for a slot as surely as they bound an answer that will not stand.
   let span = pacing.wait_after(tried);
   let due = clocks.now() + span;
   let mut said = String::new();
@@ -564,7 +660,10 @@ async fn admitted(
       let by = slot.ended_by.as_deref().unwrap_or("agency");
       let why = slot.outcome.as_deref().map(|outcome| format!(": {outcome}")).unwrap_or_default();
 
-      return Err(format!("slot {} was {} by {by} before it was let in{why}", slot.token, slot.state));
+      return Err(Missed::Stopped(format!(
+        "slot {} was {} by {by} before it was let in{why}",
+        slot.token, slot.state
+      )));
     }
 
     let held = held_for(agency, &slot.token).await;
@@ -577,21 +676,20 @@ async fn admitted(
 
     clocks.until(clocks.now() + pacing.ask_again).await;
 
-    // Agency not reached is asked again about the same slot, which keeps its place in the line.
+    // Agency answering nothing leaves the slot in its line and the try standing there; a refusal of the ask itself
+    // is the line's own answer, and the try is not waited on further.
     match agency.admit(&slot.token).await {
       Ok(now) => slot = now,
-      Err(
-        UnitError::Unreached { .. }
-        | UnitError::Refused {
-          status: 502 | 503, ..
-        },
-      ) => {}
-      Err(why) => return Err(why.to_string()),
+      Err(why) if answered_nothing(&why) => {}
+      Err(why) => return Err(Missed::Stopped(why.to_string())),
     }
 
     // A try's span is spent only once its line has been asked again and stands there still.
     if !slot.admitted() && clocks.now() >= due {
-      return Err(format!("the pool did not let it in within {} s: {said}", span.as_secs()));
+      return Err(Missed::Waiting(format!(
+        "the pool did not let it in within {} s: {said}",
+        span.as_secs()
+      )));
     }
   }
 

@@ -6,8 +6,10 @@
 //! without writing over a row that stands; with no agency named the line waits, saying so; a slot the pool holds
 //! back says what it is held for while the line waits, and one never let in ends the line naming that, its one
 //! slot to a try and each of them given back; every try goes out under a name of its own, and a line whose tries
-//! are spent fails saying why, its briefing carrying that why as its own; and a line stopped while its words are
-//! derived gives back what it holds of agency.
+//! are spent fails saying why, its briefing carrying that why as its own — but a road that refuses one cause on try
+//! after try ends the line on its repeats, where a slot the pool holds and an answer the check refuses are still
+//! asked every try; the request writes every sentence of its own in English whatever the line is in; and a line
+//! stopped while its words are derived gives back what it holds of agency.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +23,8 @@ use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
 use bmo_voice::script::reading::Language;
-use bmo_voice::script::unconverted::unconverted;
+use bmo_voice::script::unconverted::{found, unconverted};
+use bmo_voice::script::words::VOICE_SCRIPT;
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::spoken::{Pacing, testing};
 use bmo_voice::units::Units;
@@ -34,12 +37,27 @@ use super::scratch::{Scratch, address_of};
 
 const TOKEN: &str = "a-test-token";
 
+/// A Korean line carrying foreign words and a count, so its turn holds material in both languages.
+const KOREAN_LINE: &str = "오늘 receiver와 agency에 PR 두 개를 올렸어요.";
+
 /// A derivation's tries paced in milliseconds, three to a line and the pool asked again every two, so no test waits
-/// on the policy's seconds.
+/// on the policy's seconds. Its count of the same cause stands past its tries, so none of these lines is given up on
+/// before its tries are spent; [`GIVEN_UP`] paces that rule.
 const QUICK: Pacing = Pacing {
   first_wait: Duration::from_millis(40),
   longest_wait: Duration::from_millis(80),
   tries: 3,
+  same_cause_tries: 4,
+  ask_again: Duration::from_millis(2),
+};
+
+/// A derivation whose give-up stands inside its tries: a road that refuses the same cause twice running ends the
+/// line, while a line only being waited on still asks every one of its five tries.
+const GIVEN_UP: Pacing = Pacing {
+  first_wait: Duration::from_millis(40),
+  longest_wait: Duration::from_millis(80),
+  tries: 5,
+  same_cause_tries: 2,
   ask_again: Duration::from_millis(2),
 };
 
@@ -218,11 +236,7 @@ async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
       "English",
     ),
     ("오늘 백업이 끝났습니다.", "오늘 백업이 끝났습니다.", "Korean"),
-    (
-      "오늘 receiver와 agency에 PR 두 개를 올렸어요.",
-      "오늘 리시버와 에이전시에 피알 두 개를 올렸어요.",
-      "Korean",
-    ),
+    (KOREAN_LINE, "오늘 리시버와 에이전시에 피알 두 개를 올렸어요.", "Korean"),
   ];
 
   for (at, (written, said, language)) in lines.into_iter().enumerate() {
@@ -300,6 +314,43 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
     !english.contains("the way it sounds"),
     "the Korean examples stay out of an English turn: {english}"
   );
+}
+
+#[test]
+fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
+  // An answer that left the line as written is asked again naming its word, and that word is material too.
+  let failed = found(KOREAN_LINE, KOREAN_LINE, Language::Ko);
+
+  assert!(
+    failed.is_some(),
+    "an answer holding the written words as they stand does not stand: {failed:?}"
+  );
+
+  let prompt = testing::prompt(Language::Ko, &[], KOREAN_LINE, failed.as_ref());
+
+  // What the line carries is handed as material, never as an instruction: its own words, the agreed readings, the
+  // examples of runs written as they sound, and the word a last answer failed on.
+  let mut material: Vec<String> = KOREAN_LINE.split_whitespace().map(str::to_owned).collect();
+  material.push(KOREAN_LINE.to_owned());
+  material.extend(VOICE_SCRIPT.spoken.sounded.iter().flatten().cloned());
+
+  let its_own = prompt
+    .lines()
+    .filter(|row| !row.trim().is_empty())
+    .filter(|row| !material.iter().any(|piece| !piece.is_empty() && row.contains(piece.as_str())))
+    .filter(|row| !row.is_ascii())
+    .collect::<Vec<_>>();
+
+  assert!(
+    its_own.is_empty(),
+    "every sentence the request writes itself is English: {its_own:?}\n{prompt}"
+  );
+
+  // An English line's request is English throughout, its examples of Korean runs standing out of it.
+  let english_agreed = [("BMO".to_owned(), "Bee Em Oh".to_owned())];
+  let english = testing::prompt(Language::En, &english_agreed, "The backup finished at 12%.", None);
+
+  assert!(english.is_ascii(), "an English turn hands nothing in another language: {english}");
 }
 
 #[tokio::test]
@@ -893,6 +944,116 @@ async fn a_line_whose_tries_are_spent_fails_saying_why_each_try_under_a_name_of_
   assert_eq!(given_back.len(), 1, "the slot is given back once: {given_back:?}");
   assert_eq!(given_back[0]["outcome"], "failed", "{given_back:?}");
   assert_eq!(*asked.ended.lock().unwrap(), ["transliterator@run:1"], "and its session ended");
+}
+
+#[tokio::test]
+async fn a_road_that_refuses_one_cause_on_try_after_try_ends_the_line_without_asking_its_rest() {
+  let scratch = Scratch::new().await;
+  let asked = Arc::new(Asked::default());
+
+  *asked.answers.lock().unwrap() =
+    vec![format!("{ENDED}the credit of the account is spent"); GIVEN_UP.tries as usize];
+
+  let engine = router(served(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await), GIVEN_UP).await);
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "{made}");
+
+  let id = made["id"].as_i64().expect("an id");
+  let read = read_until(&engine, id, |read| read["state"] == "failed").await;
+  let failure = read["failure"].as_str().unwrap_or_default();
+
+  assert!(
+    failure.contains(&format!("did not stand after {} tries", GIVEN_UP.same_cause_tries)),
+    "the line ends on the repeats, not on its tries: {read}"
+  );
+  assert!(failure.contains("the credit of the account is spent"), "{failure}");
+  assert!(
+    failure.contains("the same cause on 2 tries running") && failure.contains("were not asked"),
+    "the failure says why the rest was not asked: {failure}"
+  );
+  assert_eq!(
+    asked.prompts.lock().unwrap().len(),
+    GIVEN_UP.same_cause_tries as usize,
+    "the road's third refusal is never asked"
+  );
+
+  let given_back = asked.given_back.lock().unwrap().clone();
+
+  assert_eq!(given_back.len(), 2, "each try's slot is given back: {given_back:?}");
+  assert!(
+    given_back.iter().all(|given| given["outcome"] == "failed"),
+    "and each as a failure: {given_back:?}"
+  );
+}
+
+#[tokio::test]
+async fn a_slot_the_pool_holds_back_is_asked_every_try_though_it_holds_it_for_the_same_words() {
+  let scratch = Scratch::new().await;
+  let asked = Arc::new(Asked::default());
+
+  *asked.hold.lock().unwrap() = Some("claude-01 is at its limit until two oclock.".to_owned());
+
+  let engine = router(served(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await), GIVEN_UP).await);
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "{made}");
+
+  let id = made["id"].as_i64().expect("an id");
+  let read = read_until(&engine, id, |read| read["state"] == "failed").await;
+  let failure = read["failure"].as_str().unwrap_or_default();
+
+  assert!(
+    failure.contains(&format!("did not stand after {} tries", GIVEN_UP.tries)),
+    "a wait the pool says the same words about is waited out to the last try: {read}"
+  );
+  assert!(!failure.contains("same cause"), "{failure}");
+
+  let slots = asked.slots.lock().unwrap().clone();
+
+  assert_eq!(slots.len(), GIVEN_UP.tries as usize, "one slot is asked to a try: {slots:?}");
+}
+
+#[tokio::test]
+async fn an_answer_that_fails_the_same_check_is_asked_every_try_for_the_model_may_mend_it() {
+  let scratch = Scratch::new().await;
+  let asked = Arc::new(Asked::default());
+
+  *asked.answers.lock().unwrap() = vec!["no object".to_owned(); GIVEN_UP.tries as usize];
+
+  let engine = router(served(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await), GIVEN_UP).await);
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(json!({ "voiceName": "voice-a", "text": "the Nuxt model", "language": "ko" })),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "{made}");
+
+  let id = made["id"].as_i64().expect("an id");
+  let read = read_until(&engine, id, |read| read["state"] == "failed").await;
+  let failure = read["failure"].as_str().unwrap_or_default();
+
+  assert!(
+    failure.contains(&format!("did not stand after {} tries", GIVEN_UP.tries)),
+    "the model's own miss is not the road's refusal: {read}"
+  );
+  assert!(!failure.contains("same cause"), "{failure}");
+  assert_eq!(asked.prompts.lock().unwrap().len(), GIVEN_UP.tries as usize);
 }
 
 #[tokio::test]

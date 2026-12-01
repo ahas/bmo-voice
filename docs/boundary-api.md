@@ -158,7 +158,7 @@ Four clocks end a synthesis that nothing else would end. Their spans are the pol
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
 | the node's answer | `node_answer_seconds`, 60 | each call the line makes to reach its node: the node service's target for it, and each command on the node's shell | the node, and that it did not answer within the span |
 | the node's progress | `node_still_seconds`, 600 | a line on its node that stands still: its stage on the voice server unchanged and no line of that server moving | the node, the stage the line stood at, and the span |
-| the spoken words' tries | `spoken_first_wait_seconds`, 5, doubled up to `spoken_longest_wait_seconds`, 300, over `spoken_tries`, 10 | a line whose spoken words are derived: how long its try may stand in the pool's line for a slot and the wait after each try that failed — one span, serving both — and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words did not stand after so many tries, and why the last one failed |
+| the spoken words' tries | `spoken_first_wait_seconds`, 5, doubled up to `spoken_longest_wait_seconds`, 300, over `spoken_tries`, 10, with `spoken_same_cause_tries`, 3 | a line whose spoken words are derived: how long its try may stand in the pool's line for a slot and the wait after each try that failed — one span, serving both — how many tries fail before the line does, and how many tries in a row the same cause is asked again before the line is given up on (「How the engine derives the spoken words」) | that its spoken words did not stand after so many tries, and why the last one failed; where the road refused one cause on try after try, that the rest of its tries were not asked |
 
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
   each read starts the caller's clock again. A synthesis taken in starts it, and so does one taken up as the
@@ -292,6 +292,10 @@ server any other way.
   try's count, so a stop agency puts to one turn refuses no other. The session is ended and the slot given back once the spoken words stand; a slot or a
   session agency no longer holds is given up and a new one asked, and no try leaves a session of its own
   standing.
+- **What the engine writes into that request is English,** whatever the line's language: its instructions, its
+  headings, the names of the fields the answer is asked to hold and the sentence asking for it. Only what the line
+  itself carries stands in its own language, and it is handed as material and never as an instruction: the written
+  words, the agreed readings, the examples of runs written as they sound, and the word a last answer failed on.
 - **A turn that ended with no answer is no answer to read.** Agency answers a turn's end with its `outcome`
   and, where it has one, its `reason`; a turn that wrote nothing and whose outcome is not `answered` — one
   that failed, or was stopped — is a try that did not answer, said with that outcome and reason, and its
@@ -341,6 +345,14 @@ server any other way.
   road that cannot carry the work as surely as they bound an answer that will not stand. While it waits, `waitingOn`
   says which it was, why, which try of how many it was and how long the next is waited for. Spoken words that stand
   are kept as the synthesis's `spoken`, and its card is asked after.
+- **A cause the road has already refused is asked three times over, no further.** A try that failed because the road
+  would not carry it — its turn ended with no answer, a slot or a session agency refused, or no agency is named —
+  whose own sentence comes back unchanged for `spoken_same_cause_tries` tries running ends the line there, its
+  `failure` naming that cause and saying the rest of its tries were not asked, and what the try holds of agency
+  given back. It is not a wait: the road answered, and answered the same way. What is a wait is asked again to the
+  full count of tries, however often its words repeat — agency answering nothing at all, including a gateway that
+  could not carry the call, a slot the pool's line has not let in, and an answer of the model's that did not stand,
+  whose next ask names the word it failed on.
 - **A line whose tries are spent fails.** Once the tenth try has failed, its session is ended, its slot given back,
   and the synthesis fails as a clock ends one, its `failure` saying that its spoken words did not stand after so many
   tries and why the last one failed.
@@ -695,8 +707,9 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 `policy/voice.toml` holds the engine's own policy values, read once at start: `emotions`, the emotions a voice may be
 asked to speak with; `engine`, the engine every served voice belongs to (`fish-s2-pro`); and `clocks`, the spans of
 the four clocks that end a synthesis (「Syntheses」, 「The clocks」): `caller_gone_seconds`, `node_answer_seconds`,
-`node_still_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds` and
-`spoken_tries`. No route serves them; the voices list the emotions, and a synthesis outside them is refused.
+`node_still_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
+`spoken_tries` and `spoken_same_cause_tries`. No route serves them; the voices list the emotions, and a synthesis
+outside them is refused.
 
 ## Settings
 

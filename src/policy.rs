@@ -34,6 +34,8 @@ pub struct ClockSpans {
   pub spoken_longest_wait_seconds: u64,
   /// How many tries of a line's derivation fail before the line does.
   pub spoken_tries: u32,
+  /// How many tries of a line's derivation the road's same refusal comes back for before the line is given up on.
+  pub spoken_same_cause_tries: u32,
 }
 
 /// The policy, read once.
