@@ -218,7 +218,8 @@ pub struct NewSynthesis {
   /// One of the voice's emotions; the voice's own where absent.
   #[serde(default)]
   pub emotion: Option<String>,
-  /// A delivery laid over the voice, where it names one.
+  /// A delivery instruction laid over the voice, where it names one, written in English; one written in another script
+  /// is put into English through the gate's translator before the voice server reads it.
   #[serde(default)]
   pub style: Option<String>,
   #[serde(default)]

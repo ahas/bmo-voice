@@ -396,8 +396,16 @@ fn under(root: &Path, path: &str) -> Option<String> {
 
 /// What the node is asked for one line in one voice: the row's folder named under the voices root, which is all the
 /// node's copy shares, with the seed, the delivery and the sentence switch the row speaks with, and the language the
-/// line is said in, which picks its delivery clip (`docs/voice-plan.md`, 「What it answers」).
-pub fn request(voice: &VoiceRow, text: &str, language: Language, root: &Path) -> Result<Value, NodeError> {
+/// line is said in, which picks its delivery clip (`docs/voice-plan.md`, 「What it answers」). The delivery
+/// instruction is handed over in English, put into English through the gate where it is written otherwise
+/// (`docs/boundary-api.md`, 「bmo-gate」); the line's words stay as written.
+pub async fn request(
+  units: &Units,
+  voice: &VoiceRow,
+  text: &str,
+  language: Language,
+  root: &Path,
+) -> Result<Value, NodeError> {
   let checkpoint = under(root, &voice.checkpoint).ok_or_else(|| {
     NodeError::new(
       Failure::Elsewhere,
@@ -406,8 +414,11 @@ pub fn request(voice: &VoiceRow, text: &str, language: Language, root: &Path) ->
     )
   })?;
 
+  let what = format!("the delivery instruction of {}", voice.name);
+  let style = crate::units::gate::english(units.gate.as_ref(), &voice.style, &what).await;
+
   Ok(json!({
-    "text": text, "checkpoint": checkpoint, "seed": voice.seed, "style": voice.style, "sentences": voice.by_sentence,
+    "text": text, "checkpoint": checkpoint, "seed": voice.seed, "style": style, "sentences": voice.by_sentence,
     "language": language.code(),
   }))
 }
@@ -866,7 +877,7 @@ pub async fn speak_on_card(
 ) -> Result<Heard, NotSpoken> {
   let started = now_ms();
   let root = speech.settings.voices_folder();
-  let request = request(speech.voice, speech.text, speech.language, &root)?;
+  let request = request(speech.units, speech.voice, speech.text, speech.language, &root).await?;
   let arbiter = &speech.units.arbiter;
   let ledger = speech.settings.demands_folder();
   let mut held = card::hold(arbiter, &ledger, speech.ask, &mut |why| told(Stage::Waiting(why)))

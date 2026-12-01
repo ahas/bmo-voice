@@ -229,7 +229,9 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **The instruction is the row's to change:** `scripts/voice-install.ts --style <name> '<words>'`. The mouth puts it
-  in brackets before the words, where S2-Pro reads a tag it is given; it is never spoken aloud.
+  in brackets before the words, where S2-Pro reads a tag it is given; it is never spoken aloud. It reaches the server
+  in English, put into English through the gate where it is written in another script (`docs/boundary-api.md`,
+  「bmo-gate」).
 - **The seed is the row's too:** `--seed <name> <n>`. A seed names one delivery of one line; every piece of the line
   is spoken on it, so the same line, seed and settings give back the same take every time on one server; a
   server compiled apart may give another (「How the model is loaded」).

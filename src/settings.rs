@@ -33,6 +33,10 @@ pub struct Units {
   /// The archive a document's narration is attached to; none where the deployment names none.
   #[serde(default)]
   pub artifact: Option<Unit>,
+  /// The gate, whose translator puts a voice's delivery instruction into English; none where the deployment names
+  /// none, and the instruction then goes as written.
+  #[serde(default)]
+  pub gate: Option<Unit>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

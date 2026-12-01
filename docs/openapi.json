@@ -984,6 +984,7 @@
             "default": null
           },
           "style": {
+            "description": "A delivery instruction laid over the voice, where it names one, written in English; one written in another script\nis put into English through the gate's translator before the voice server reads it.",
             "type": [
               "string",
               "null"
@@ -1327,7 +1328,7 @@
               "string",
               "null"
             ],
-            "description": "A delivery laid over the voice, where it names one.",
+            "description": "A delivery instruction laid over the voice, where it names one, written in English; one written in another script\nis put into English through the gate's translator before the voice server reads it.",
             "default": null
           },
           "seed": {

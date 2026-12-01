@@ -139,6 +139,8 @@ struct Speaking {
   language: Option<String>,
   #[serde(default)]
   emotion: Option<String>,
+  /// A delivery instruction laid over the voice, where it names one, written in English; one written in another script
+  /// is put into English through the gate's translator before the voice server reads it.
   #[serde(default)]
   style: Option<String>,
   #[serde(default)]

@@ -187,6 +187,10 @@ Four clocks end a synthesis that nothing else would end. Their spans are the pol
   answered 422 `unconverted-run` (「The spoken words」). A voice no list holds is answered 404 `not-found`; a voice
   that is not served is answered 422 `retired-voice`; an `emotion` outside the voice's is answered 422
   `unknown-emotion`. `style` and `seed` are laid over the voice's row for this one synthesis.
+- **A delivery instruction is written in English.** Whatever its source, the row's own or a synthesis's `style`,
+  it is handed to the voice server in English: one holding a letter outside the Latin script is put into English
+  through the gate (「bmo-gate」) as the line is asked of its node, and the line's `text` and `spoken` stay as
+  written. Nothing is refused for its language.
 - **A line taken in is spoken whatever its length.** Its voice server is handed the spoken words whole and speaks
   them piece by piece into one sound (`docs/voice-plan.md`, 「What a long line takes of the card」); no line within
   the bounds above is refused or cut off for its length: the node's clocks bound a node that does not answer or a
@@ -578,6 +582,20 @@ The co-worker pool and its role's sessions (its `docs/api.md`, 「slots, reserva
 | its turns | `POST /sessions/{sessionId}/turns` with `prompt`, `resume` `fresh`, `name`, `title`, `chat` 0 (the derivation stands under no room), `hearsWords` false and `variables` empty | one try on the session's road, answered once it ends; its `answer` is the model's, else its `text` blocks joined, and where it wrote neither its `outcome` and `reason` say how it ended |
 | its end | `DELETE /sessions/{sessionId}` | the session ended once the spoken words stand; one still busy is asked again |
 
+### bmo-gate
+
+The gate's translator (its `docs/api.md`, 「Translations」), for a delivery instruction the voice server reads.
+
+| Call | Route | Used for |
+|---|---|---|
+| a reading | `POST /translations` with `language` `en` and `originals` the one instruction | the instruction in English, asked as a line is asked of its node where the instruction holds a letter outside the Latin script; an instruction of Latin letters alone is handed over as written with no call |
+
+- **The call is waited on for at most 120 seconds,** since the gate's translator works through a queue.
+- **Nothing is refused for its language.** A reading the gate gives whole goes on in English; one it gives only in
+  part goes on as the gate gave it, the parts it could not render as written; with no gate named, no answer
+  within the ceiling, a refusal or an answer that does not read, the instruction goes on as written. The journal
+  says once for each line which of these it was.
+
 ### bmo-web
 
 | Call | Route | Used for |
@@ -729,6 +747,7 @@ tool」).
 | `[units.arbiter]` | `address` and `token_file?` of the arbiter's master, which grants every synthesis its card |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool derives the spoken words; a line with no `spoken` waits, its `waitingOn` saying so, while none is named |
+| `[units.gate]` | optional, `address` and `token_file?` of the gate, whose translator puts a delivery instruction into English (「bmo-gate」); one in another script goes as written while none is named |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[spoken]` | optional, how the spoken words are derived: `role`, the agency role the slot is asked for (`transliterator`), `line`, the runner line its session goes out on (`search`), and `provider?` and `model?`, the road the slot is asked on, named together or not at all, the role's order picking where they are not |

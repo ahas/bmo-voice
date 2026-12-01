@@ -4,6 +4,7 @@
 pub mod agency;
 pub mod arbiter;
 pub mod artifact;
+pub mod gate;
 pub mod hub;
 pub mod node;
 pub mod web;
@@ -31,6 +32,8 @@ pub struct Units {
   pub web: web::Web,
   /// Agency, whose co-worker pool derives a line's spoken words; none where the settings name none.
   pub agency: Option<agency::Agency>,
+  /// The gate, whose translator puts a voice's delivery instruction into English; none where the settings name none.
+  pub gate: Option<gate::Gate>,
 }
 
 impl Units {
@@ -55,6 +58,10 @@ impl Units {
       web: web::Web::new(caller("web", &units.web)?),
       agency: match &units.agency {
         Some(unit) => Some(agency::Agency::new(caller("agency", unit)?)),
+        None => None,
+      },
+      gate: match &units.gate {
+        Some(unit) => Some(gate::Gate::new(caller("gate", unit)?)),
         None => None,
       },
     })
