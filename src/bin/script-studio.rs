@@ -59,7 +59,11 @@ async fn main() -> ExitCode {
     Ok(records) => records,
     Err(fault) => return fail(format!("the review database could not be opened: {fault}")),
   };
-  let web = match Caller::new("web", &settings, &settings.units.web, reqwest::Client::new()) {
+  let web = match bmo_voice::units::road_client(&settings.units.web.address)
+    .map_err(|why| why.to_string())
+    .and_then(|http| {
+      Caller::new("web", &settings, &settings.units.web, http).map_err(|why| why.to_string())
+    }) {
     Ok(caller) => Web::new(caller),
     Err(why) => return fail(why),
   };

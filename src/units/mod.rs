@@ -36,21 +36,32 @@ pub struct Units {
   pub gate: Option<gate::Gate>,
 }
 
-impl Units {
-  /// The units the settings name, called through one HTTP client.
-  pub fn new(settings: &Settings) -> Result<Self, UnitError> {
-    // One client for every call, its idle connections to each unit kept to a bound. A call waits for its answer
-    // however long it takes; the transport's keep-alive probes tell a unit gone without closing the connection.
-    let http = reqwest::Client::builder()
+/// A client for calls to `address`, on the road the base's transport gives the unit standing there:
+/// its socket where one answers beside the port on this machine, the address itself everywhere else.
+pub fn road_client(address: &str) -> Result<reqwest::Client, UnitError> {
+  bmo_app_transport::apply(
+    reqwest::Client::builder()
       .pool_max_idle_per_host(IDLE_PER_UNIT)
-      .tcp_keepalive(KEEP_ALIVE)
-      .build()
-      .map_err(|why| UnitError::Unreached {
-        unit: "voice",
-        why: format!("the HTTP client did not stand: {why}"),
-      })?;
+      .tcp_keepalive(KEEP_ALIVE),
+    address,
+  )
+  .build()
+  .map_err(|why| UnitError::Unreached {
+    unit: "voice",
+    why: format!("the HTTP client did not stand: {why}"),
+  })
+}
+
+impl Units {
+  /// The units the settings name, each called through a client on its own road.
+  pub fn new(settings: &Settings) -> Result<Self, UnitError> {
+    // One client per named unit, its idle connections kept to a bound; a call waits for its answer
+    // however long it takes, and the transport's keep-alive probes tell a unit gone without closing the
+    // connection. Each client takes the road the base's transport gives its unit: the unit's socket where
+    // one answers beside the port of its address on this machine, the address itself everywhere else.
+    let road = road_client;
     let units = &settings.units;
-    let caller = |name: &'static str, unit: &Unit| Caller::new(name, settings, unit, http.clone());
+    let caller = |name: &'static str, unit: &Unit| Caller::new(name, settings, unit, road(&unit.address)?);
 
     Ok(Self {
       node: node::Node::new(caller("node", &units.node)?),

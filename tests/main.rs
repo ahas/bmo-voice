@@ -12,6 +12,7 @@ mod mouth_stages;
 mod narration;
 mod narration_owner;
 mod node_target;
+mod road;
 mod scratch;
 mod script_figures;
 mod spoken_kept_words;

@@ -52,7 +52,8 @@ pub async fn serve() -> Result<(), String> {
   let events = served.events.clone();
 
   // Asked to stop, the service ends every event stream and then waits for the calls it is answering.
-  axum::serve(listener, router(served))
+  // Both roads answer this router: the address configured, and the machine's socket beside its port.
+  bmo_app_transport::serving(listener, router(served))
     .with_graceful_shutdown(async move {
       asked_to_stop().await;
       events.stop();

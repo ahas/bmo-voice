@@ -58,6 +58,7 @@ name = "main"
 path = "tests/main.rs"
 
 [dependencies]
+bmo-app-transport = { path = "../../base/app-sdk/crates/transport", features = ["serve"] }
 async-trait = "0.1.92"
 # The time a studio export is stamped with.
 chrono = { version = "0.4.41", default-features = false, features = ["clock", "std"] }

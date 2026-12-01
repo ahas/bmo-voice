@@ -56,10 +56,12 @@ impl VoiceClient {
   /// given.
   pub fn new(base: &str, token: Option<String>) -> Called<Self> {
     let base = Url::parse(base).map_err(|why| ClientFailure::Unreached(format!("{base}: {why}")))?;
-    let http = reqwest::Client::builder()
-      .tcp_keepalive(KEEP_ALIVE)
-      .build()
-      .map_err(|why| ClientFailure::Unreached(why.to_string()))?;
+    // The road is the base's: the voice service's socket where one answers beside the port of its
+    // address on this machine, the address itself everywhere else.
+    let http =
+      bmo_app_transport::apply(reqwest::Client::builder().tcp_keepalive(KEEP_ALIVE), base.as_str())
+        .build()
+        .map_err(|why| ClientFailure::Unreached(why.to_string()))?;
 
     Ok(Self {
       base,

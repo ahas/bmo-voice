@@ -239,8 +239,13 @@ async fn brief_attach(
   let Some(archive) = &settings.units.artifact else {
     return Err("the settings name no archive to attach to, [units.artifact]".to_owned());
   };
-  let archive =
-    Caller::new("artifact", settings, archive, reqwest::Client::new()).map_err(|why| why.to_string())?;
+  let archive = Caller::new(
+    "artifact",
+    settings,
+    archive,
+    bmo_voice::units::road_client(&archive.address).map_err(|why| why.to_string())?,
+  )
+  .map_err(|why| why.to_string())?;
   let archive = Artifact::new(archive, owner);
   let text =
     std::fs::read_to_string(&narrated.file).map_err(|why| format!("{}: {why}", narrated.file.display()))?;
