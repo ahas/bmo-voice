@@ -10,7 +10,7 @@ use bmo_voice::client::VoiceClient;
 use bmo_voice::narration::{self, NARRATION_WAIT};
 use bmo_voice::settings::Settings;
 use bmo_voice::units::Caller;
-use bmo_voice::units::artifact::{Artifact, NewAttachment};
+use bmo_voice::units::artifact::{Artifact, NewAttachment, Owner};
 use bmo_voice::wire::{BriefingKind, NewBriefing, NewSynthesis, NewTranscription, SynthesisState};
 use clap::{Parser, Subcommand};
 
@@ -225,7 +225,7 @@ struct Narrated {
 }
 
 // `bmo brief-attach`: a text spoken as a document's narration, its synthesis waited on within the bound, and its sound
-// attached to the document as its head sound.
+// attached to the document as its head sound, for the account or unit the calling program acts for.
 async fn brief_attach(
   settings: &Settings,
   narrated: Narrated,
@@ -235,12 +235,13 @@ async fn brief_attach(
   let Some(voice) = voice.or_else(|| settings.narration.voice.clone()) else {
     return Err("no voice: name one, or the settings' [narration] voice".to_owned());
   };
+  let owner = Owner::of_program(|name| std::env::var(name).ok())?;
   let Some(archive) = &settings.units.artifact else {
     return Err("the settings name no archive to attach to, [units.artifact]".to_owned());
   };
   let archive =
     Caller::new("artifact", settings, archive, reqwest::Client::new()).map_err(|why| why.to_string())?;
-  let archive = Artifact::new(archive);
+  let archive = Artifact::new(archive, owner);
   let text =
     std::fs::read_to_string(&narrated.file).map_err(|why| format!("{}: {why}", narrated.file.display()))?;
   let client = connect(settings)?;

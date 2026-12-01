@@ -574,7 +574,10 @@ The co-worker pool and its role's sessions (its `docs/api.md`, 「slots, reserva
 
 ### bmo-artifact
 
-The archive (its `docs/api.md`, 「Attachments」), called by the command alone, never by the service.
+The archive (its `docs/api.md`, 「Attachments」), called by the command alone, never by the service. The command
+runs in the program that asks for it, a job or a supervisor, and every call names the owner that program acts for,
+on the archive's token: `Owner-Key` with the account `BMO_OWNER_ACCOUNT` holds in its environment, or `Owner-Unit`
+with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 
 | Call | Route | Used for |
 |---|---|---|
@@ -656,13 +659,18 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 | `nouns` | answers `listen`, `brief` and `brief-attach`, one a line |
 | `listen <file>…` | asks `POST /transcriptions` for the files in `--language` and waits for it to end, however long it takes; prints what was heard, or the transcription as JSON with `--json` |
 | `brief` | asks `POST /briefings` for a line spoken in `--voice` for the room `--chat`, of kind `--kind` (`summary`, `full` or `speech`), with `--text`, and optional `--spoken`, `--title`, `--emotion`, `--message` and `--plays`; waits for the engine to speak it, however long it takes, then prints its id, or the briefing as JSON with `--json`; one that ends `failed` ends 1 naming the briefing twice over and the engine's sentence for why it was never voiced, and one that ends `stopped` says it was stopped |
-| `brief-attach <document> <file> [voice]` | speaks the text the file holds as a document's narration and attaches its sound to that document of the archive, waiting at most `--within` minutes for the synthesis (「Narrating a document」) |
+| `brief-attach <document> <file> [voice]` | speaks the text the file holds as a document's narration and attaches its sound to that document of the archive for the account or unit the calling program acts for, waiting at most `--within` minutes for the synthesis (「Narrating a document」) |
 | `health` | asks the service the settings name for `GET /health`, with its token, and exits 0 where it answers ready, 1 where it answers otherwise or nothing listens; it waits for the answer however long it takes |
 | `mcp` | runs the harness plugin's MCP server; `--address` and `--token` name the engine |
 | `openapi` | prints `docs/openapi.json` as the repository keeps it |
 
 ### Narrating a document
 
+- **Whom it acts for:** the owner of the program it runs in, read from that program's environment:
+  `BMO_OWNER_ACCOUNT`, an account's number, or `BMO_OWNER_UNIT`, an organisation unit's number, each counted only
+  where it holds a value. The archive is called for that owner (「bmo-artifact」). A program that holds neither,
+  holds both, or holds one that is not a decimal number is refused before anything is asked, the sentence saying
+  the program acts for no account or unit, or which variable does not read.
 - **What it asks:** `POST /syntheses` for the file's text, in the voice named, else the settings' narration voice
   (「Settings」); with neither it is refused before anything is asked. The text is the written words, and the engine
   derives what the voice says (「The spoken words」).
@@ -678,8 +686,9 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
   `POST /documents/{documentId}/attachments` (「bmo-artifact」), named `narration-<language>.ogg` for the language of
   the voice, typed `audio/ogg`, with the role `head`, the archive's word for a sound a reader plays at the
   document's head. It prints the attachment's id and name, the sound's bytes and length and the document's number.
-- **How it ends:** 0 once the sound is attached; 1 with the reason on standard error where the synthesis failed or
-  was stopped, the wait ran out, or the archive refused, a name the document already keeps among its refusals.
+- **How it ends:** 0 once the sound is attached; 1 with the reason on standard error where the program acts for no
+  account or unit, the synthesis failed or was stopped, the wait ran out, or the archive refused, a name the document
+  already keeps or a document its owner does not reach among its refusals.
 
 ## The policy
 

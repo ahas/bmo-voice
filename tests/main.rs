@@ -9,6 +9,7 @@ mod mouth_gives_way;
 mod mouth_long_line;
 mod mouth_stages;
 mod narration;
+mod narration_owner;
 mod node_target;
 mod scratch;
 mod script_figures;
