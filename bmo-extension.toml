@@ -1,0 +1,17 @@
+# What Voice is in the store: a built-in extension this service declares of itself at every deployment
+# (bmo-pocket's docs/catalogue.md, 「Built-in extensions」). A person switches it off rather than uninstalling
+# it, and its contributions name what it contributes rather than files, since nothing of a built-in travels
+# in a bundle.
+
+name = "voice"
+display_name = "Voice"
+publisher = "bmo"
+description = "Turns words into a sound in a served voice, lists the voice nodes and the voices each holds, and transcribes a recording."
+icon_name = "i-material-symbols-record-voice-over-outline"
+categories = ["app"]
+repository = "https://github.com/ahas/bmo-voice"
+
+[contributes]
+apps = ["voice"]
+tools = ["servers"]
+memory_packs = ["voice.when"]

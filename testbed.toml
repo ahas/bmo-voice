@@ -111,6 +111,23 @@ brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 "$brain" holder declare deploy/brain-holder.toml
 '''
 
+# This service as a built-in extension of the store, declared once the tool host carries it (the tool host's
+# docs/catalogue.md, 「Built-in extensions」). A machine with no tool host, and a tool host older than the
+# `extension` noun, pass without declaring, so a deploy brought up before the host never rolls back.
+[[deploy.step]]
+id = "extension-declare"
+phase = "after-health"
+command = '''
+set -eu
+pocket="$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket"
+[ -x "$pocket" ] || exit 0
+if ! "$pocket" extension --help >/dev/null 2>&1; then
+  echo "extension-declare: the live tool host carries no 'extension' noun; the built-in is left undeclared until a newer tool host stands and this service deploys again"
+  exit 0
+fi
+"$pocket" extension declare bmo-extension.toml --service bmo-voice
+'''
+
 # The same set withdrawn from every agent's brain when the service is taken off this machine (the testbed's
 # docs/deploy.md, 「Taking a repository off: `deploy remove`」); a machine with no brain passes.
 [[deploy.step]]
@@ -121,6 +138,23 @@ set -eu
 brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 [ -x "$brain" ] || exit 0
 "$brain" holder withdraw voice
+'''
+
+# The built-in extension withdrawn from the store when the service is taken off this machine, its two app
+# settings with it; a machine with no tool host, an older host, or a manifest no longer present passes.
+[[deploy.step]]
+id = "extension-withdraw"
+phase = "removal"
+command = '''
+set -eu
+pocket="$HOME/.local/share/bmo-pocket/deploy/bin/bmo-pocket"
+[ -x "$pocket" ] || exit 0
+[ -f bmo-extension.toml ] || exit 0
+if ! "$pocket" extension --help >/dev/null 2>&1; then
+  echo "extension-withdraw: the live tool host carries no 'extension' noun; nothing to withdraw"
+  exit 0
+fi
+"$pocket" extension withdraw bmo-extension.toml
 '''
 
 # The release a person's machine runs, packed as an artifact (bmo-testbed's docs/artifacts.md): the binaries, the
