@@ -423,13 +423,14 @@ fn the_words_the_rules_write_stand_to_the_check_of_spoken_words() {
 
 #[test]
 fn an_english_line_leaves_its_figures_to_the_review() {
-  let conversion = convert::convert("The build 4429 took 61% longer.", Language::En, &[]);
+  let conversion = convert::convert("The build 4429 took 61% longer, see docs/layout.", Language::En, &[]);
 
-  assert_eq!(conversion.line, "The build 4429 took 61% longer.");
+  assert_eq!(conversion.line, "The build 4429 took 61% longer, see docs/layout.");
   assert_eq!(
     left(&conversion),
-    vec!["4429:no-rule", "61%:mark"],
-    "its figures are read in English by the review, and no Korean reading is put into them"
+    vec!["4429:no-rule", "61%:no-rule", "docs/layout.:mark"],
+    "its figures are read in English by the review and no Korean reading is put into them, so a mark a figure is \
+     written with is no mark of an address, a path or code, and a path keeps being one"
   );
 }
 

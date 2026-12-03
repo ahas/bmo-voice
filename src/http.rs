@@ -27,9 +27,11 @@ use crate::events::{
   SYNTHESIS_ENDED, TRANSCRIPTION_ENDED, Writing,
 };
 use crate::policy::POLICY;
+use crate::script::convert::Converted;
 use crate::script::reading::Language;
 use crate::script::{spoken, unconverted};
 use crate::speech::{card, node, synth};
+use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, StoreError, voices};
 use crate::units::arbiter::Ask;
 use crate::wire::{
@@ -368,14 +370,16 @@ async fn create_synthesis(
   known_emotion(asked.emotion.as_deref())?;
 
   let language = line_language(asked.language.as_deref(), &asked.text, &row)?;
-  let spoken = checked_spoken(&asked.text, asked.spoken.as_deref(), language)?;
+  let words =
+    words_of(&served.context, asked.text, asked.spoken.as_deref(), language, asked.asked_by.clone())
+      .await?;
   let at = crate::now_ms();
   // Held from the row's insert to its event, so no change told of it is numbered before its creation.
   let writing = served.events.write().await;
   let taken = store::syntheses::Asked {
     voice_name: &asked.voice_name,
-    text: &asked.text,
-    spoken: spoken.as_deref(),
+    text: &words.text,
+    spoken: words.spoken.as_deref(),
     language: language.code(),
     emotion: asked.emotion.as_deref(),
     key,
@@ -394,8 +398,8 @@ async fn create_synthesis(
   let synthesis = Synthesis {
     id,
     voice_name: asked.voice_name.clone(),
-    text: asked.text.clone(),
-    spoken: spoken.clone(),
+    text: words.text.clone(),
+    spoken: words.spoken.clone(),
     emotion: asked.emotion.clone(),
     key: key.map(str::to_owned),
     asked_by: asked.asked_by.clone(),
@@ -418,15 +422,18 @@ async fn create_synthesis(
     voice.seed = seed;
   }
 
-  let words = Words {
-    text: asked.text,
-    spoken,
-    language,
-    asked_by: asked.asked_by,
-  };
-
   served.context.reads.read(id, served.context.clocks.now());
-  eprintln!("voice: synthesis {id} taken in, in {} ({})", voice.name, words.language.code());
+  eprintln!(
+    "voice: synthesis {id} taken in, in {} ({}){}",
+    voice.name,
+    words.language.code(),
+    origin(words.from)
+  );
+
+  if let Some(conversion) = &words.conversion {
+    keep_record(&served.context, id, &record(conversion, words.from, None)).await;
+  }
+
   speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
 
   Ok((StatusCode::CREATED, Json(waited(&served.context, synthesis))).into_response())
@@ -505,32 +512,101 @@ fn line_language(named: Option<&str>, written: &str, row: &voices::VoiceRow) -> 
   })
 }
 
-// The spoken words a caller gave, held to the check against the written words before anything is taken in
-// (docs/boundary-api.md, 「The spoken words」): never mended, refused naming the first word that failed.
+// The spoken words a caller gave, held before anything is taken in to the same check the review's answer stands to,
+// against the line as the mechanical conversion gave it (docs/boundary-api.md, 「The spoken words」): no caller speaks
+// a word the owner's row or the figure rules settle otherwise than they settle it. Never mended: refused naming the
+// first word that failed, and naming the caller's own word wherever its own written words are what failed.
 fn checked_spoken(
   written: &str,
-  spoken: Option<&str>,
+  conversion: Option<&Converted>,
+  given: &str,
   language: Language,
-) -> Result<Option<String>, Refused> {
-  let Some(spoken) = spoken else {
-    return Ok(None);
+) -> Result<String, Refused> {
+  let basis = conversion.map_or(written, |held| held.line.as_str());
+  let failed = match unconverted::found(basis, given, language) {
+    None => return Ok(given.trim().to_owned()),
+    Some(found) => found,
+  };
+  let found = unconverted::found(written, given, language).unwrap_or(failed);
+
+  Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unconverted-run", found.to_string()))
+}
+
+// A line as it is taken in: what the mechanical conversion made of its written words, the words the voice is handed
+// where they already stand, and the stage they came from (`docs/boundary-api.md`, 「The spoken words」). A caller that
+// wrote `spoken` itself is the first word, held to the check against the conversion's line; where it wrote none and
+// the conversion settled every word of the line, its words are the spoken words and no model is asked of the line at
+// all; every other line is left for the review. A name table that will not answer leaves the line unconverted here:
+// its speaking converts it again, asked again as every other wait is, and the caller's words stand to the check
+// against its written words meanwhile.
+async fn words_of(
+  context: &Context,
+  text: String,
+  given: Option<&str>,
+  language: Language,
+  asked_by: Option<String>,
+) -> Result<Words, Refused> {
+  let conversion = crate::speech::spoken::converted(context, language, &text).await.ok();
+  let settled = conversion.as_ref().and_then(|held| crate::speech::spoken::settled(held, language));
+  let (spoken, from) = match (given, settled) {
+    (Some(given), _) => (
+      Some(checked_spoken(&text, conversion.as_ref(), given, language)?),
+      Some(SpokenFrom::Caller),
+    ),
+    (None, Some(words)) => (Some(words.to_owned()), Some(SpokenFrom::Code)),
+    (None, None) => (None, None),
   };
 
-  match unconverted::found(written, spoken, language) {
-    Some(found) => {
-      Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unconverted-run", found.to_string()))
-    }
-    None => Ok(Some(spoken.trim().to_owned())),
-  }
+  Ok(Words {
+    text,
+    spoken,
+    language,
+    asked_by,
+    conversion,
+    from,
+  })
 }
 
 // A line's two texts, the written words and the spoken words where they already stand, the language the voice
-// says them in, and who its caller said asks it, the asker its spoken words are derived for.
+// says them in, who its caller said asks it, the asker its words are reviewed for, what the mechanical conversion
+// gave for its written words where it ran, and the stage its spoken words came from where they already stand.
 struct Words {
   text: String,
   spoken: Option<String>,
   language: Language,
   asked_by: Option<String>,
+  conversion: Option<Converted>,
+  from: Option<SpokenFrom>,
+}
+
+// What each stage of a line gave, as its row keeps it (`docs/store.md`, `voice_syntheses`). `corrected` stands none
+// of the review's answer yet: the words the review reads for itself are kept as it names them.
+fn record(conversion: &Converted, from: Option<SpokenFrom>, found: Option<String>) -> Record {
+  Record {
+    converted: Some(conversion.line.clone()),
+    changed: Some(conversion.changed.clone()),
+    left_words: Some(conversion.left.clone()),
+    corrected: None,
+    found,
+    spoken_from: from,
+  }
+}
+
+// The record of a line's stages kept with its row. What the stages gave is the engine's own record of the line: a
+// write that did not happen is told and the line goes on being spoken.
+async fn keep_record(context: &Context, id: i64, record: &Record) {
+  if let Err(why) = store::syntheses::set_record(&context.db, id, record).await {
+    eprintln!("voice: synthesis {id}'s record was not kept: {why}");
+  }
+}
+
+// What the journal says of where a line's spoken words came from as it is taken in.
+fn origin(from: Option<SpokenFrom>) -> &'static str {
+  match from {
+    Some(SpokenFrom::Caller) => ", on its caller's own words",
+    Some(SpokenFrom::Code) => ", on the rules' own words",
+    Some(SpokenFrom::Review) | None => ", its words left for the review",
+  }
 }
 
 // A voice of an engine the voice does not speak is kept and never spoken, so it is refused before anything is taken
@@ -564,29 +640,47 @@ fn known_emotion(emotion: Option<&str>) -> Result<(), Refused> {
   }
 }
 
-// The spoken words a synthesis taken in without them is derived (docs/boundary-api.md, 「How the engine derives the
-// spoken words」), kept as its own once they stand; what the derivation waits on is told as the synthesis's wait, and
-// once they stand it waits for its card. A derivation whose tries are spent answers why the last one failed.
-async fn derived_words(
-  context: &Context,
-  id: i64,
-  language: Language,
-  text: &str,
-  asker: Option<&str>,
-) -> Result<String, String> {
+// The words a synthesis taken in without them is spoken with (docs/boundary-api.md, 「How the engine derives the
+// spoken words」): the mechanical conversion's own where it settled every word of the line, and the review's answer
+// where a word was left for it. They are kept as the synthesis's own once they stand, with what each stage gave; what
+// the derivation waits on is told as the synthesis's wait, and once they stand it waits for its card. A derivation
+// whose tries are spent answers why the last one failed, and what the check last refused is kept with the row.
+async fn derived_words(context: &Context, id: i64, words: &Words) -> Result<String, String> {
   let mut told = |why: &str| {
     eprintln!("voice: synthesis {id} waits on its spoken words: {why}");
     context.waits.set(id, Wait::words(why));
   };
-  let words = crate::speech::spoken::derived(context, id, language, text, asker, &mut told).await?;
+  let made = crate::speech::spoken::derived(
+    context,
+    id,
+    words.language,
+    &words.text,
+    words.conversion.clone(),
+    words.asked_by.as_deref(),
+    &mut told,
+  )
+  .await;
 
-  if let Err(why) = store::syntheses::set_spoken(&context.db, id, &words).await {
-    eprintln!("voice: synthesis {id}'s spoken words were not kept: {why}");
+  match made {
+    Ok(spoken) => {
+      keep_record(context, id, &record(&spoken.conversion, Some(spoken.from), None)).await;
+
+      if let Err(why) = store::syntheses::set_spoken(&context.db, id, &spoken.words).await {
+        eprintln!("voice: synthesis {id}'s spoken words were not kept: {why}");
+      }
+
+      context.waits.set(id, Wait::asking());
+
+      Ok(spoken.words)
+    }
+    Err(given_up) => {
+      if let Some(conversion) = &given_up.conversion {
+        keep_record(context, id, &record(conversion, None, given_up.found.clone())).await;
+      }
+
+      Err(given_up.why)
+    }
   }
-
-  context.waits.set(id, Wait::asking());
-
-  Ok(words)
 }
 
 // A line's speaking run apart from the answer, a task of the service's one runtime, which every waiting line shares;
@@ -807,18 +901,16 @@ impl Told {
 // end told as they come, and each change in kind written to the journal. A synthesis that ended meanwhile, stopped,
 // takes no state and tells no end of its own.
 async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::VoiceRow, words: Words) {
-  let text = match words.spoken {
-    Some(spoken) => spoken,
-    None => {
-      match derived_words(context, id, words.language, &words.text, words.asked_by.as_deref()).await {
-        Ok(derived) => derived,
-        Err(why) => {
-          context.waits.clear(id);
+  let text = match &words.spoken {
+    Some(spoken) => spoken.clone(),
+    None => match derived_words(context, id, &words).await {
+      Ok(derived) => derived,
+      Err(why) => {
+        context.waits.clear(id);
 
-          return failed(context, events, id, None, &why).await;
-        }
+        return failed(context, events, id, None, &why).await;
       }
-    }
+    },
   };
   let out = sound_path(context, id);
   if let Some(folder) = out.parent().map(std::path::Path::to_path_buf) {
@@ -1038,15 +1130,16 @@ async fn create_briefing(
   let script = spoken::finished_script(&spoken::spoken_script(&asked.text));
   let script = if script.trim().is_empty() { asked.text.trim().to_owned() } else { script };
   let language = line_language(asked.language.as_deref(), &script, &voice)?;
-  let spoken_words = checked_spoken(&script, asked.spoken.as_deref(), language)?;
+  let words =
+    words_of(&served.context, script, asked.spoken.as_deref(), language, asked.asked_by.clone()).await?;
   let at = crate::now_ms();
   // Held from the rows' insert to their events, so no change told of them, a stop's above all, is numbered before
   // their creation.
   let writing = served.events.write().await;
   let taken = store::syntheses::Asked {
     voice_name: &asked.voice_name,
-    text: &script,
-    spoken: spoken_words.as_deref(),
+    text: &words.text,
+    spoken: words.spoken.as_deref(),
     language: language.code(),
     emotion: asked.emotion.as_deref(),
     key,
@@ -1082,18 +1175,17 @@ async fn create_briefing(
   writing.record(BRIEFING_CREATED, &briefing).await?;
   drop(writing);
 
-  let words = Words {
-    text: script,
-    spoken: spoken_words,
-    language,
-    asked_by: asked.asked_by,
-  };
-
   eprintln!(
-    "voice: synthesis {synthesis_id} taken in for briefing {id}, in {} ({})",
+    "voice: synthesis {synthesis_id} taken in for briefing {id}, in {} ({}){}",
     voice.name,
-    words.language.code()
+    words.language.code(),
+    origin(words.from)
   );
+
+  if let Some(conversion) = &words.conversion {
+    keep_record(&served.context, synthesis_id, &record(conversion, words.from, None)).await;
+  }
+
   speak_apart(Arc::clone(&served.context), served.events.clone(), synthesis_id, Some(id), voice, words);
 
   Ok((StatusCode::CREATED, Json(briefing)).into_response())
@@ -1138,6 +1230,10 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
       spoken: row.spoken,
       language,
       asked_by: row.asked_by,
+      // A line an earlier process left carries no conversion of this process's: its speaking runs the conversion
+      // again and keeps what it gives (docs/boundary-api.md, 「How the engine derives the spoken words」).
+      conversion: None,
+      from: row.record.spoken_from,
     };
 
     speak_apart(Arc::clone(&context), events.clone(), id, briefing, voice, words);

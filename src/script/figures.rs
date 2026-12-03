@@ -739,6 +739,13 @@ const DECIDING: &[char] = &[
   '.', ':', '~', '\u{223C}', '%', '°', '℃', '#', '$', '\u{20A9}', ',', '+', '-', '/', '\u{2212}',
 ];
 
+/// Whether a mark is one a figure is written with, and so belongs to the figure's own reading rather than to an
+/// address, a path or code (`docs/voice-plan.md`, 「How figures are said」). Several of them are marks the check of a
+/// line's spoken words counts among an address's and code's, which is why a word of figures is told apart by it.
+pub(super) fn is_figure_mark(character: char) -> bool {
+  DECIDING.contains(&character)
+}
+
 /// A run of figures and the marks they are written with, said the way these rules read it before `after`: the whole
 /// of the run, or the run as written where a mark in it is left unsaid, which is how the check names a reading.
 pub(crate) fn said_run(run: &str, after: &str) -> String {

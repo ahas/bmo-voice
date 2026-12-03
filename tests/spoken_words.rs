@@ -1,13 +1,16 @@
-//! The spoken words (`docs/boundary-api.md`, 「The spoken words」, 「How the engine derives the spoken words」): a
-//! line's spoken words given by its caller are held to the check and refused naming the first word that fails, never
-//! mended; a line given its written words alone has them derived on a slot of agency's pool asked for the asker the
-//! line names, a briefing's, a synthesis's and a line's taken up after a restart alike, the agreed readings the
-//! line's own words hold handed over first and the one list every try of it hands, an answer that fails asked again
-//! naming the word, and the readings the model chose kept
-//! without writing over a row that stands; with no agency named the line waits, saying so; a slot the pool holds
+//! The spoken words (`docs/boundary-api.md`, 「The spoken words」, 「How the engine derives the spoken words」): every
+//! line is converted by code before anything else is done with it, and a line the conversion settles is spoken with its
+//! converted words and asks no model at all, its row keeping that as where its words came from; a line an earlier
+//! process left is converted again as it is taken up. A line the conversion leaves a word for goes to a model on a slot
+//! of agency's pool asked for the asker the line names, a briefing's, a synthesis's and a line's taken up after a
+//! restart alike, handed its converted line and never the name table, held to the check against that one line every
+//! try, an answer that fails asked again naming the word and the refusal kept with the row, and the readings the model
+//! chose kept without writing over a row that stands; a caller's own `spoken` is held to the same check, so a word the
+//! table settles cannot be spoken over, and is refused naming the first word that fails, never mended; with no agency
+//! named a line left for the review waits, saying so, and a settled line needs no agency at all; a slot the pool holds
 //! back says what it is held for while the line waits, and one never let in ends the line naming that, its one
 //! slot to a try and each of them given back; every try goes out under a name of its own, and a line whose tries
-//! are spent fails saying why, its briefing carrying that why as its own — but a road that refuses one cause on try
+//! are spent fails saying why, its briefing carrying that why as its own; but a road that refuses one cause on try
 //! after try ends the line on its repeats, where a slot the pool holds and an answer the check refuses are still
 //! asked every try; the request writes every sentence of its own in English whatever the line is in; and a line
 //! stopped while its words are derived gives back what it holds of agency.
@@ -23,11 +26,12 @@ use axum::routing::{delete, get, post};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
-use bmo_voice::script::reading::{Language, VoiceName};
+use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
+use bmo_voice::script::reading::Language;
 use bmo_voice::script::unconverted::{found, unconverted};
 use bmo_voice::script::words::VOICE_SCRIPT;
 use bmo_voice::settings::Settings;
-use bmo_voice::speech::spoken::{Pacing, testing};
+use bmo_voice::speech::spoken::{self, Pacing, testing};
 use bmo_voice::units::Units;
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnection;
@@ -41,12 +45,12 @@ const TOKEN: &str = "a-test-token";
 /// A Korean line carrying foreign words and a count, so its turn holds material in both languages.
 const KOREAN_LINE: &str = "오늘 receiver와 agency에 PR 두 개를 올렸어요.";
 
-/// A row of the voice name table.
-fn row(written: &str, ko: &str, en: &str) -> VoiceName {
-  VoiceName {
+/// One word a conversion changed.
+fn change(written: &str, said: &str, rule: Rule) -> Change {
+  Change {
     written: written.to_owned(),
-    ko: ko.to_owned(),
-    en: en.to_owned(),
+    said: said.to_owned(),
+    rule,
   }
 }
 
@@ -171,6 +175,41 @@ async fn read_until(engine: &axum::Router, id: i64, done: impl Fn(&Value) -> boo
   read_within(engine, id, 400, done).await
 }
 
+/// What a line's row keeps of its stages, read from the table itself: the converted line, what the conversion changed
+/// and left, what the review corrected, what the check refused, and where the spoken words came from. None of it
+/// reaches a caller, so a test reads it as the store keeps it (`docs/store.md`, `voice_syntheses`).
+async fn kept(store: &mut PgConnection, id: i64) -> Record {
+  let held = store
+    .fetch_one(
+      format!(
+        r#"SELECT "converted", "changed", "left_words", "corrected", "found", "spoken_from"
+            FROM "voice_syntheses" WHERE "id" = {id}"#
+      )
+      .as_str(),
+    )
+    .await
+    .expect("the line's record is kept");
+
+  Record {
+    converted: held.get("converted"),
+    changed: held.get("changed"),
+    left: held.get("left_words"),
+    corrected: held.get("corrected"),
+    found: held.get("found"),
+    from: held.get("spoken_from"),
+  }
+}
+
+/// The record's columns, as the table keeps them: each null where its stage never ran, and JSON where it ran.
+struct Record {
+  converted: Option<String>,
+  changed: Option<String>,
+  left: Option<String>,
+  corrected: Option<String>,
+  found: Option<String>,
+  from: Option<String>,
+}
+
 // A synthesis read every 25 ms, at most `looks` times, until it is as `done` says.
 async fn read_within(engine: &axum::Router, id: i64, looks: u32, done: impl Fn(&Value) -> bool) -> Value {
   let mut read = Value::Null;
@@ -239,18 +278,16 @@ async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
   let scratch = Scratch::new().await;
   let asked = Arc::new(Asked::default());
   let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
+  let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
   let lines = [
-    (
-      "Hi Haas! It's me, BMO! Now I am speaking English, just for you.",
-      "Hi Haas! It's me, Beemo! Now I am speaking English, just for you.",
-      "English",
-    ),
-    ("오늘 백업이 끝났습니다.", "오늘 백업이 끝났습니다.", "Korean"),
-    (KOREAN_LINE, "오늘 리시버와 에이전시에 피알 두 개를 올렸어요.", "Korean"),
+    ("Hi Haas! It's me, BMO! Now I am speaking English, just for you.", "en"),
+    ("오늘 백업이 끝났습니다.", "ko"),
+    (KOREAN_LINE, "ko"),
   ];
 
-  for (at, (written, said, language)) in lines.into_iter().enumerate() {
-    *asked.answers.lock().unwrap() = vec![json!({ "spoken": said, "readings": [] }).to_string()];
+  for (written, language) in lines {
+    *asked.answers.lock().unwrap() =
+      vec![json!({ "spoken": "오늘 끝났습니다.", "readings": [] }).to_string()];
 
     let (status, made) = call(
       &engine,
@@ -265,14 +302,16 @@ async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
     assert_eq!(status, StatusCode::CREATED, "{made}");
 
     let synthesis = made["synthesisId"].as_i64().expect("its synthesis");
-    let read = read_until(&engine, synthesis, |read| read["spoken"].is_string()).await;
+    let held = store
+      .fetch_one(format!(r#"SELECT "language" FROM "voice_syntheses" WHERE "id" = {synthesis}"#).as_str())
+      .await
+      .expect("the line's language is kept");
+    let said: String = held.get("language");
 
-    assert_eq!(read["spoken"], said, "{read}");
-    assert!(
-      asked.prompts.lock().unwrap()[at].contains(&format!("The line's language: {language}.")),
-      "{written} is said in {language}"
-    );
+    assert_eq!(said, language, "{written} is said in {language}");
   }
+
+  store.close().await.expect("the store connection closes");
 }
 
 #[test]
@@ -307,86 +346,23 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
 
   assert!(refused.contains("\"12%\""), "the answer is asked again naming the number: {refused}");
 
-  let agreed = [("Nuxt".to_owned(), "넉스트".to_owned())];
-  let prompt = testing::prompt(Language::Ko, &agreed, "Nuxt and Qwen", None);
+  let prompt = testing::prompt(Language::Ko, "넉스트 and Qwen", None);
 
   assert!(prompt.contains("The line's language: Korean"), "{prompt}");
-  assert!(prompt.contains("- Nuxt: 넉스트"), "{prompt}");
-  assert!(prompt.contains("Nuxt and Qwen"), "{prompt}");
+  assert!(
+    prompt.contains("넉스트 and Qwen"),
+    "the line as the conversion gave it is what the turn hands over: {prompt}"
+  );
   assert!(
     prompt.contains("- 오점오: 오쩌모"),
     "a Korean turn shows runs written as they sound: {prompt}"
   );
 
-  let english = testing::prompt(Language::En, &[], "Nuxt and Qwen", None);
+  let english = testing::prompt(Language::En, "Nuxt and Qwen", None);
 
   assert!(
     !english.contains("the way it sounds"),
     "the Korean examples stay out of an English turn: {english}"
-  );
-}
-
-#[test]
-fn only_the_agreed_readings_the_written_words_hold_are_handed() {
-  // A row's reading the check refuses, and a row with no reading in the line's language, are no agreed readings at
-  // all; the rest are handed only where the line's own words hold the spelling.
-  let table = vec![
-    row("Nuxt", "넉스트", ""),
-    row("Claude", "클로드", ""),
-    row("AI", "에이아이", ""),
-    row("AI Model", "에이아이 모델", ""),
-    row("GPT-4", "지피티포", ""),
-    row("GitHub Actions", "깃허브 액션스", ""),
-    row("bmo.app", "비엠오 닷 앱", ""),
-    row("테슬라", "티슬라", ""),
-    row("Grok", "Grok", ""),
-    row("Discord", "", "디스코드"),
-  ];
-  let handed = |text: &str| testing::held(text, Language::Ko, table.clone());
-
-  assert!(handed("오늘 작업을 끝냈어요.").is_empty(), "a line holding no name is handed none");
-
-  assert_eq!(
-    handed("NUXT와 Nuxt, 그리고 Claude은 오전에 정리했어요."),
-    vec![("Nuxt".to_owned(), "넉스트".to_owned()), ("Claude".to_owned(), "클로드".to_owned())],
-    "every name the line holds is handed once, whatever its case and with its particle written onto it"
-  );
-
-  assert!(
-    handed("OpenAI 모델을 썼어요.").is_empty(),
-    "a short spelling inside a longer word is no match"
-  );
-  assert_eq!(
-    handed("AI Model을 먼저 불렀어요."),
-    vec![("AI Model".to_owned(), "에이아이 모델".to_owned())],
-    "where two spellings stand at one place the longer is taken"
-  );
-
-  assert_eq!(
-    handed("GPT-4와 GitHub Actions, bmo.app에서 확인했어요."),
-    vec![
-      ("GPT-4".to_owned(), "지피티포".to_owned()),
-      ("GitHub Actions".to_owned(), "깃허브 액션스".to_owned()),
-      ("bmo.app".to_owned(), "비엠오 닷 앱".to_owned()),
-    ],
-    "a spelling holding a hyphen, a space, a dot or a figure is matched as the table keys it"
-  );
-
-  assert_eq!(
-    handed("테슬라 주가가 올랐어요."),
-    vec![("테슬라".to_owned(), "티슬라".to_owned())],
-    "a spelling written in Hangul is matched too"
-  );
-  assert!(
-    handed("Grok와 Discord를 불렀어요.").is_empty(),
-    "a refused reading and a reading the language does not have are handed neither"
-  );
-
-  let prompt = testing::prompt(Language::Ko, &[], "오늘 작업을 끝냈어요.", None);
-
-  assert!(
-    prompt.contains("The agreed readings, each applied exactly as it stands:\n(none)"),
-    "a line with none is told so: {prompt}"
   );
 }
 
@@ -400,10 +376,10 @@ fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
     "an answer holding the written words as they stand does not stand: {failed:?}"
   );
 
-  let prompt = testing::prompt(Language::Ko, &[], KOREAN_LINE, failed.as_ref());
+  let prompt = testing::prompt(Language::Ko, KOREAN_LINE, failed.as_ref());
 
-  // What the line carries is handed as material, never as an instruction: its own words, the agreed readings, the
-  // examples of runs written as they sound, and the word a last answer failed on.
+  // What the line carries is handed as material, never as an instruction: its own words, the examples of runs written
+  // as they sound, and the word a last answer failed on.
   let mut material: Vec<String> = KOREAN_LINE.split_whitespace().map(str::to_owned).collect();
   material.push(KOREAN_LINE.to_owned());
   material.extend(VOICE_SCRIPT.spoken.sounded.iter().flatten().cloned());
@@ -421,8 +397,7 @@ fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
   );
 
   // An English line's request is English throughout, its examples of Korean runs standing out of it.
-  let english_agreed = [("BMO".to_owned(), "Bee Em Oh".to_owned())];
-  let english = testing::prompt(Language::En, &english_agreed, "The backup finished at 12%.", None);
+  let english = testing::prompt(Language::En, "The backup finished at twelve percent.", None);
 
   assert!(english.is_ascii(), "an English turn hands nothing in another language: {english}");
 }
@@ -498,6 +473,52 @@ async fn spoken_words_a_caller_gives_are_checked_and_refused_naming_the_word_nev
     "an English line in a Korean voice is checked in English: {made}"
   );
 
+  // A word the table settles is said as the row settles it, and a caller's own words speak no line over it: the
+  // conversion has written the row's reading into the line before the caller's words are held to the check.
+  let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
+
+  store
+    .execute(
+      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES ('Nuxt', '넉스트', '', 0)"#,
+    )
+    .await
+    .expect("the owner's row is written");
+  store.close().await.expect("the store connection closes");
+
+  let (status, refused) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(
+      json!({ "voiceName": "voice-a", "text": "Nuxt 모델이 섰습니다.", "spoken": "너크스트 모델이 섰습니다.",
+        "language": "ko" }),
+    ),
+  )
+  .await;
+
+  assert_eq!(
+    status,
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "a caller speaks no name over the row: {refused}"
+  );
+  assert!(
+    refused["error"].as_str().unwrap_or_default().contains("\"넉스트\""),
+    "the sentence names the reading the engine's own conversion wrote: {refused}"
+  );
+
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(
+      json!({ "voiceName": "voice-a", "text": "Nuxt 모델이 섰습니다.", "spoken": "넉스트 모델이 섰습니다.",
+        "language": "ko" }),
+    ),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "the row's own reading stands: {made}");
+
   let (status, _) = call(
     &engine,
     "POST",
@@ -526,7 +547,7 @@ async fn waits_with_no_agency() {
     &engine,
     "POST",
     "/syntheses",
-    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up.", "language": "ko" })),
   )
   .await;
 
@@ -737,7 +758,7 @@ async fn stand_in_agency(asked: Arc<Asked>) -> std::net::SocketAddr {
 }
 
 #[tokio::test]
-async fn written_words_alone_are_derived_on_a_slot_the_agreed_readings_first_and_a_failed_answer_asked_again()
+async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_and_a_failed_answer_asked_again()
  {
   let scratch = Scratch::new().await;
   let asked = Arc::new(Asked::default());
@@ -778,38 +799,35 @@ async fn written_words_alone_are_derived_on_a_slot_the_agreed_readings_first_and
   let prompts = asked.prompts.lock().unwrap().clone();
 
   assert_eq!(prompts.len(), 2, "the failed answer is asked again: {prompts:?}");
-  assert!(prompts[0].contains("- Nuxt: 넉스트"), "the agreed readings come first: {}", prompts[0]);
+
+  // The line reaches the review as the conversion gave it and the name table stands out of the turn altogether: what
+  // the rules settled is already in the words it is handed, and a row the check refuses went into none of them.
   assert!(
-    !prompts[0].contains("시비뤌"),
-    "a row the check refuses is no agreed reading: {}",
+    prompts[0].contains("넉스트 and the Qwen model"),
+    "the converted line is what the review works on: {}",
+    prompts[0]
+  );
+  assert!(
+    prompts[0].contains("The words you are given") && !prompts[0].contains("The agreed readings"),
+    "no reading of the table is handed over: {}",
     prompts[0]
   );
   assert!(
     !prompts[0].contains("Claude"),
-    "a name the line does not hold hands no reading: {}",
+    "a name the line holds no spelling of stands out of it: {}",
     prompts[0]
   );
-  assert!(prompts[0].contains("Nuxt and the Qwen model"), "{}", prompts[0]);
+  assert!(
+    !prompts[0].contains("시비뤌"),
+    "a row whose own reading the check refuses is put into no line: {}",
+    prompts[0]
+  );
   assert!(prompts[1].contains("\"Qwen\"") && prompts[1].contains("Latin letter"), "{}", prompts[1]);
-
-  // The line's readings are read once for it, so a retry hands and checks against the very same list.
-  let handed = |prompt: &str| {
-    let from = prompt.find("The agreed readings").expect("the agreed readings are handed");
-    let rest = &prompt[from..];
-    let to = ["Runs said in one breath", "The written words"]
-      .iter()
-      .filter_map(|heading| rest.find(heading))
-      .min()
-      .expect("a section follows the readings");
-
-    rest[..to]
-      .lines()
-      .filter(|row| row.starts_with("- "))
-      .map(str::to_owned)
-      .collect::<Vec<_>>()
-  };
-
-  assert_eq!(handed(&prompts[0]), handed(&prompts[1]), "every try of the line hands the one list");
+  assert!(
+    prompts[1].contains("넉스트 and the Qwen model"),
+    "every try of the line hands and is held to the one converted line: {}",
+    prompts[1]
+  );
 
   let slot = asked.slots.lock().unwrap()[0].clone();
 
@@ -877,6 +895,33 @@ async fn written_words_alone_are_derived_on_a_slot_the_agreed_readings_first_and
     .get("rows");
 
   assert_eq!(hashes, 0, "an identifier is no name and gets no row");
+
+  // What each stage gave stands with the row: the line as the conversion gave it, the reading it put in and the words
+  // it left, and that the review's answer is what the voice is handed.
+  let kept = kept(&mut store, id).await;
+
+  assert_eq!(
+    kept.converted.as_deref(),
+    Some("넉스트 and the Qwen model"),
+    "the converted line: {:?}",
+    kept.converted
+  );
+  assert!(
+    kept.changed.as_deref().is_some_and(|held| held.contains("\"rule\":\"name\"")),
+    "the table's reading is kept as the name rule's: {:?}",
+    kept.changed
+  );
+  assert!(
+    kept
+      .left
+      .as_deref()
+      .is_some_and(|held| held.contains("\"written\":\"Qwen\"") && held.contains("\"reason\":\"no_rule\"")),
+    "the word no rule settled is kept with its reason: {:?}",
+    kept.left
+  );
+  assert_eq!(kept.corrected, None, "the review named no word of its own");
+  assert_eq!(kept.found, None, "the answer that stands passed the check");
+  assert_eq!(kept.from.as_deref(), Some("review"), "the words the voice says came from the review");
 
   store.close().await.expect("the store connection closes");
 }
@@ -1058,7 +1103,7 @@ async fn a_road_that_refuses_one_cause_on_try_after_try_ends_the_line_without_as
     &engine,
     "POST",
     "/syntheses",
-    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up.", "language": "ko" })),
   )
   .await;
 
@@ -1104,7 +1149,7 @@ async fn a_slot_the_pool_holds_back_is_asked_every_try_though_it_holds_it_for_th
     &engine,
     "POST",
     "/syntheses",
-    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up.", "language": "ko" })),
   )
   .await;
 
@@ -1172,7 +1217,7 @@ async fn a_slot_the_pool_holds_back_tells_what_it_is_held_for_while_the_line_wai
     &engine,
     "POST",
     "/syntheses",
-    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up.", "language": "ko" })),
   )
   .await;
 
@@ -1208,7 +1253,7 @@ async fn a_slot_never_let_in_ends_the_line_naming_what_held_it_and_asks_one_slot
     &engine,
     "POST",
     "/syntheses",
-    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up." })),
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen is up.", "language": "ko" })),
   )
   .await;
 
@@ -1361,15 +1406,16 @@ async fn a_briefing_stopped_while_its_words_are_derived_gives_back_what_its_line
 }
 
 #[tokio::test]
-async fn the_settled_month_and_day_readings_are_handed_over_and_the_line_kept_whole() {
+async fn a_line_the_conversion_sets_is_spoken_from_it_without_a_model_being_asked() {
   let scratch = Scratch::new().await;
   let asked = Arc::new(Asked::default());
   let line = "오늘 아침 브리핑입니다. 시장은 어제보다 조금 안정을 되찾았고, 투자자들은 다음 주에 나올 물가 \
     지표와 금리 전망을 기다리고 있습니다. 11월 5일 발표된 지표 가운데 소비자 물가가 가장 눈에 띄었고, \
     시장의 반응도 잠잠했습니다.";
-  let heard = line.replace("11월 5일", "십일월 오일");
+  let settled = line.replace("11월 5일", "십일월 오일");
 
-  *asked.answers.lock().unwrap() = vec![json!({ "spoken": heard, "readings": [] }).to_string()];
+  // The road has no answer to give: were a turn ever asked of this line, it would fail and the line with it.
+  *asked.answers.lock().unwrap() = vec![];
 
   let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
@@ -1386,23 +1432,228 @@ async fn the_settled_month_and_day_readings_are_handed_over_and_the_line_kept_wh
     call(&engine, "POST", "/syntheses", Some(json!({ "voiceName": "voice-a", "text": line }))).await;
 
   assert_eq!(status, StatusCode::CREATED, "{made}");
+  assert_eq!(
+    made["spoken"],
+    settled.as_str(),
+    "the answer already holds the words the conversion gave"
+  );
+  assert_eq!(made["text"], line, "the written line stands as given, nothing of it lost");
+  assert_eq!(
+    made["wait"]["on"], "demand",
+    "the words stage is over, so the line waits for its card: {made}"
+  );
 
   let id = made["id"].as_i64().expect("an id");
   let read = read_until(&engine, id, |read| read["spoken"].is_string()).await;
 
-  assert_eq!(read["text"], line, "the written line stands as given, nothing of it lost");
-  assert_eq!(read["spoken"], heard, "{read}");
+  assert_eq!(read["spoken"], settled.as_str(), "{read}");
+  assert!(
+    asked.prompts.lock().unwrap().is_empty() && asked.slots.lock().unwrap().is_empty(),
+    "a line the rules settled holds no slot and asks no turn: {}",
+    asked.slots.lock().unwrap().len()
+  );
+
+  let kept = kept(&mut store, id).await;
+
+  assert_eq!(
+    kept.converted.as_deref(),
+    Some(settled.as_str()),
+    "the converted line is kept with its row"
+  );
+  assert!(
+    kept
+      .changed
+      .as_deref()
+      .is_some_and(|held| held.contains("\"written\":\"11월\"") && held.contains("\"said\":\"십일월\"")),
+    "each reading the table put in is kept: {:?}",
+    kept.changed
+  );
+  assert_eq!(
+    kept.left.as_deref(),
+    Some("[]"),
+    "the conversion left nothing, which is not the same as its never having run"
+  );
+  assert_eq!(kept.corrected, None, "no review was asked, so it corrected nothing");
+  assert_eq!(kept.found, None, "nothing was refused");
+  assert_eq!(kept.from.as_deref(), Some("code"), "the words the voice is handed are the rules' own");
+
+  store.close().await.expect("the store connection closes");
+}
+
+#[tokio::test]
+async fn a_line_the_conversion_could_not_set_is_reviewed_and_its_left_words_are_named_in_its_record() {
+  let scratch = Scratch::new().await;
+  let asked = Arc::new(Asked::default());
+
+  *asked.answers.lock().unwrap() = vec![
+    r#"{"spoken": "세시 사십칠분에 파일을 올렸고 십이퍼센트를 남겼어요. 퀜이 그 뒤에 있습니다.",
+       "readings": [{"written": "Qwen", "said": "퀜"}]}"#
+      .to_owned(),
+  ];
+
+  let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
+  let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
+
+  // The clock and the percent are the rules' own and go into the line by code; the name no row holds is left, so the
+  // line still needs the review.
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(
+      json!({ "voiceName": "voice-a", "text": "03:47에 파일을 올렸고 12%를 남겼어요. Qwen이 그 뒤에 있습니다.",
+        "language": "ko" }),
+    ),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "{made}");
+  assert_eq!(made["spoken"], Value::Null, "a word is left, so the words do not stand yet: {made}");
+
+  let id = made["id"].as_i64().expect("an id");
+
+  read_until(&engine, id, |read| read["spoken"].is_string()).await;
 
   let prompt = asked.prompts.lock().unwrap()[0].clone();
 
   assert!(
-    prompt.contains("- 11월: 십일월"),
-    "the month's settled reading is handed over: {prompt}"
+    prompt.contains("세시 사십칠분에 파일을 올렸고 십이퍼센트를 남겼어요. Qwen이 그 뒤에 있습니다."),
+    "the review is handed the converted line, its figures said by the rules: {prompt}"
   );
-  assert!(prompt.contains("- 5일: 오일"), "the day's settled reading is handed over: {prompt}");
-  assert!(prompt.contains(line), "the written line reaches the model whole: {prompt}");
+  assert!(
+    !prompt.contains("03:47") && !prompt.contains("12%"),
+    "a word the rules settled stands in it only as the rules wrote it: {prompt}"
+  );
+
+  let kept = kept(&mut store, id).await;
+
+  assert!(
+    kept.left.as_deref().is_some_and(
+      |held| held.contains("\"written\":\"Qwen이\"") && held.contains("\"reason\":\"no_rule\"")
+    ),
+    "the word the review was asked about is kept with the reason it was left: {:?}",
+    kept.left
+  );
+  assert_eq!(kept.from.as_deref(), Some("review"), "the words the voice is handed are the review's");
+
+  let chosen = store
+    .fetch_one(r#"SELECT "ko" FROM "voice_names" WHERE "written" = 'Qwen'"#)
+    .await
+    .expect("the reading the review chose is kept");
+  let read: String = chosen.get("ko");
+
+  assert_eq!(read, "퀜", "the next line says the name by the table, with no model asked");
 
   store.close().await.expect("the store connection closes");
+}
+
+#[tokio::test]
+async fn a_line_whose_answer_the_check_refuses_keeps_what_it_refused_with_its_row() {
+  let scratch = Scratch::new().await;
+  let asked = Arc::new(Asked::default());
+
+  // Every answer leaves the name in the line's own letters, which the check of a Korean line never passes.
+  *asked.answers.lock().unwrap() =
+    vec![r#"{"spoken": "Qwen이 섰습니다.", "readings": []}"#.to_owned(); QUICK.tries as usize];
+
+  let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
+  let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(json!({ "voiceName": "voice-a", "text": "Qwen이 섰습니다.", "language": "ko" })),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "{made}");
+
+  let id = made["id"].as_i64().expect("an id");
+  let read = read_until(&engine, id, |read| read["state"] == "failed").await;
+
+  assert!(
+    read["failure"].as_str().unwrap_or_default().contains("did not stand after 3 tries"),
+    "{read}"
+  );
+
+  let held = store
+    .fetch_one(
+      format!(r#"SELECT "found", "spoken", "spoken_from" FROM "voice_syntheses" WHERE "id" = {id}"#)
+        .as_str(),
+    )
+    .await
+    .expect("the line's record is kept");
+  let found: Option<String> = held.get("found");
+  let spoken: Option<String> = held.get("spoken");
+  let from: Option<String> = held.get("spoken_from");
+
+  assert_eq!(
+    found.as_deref(),
+    Some("the spoken words hold the word \"Qwen이\", which holds a Latin letter"),
+    "what the check last refused stands with the row that ended with no words"
+  );
+  assert_eq!(spoken, None, "no words came to stand");
+  assert_eq!(from, None, "and no stage is named for words that never stood");
+
+  store.close().await.expect("the store connection closes");
+}
+
+#[test]
+fn only_a_line_whose_every_word_is_said_and_passes_the_check_is_spoken_with_no_model() {
+  let nothing_left = |line: &str| convert::Converted {
+    line: line.to_owned(),
+    changed: vec![],
+    left: vec![],
+  };
+  let most = bmo_voice::speech::spoken::MOST_SPOKEN;
+
+  assert_eq!(
+    spoken::settled(&nothing_left("오늘 백업이 끝났습니다."), Language::Ko),
+    Some("오늘 백업이 끝났습니다."),
+    "a line the conversion changed nothing in and left nothing in is spoken as it stands"
+  );
+  assert_eq!(
+    spoken::settled(
+      &convert::Converted {
+        line: "백업이 끝났습니다.".to_owned(),
+        changed: vec![change("Qwen", "퀜", Rule::Name)],
+        left: vec![],
+      },
+      Language::Ko,
+    ),
+    Some("백업이 끝났습니다."),
+    "a line it changed is settled by the change"
+  );
+  assert_eq!(
+    spoken::settled(&nothing_left("백업이 끝났습니다. Qwen."), Language::Ko,),
+    None,
+    "a word nothing settled is left in the line, so the line is not speakable yet"
+  );
+  assert_eq!(
+    spoken::settled(
+      &convert::Converted {
+        line: "백업이 끝났습니다.".to_owned(),
+        changed: vec![],
+        left: vec![Left {
+          written: "Qwen".to_owned(),
+          reason: Reason::NoRule
+        }],
+      },
+      Language::Ko,
+    ),
+    None,
+    "a word the conversion left asks the review whatever the rest of the line"
+  );
+  assert_eq!(
+    spoken::settled(&nothing_left(&"가".repeat(most + 1)), Language::Ko),
+    None,
+    "words past the bound every line is spoken within go to the review, which answers them within it"
+  );
+  assert_eq!(
+    spoken::settled(&nothing_left("The backup finished."), Language::En),
+    Some("The backup finished."),
+    "an English line with no figure and no row to apply says its own words"
+  );
 }
 
 #[tokio::test]
@@ -1510,7 +1761,8 @@ async fn takes_up_left_lines() {
       r#"INSERT INTO "voice_syntheses" ("id", "voice_name", "text", "spoken", "language", "state", "created_at")
          VALUES (900, 'voice-a', 'Qwen is up.', '퀜이 섰습니다.', 'ko', 'speaking', 0),
                 (901, 'voice-gone', 'Gone.', NULL, NULL, 'waiting', 0),
-                (902, 'voice-a', 'Qwen is up.', NULL, 'ko', 'waiting', 0)"#,
+                (902, 'voice-a', 'Qwen is up.', NULL, 'ko', 'waiting', 0),
+                (903, 'voice-a', '오늘 백업이 끝났습니다.', NULL, 'ko', 'waiting', 0)"#,
     )
     .await
     .expect("the lines a process left are written");
@@ -1519,7 +1771,7 @@ async fn takes_up_left_lines() {
     .await
     .expect("the left lines are read");
 
-  assert_eq!(taken, 2, "the lines whose voice stands are taken up");
+  assert_eq!(taken, 3, "the lines whose voice stands are taken up");
 
   let spoken = read_until(&engine, 900, |read| read["state"] == "failed").await;
 
@@ -1535,6 +1787,20 @@ async fn takes_up_left_lines() {
   .await;
 
   assert_eq!(deriving["state"], "waiting", "a line with no spoken words has them derived: {deriving}");
+
+  // A line an earlier process left carries no conversion of this one's: it is converted again as it is taken up, and
+  // where the rules settle every word of it its own words are spoken, with no agency named anywhere.
+  let settled = read_until(&engine, 903, |read| read["spoken"].is_string()).await;
+
+  assert_eq!(
+    settled["spoken"], "오늘 백업이 끝났습니다.",
+    "a left line the rules settle needs no model and no agency: {settled}"
+  );
+
+  let kept = kept(&mut store, 903).await;
+
+  assert_eq!(kept.converted.as_deref(), Some("오늘 백업이 끝났습니다."));
+  assert_eq!(kept.from.as_deref(), Some("code"), "the record says which stage said the words");
 
   store.close().await.expect("the store connection closes");
 }

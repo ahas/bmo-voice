@@ -178,6 +178,9 @@ Four clocks end a synthesis that nothing else would end. Their spans are the pol
 - **The line of its end says where it stood:** one a clock or its stop ends names the node and the demand its
   line was on, or what it waited for where it had no node yet (its spoken words, its card); one its node failed
   names that node in its reason.
+- **The line of its taking in names the stage its spoken words came from,** where they already stand: its caller's own
+  words, the rules' own words where the mechanical conversion settled every word of the line, or that its words are
+  left for the review.
 - **No line of the journal carries the words** of a synthesis.
 
 ### Taking a synthesis in
@@ -187,6 +190,9 @@ Four clocks end a synthesis that nothing else would end. Their spans are the pol
   answered 422 `unconverted-run` (「The spoken words」). A voice no list holds is answered 404 `not-found`; a voice
   that is not served is answered 422 `retired-voice`; an `emotion` outside the voice's is answered 422
   `unknown-emotion`. `style` and `seed` are laid over the voice's row for this one synthesis.
+- **A line the conversion settles is spoken from the moment it is taken in.** Where the caller gave no `spoken`, the
+  mechanical conversion left no word, and the converted words pass the check, those words are the line's `spoken` in
+  the answer, the line asks its card at once, and no model is ever asked about it (「The spoken words」).
 - **A delivery instruction is written in English.** Whatever its source, the row's own or a synthesis's `style`,
   it is handed to the voice server in English: one holding a letter outside the Latin script is put into English
   through the gate (「bmo-gate」) as the line is asked of its node, and the line's `text` and `spoken` stay as
@@ -238,11 +244,21 @@ server any other way.
   hundreds, with its counter written onto the last. An
   identifier that is no word, a commit hash among them, is said by its first four characters alone. A time zone's
   abbreviation is said as the place it names, before its time. Nothing else differs from the written words.
-- **A language model makes them, with judgement; no table and no rule of the engine's does.** Context decides how
-  a name, an acronym or a number is read aloud, so no reading table, substitution or romanisation produces them,
-  and the engine's own reading rules (「Script readings」, `docs/voice-plan.md`) unfold markup into the written
-  words and never read them. A caller writes them itself and passes `spoken`, or passes `text` alone and the
-  engine derives them (「How the engine derives the spoken words」).
+- **Three stages make them: the script, the mechanical conversion, and the review.** The written words are the script
+  the line's own reading rules made of what its caller sent (「Script readings」, `docs/voice-plan.md`,
+  「A line is spoken as a script」). The mechanical conversion (`docs/voice-plan.md`, 「The mechanical conversion」)
+  then puts in every reading the voice name table agrees for the line's words and says every figure its own rules
+  settle, by code, with no model asked and nothing handed over. The review mends the words the conversion could not
+  say, with judgement (「How the engine derives the spoken words」). Every road a line is spoken on runs the three in
+  this order: a synthesis's, on the words it takes in, a briefing's, on the script its reading rules made of them, and
+  a line an earlier process left, on the words its row keeps. Where a caller writes `spoken` itself there is no review,
+  but its words stand to the check against what the conversion made.
+- **What code settles, code settles, and no model is asked for it.** A line whose conversion left nothing and whose
+  converted words pass the check is spoken as they stand: they are its `spoken` the moment it is taken in, no slot of
+  the pool is asked and no model sees the line. Any other line goes to a model on its converted line, and the table is
+  never handed to it. Context still decides what only context decides: how a name no row holds is read, and what a
+  web address, a path or a piece of code is said for. The engine's reading rules (「Script readings」) unfold markup
+  into the written words and never read them.
 - **The check:** before a line is spoken its spoken words are checked for what was left unconverted or misread.
   It finds, and the engine never mends:
   - a letter of another script than the line's language writes: a Latin letter in a Korean line, a Hangul letter
@@ -267,15 +283,27 @@ server any other way.
     (`data/ko/voice-script.yaml`), a name's final consonant may be carried into a run after it that opens on no
     sound, and a run's own final consonant onto a name after it. A word of code, a path or an address, one holding a
     slash, a mark of code or a call's empty parentheses, and a span the script marks as code are said for what they
-    are or left out, and are not looked for. Where a derivation handed the model agreed readings, a Hangul spelling
-    one of them reads otherwise is a name, said as its reading or as written, and only the rest of its word is
-    looked for. An English line's words are not looked for. The check names the written word it did not find.
-- **A `spoken` a caller passed that fails the check is refused** 422 `unconverted-run`, the sentence naming the
-  first word that failed and what it holds, so a caller that claims to have converted a line and did not is
-  caught; it corrects that word and asks again. A derived one that fails is asked of the model again.
+    are or left out, and are not looked for. An English line's words are not looked for. The check names the written
+    word it did not find.
+- **The check is held against the line as the mechanical conversion gave it,** whatever wrote the spoken words: the
+  review's answer, a caller's `spoken`, and the conversion's own words alike. A word the table or the figure rules
+  settled is therefore looked for as the code wrote it, and an answer that says it otherwise does not stand. Nothing
+  the check refuses is mended by the engine.
+- **A `spoken` a caller passed stands to the same check as the review's answer does,** so no caller speaks a line over
+  the owner's row or leaves a figure unsaid. One that fails is refused 422 `unconverted-run`, the sentence naming the
+  first word that failed and what it holds, so a caller that claims to have converted a line and did not is caught; it
+  corrects that word and asks again. Where the caller's own written words are what failed, the sentence names its word
+  rather than the reading the engine's conversion put in its place. An answer of the review's that fails is asked
+  again, naming the word it failed on.
 
 ## How the engine derives the spoken words
 
+- **Only what the mechanical conversion cannot say reaches a model.** Every line taken in without `spoken` is
+  converted by code first (`docs/voice-plan.md`, 「The mechanical conversion」), and where it left no word and the
+  converted words pass the check, those words are the line's spoken words themselves: no slot is asked, no session is
+  started and nothing of agency is held for the line. Every other line goes to a model on its converted line, and the
+  voice name table is never handed to it: the readings the table agrees and the figures the rules settle already stand
+  in the words it is given, and its answer is held to the check against them.
 - **On a slot of agency's co-worker pool,** asked for the role `[spoken]` names in the settings,
   `transliterator` where they name none, on the road its role's order picks, or on the provider and model they
   name where they name the two together. The role is a registration of agency's (its `docs/agent-roles.md`) and
@@ -288,18 +316,18 @@ server any other way.
 - **In one role's session for the whole derivation,** started on the slot once it is let in, so the session
   runs as the slot's role on the provider, model and effort the slot was let in on; on the runner line
   `[spoken]` names, `search` where it names none, its instructions the engine's own (`prompts/spoken-words.md`)
-  and no tool allowed. Each try is one turn in it, handing the model the line's language, the agreed readings the
-  line's own words hold, the written words, in a Korean line the language's examples of runs written as
-  they sound (`data/ko/voice-script.yaml`), and, where the answer before failed the check, the word it failed on; a
-  turn names no road of its own. Each turn goes out under a run name no other try carries,
+  and no tool allowed. Each try is one turn in it, handing the model the line's language, its converted words, in a
+  Korean line the language's examples of runs written as they sound (`data/ko/voice-script.yaml`), and, where the
+  answer before failed the check, the word it failed on; a turn names no road of its own. Each turn goes out under a
+  run name no other try carries,
   `voice-synthesis-<synthesisId>-spoken-<drawn>-<try>`, its middle a number drawn for the derivation and its end the
   try's count, so a stop agency puts to one turn refuses no other. The session is ended and the slot given back once the spoken words stand; a slot or a
   session agency no longer holds is given up and a new one asked, and no try leaves a session of its own
   standing.
 - **What the engine writes into that request is English,** whatever the line's language: its instructions, its
   headings, the names of the fields the answer is asked to hold and the sentence asking for it. Only what the line
-  itself carries stands in its own language, and it is handed as material and never as an instruction: the written
-  words, the agreed readings, the examples of runs written as they sound, and the word a last answer failed on.
+  itself carries stands in its own language, and it is handed as material and never as an instruction: the converted
+  words, the examples of runs written as they sound, and the word a last answer failed on.
 - **A turn that ended with no answer is no answer to read.** Agency answers a turn's end with its `outcome`
   and, where it has one, its `reason`; a turn that wrote nothing and whose outcome is not `answered` — one
   that failed, or was stopped — is a try that did not answer, said with that outcome and reason, and its
@@ -307,23 +335,27 @@ server any other way.
 - **Agency binds the slot to the session** as it starts it, so the slot stands for as long as the session does
   and is given back with its end (agency's `docs/role-slots.md`, 「The line」); the engine binds nothing itself,
   and its own give-back after the session's end finishes a slot agency may already have given back.
-- **The agreed readings come first, the model's judgement after:** the rows of the voice name table
-  (`docs/store.md`, `voice_names`) whose spelling the line's own written words hold, each with its reading in the
-  line's language, are handed over as readings to apply as they stand, and the model reads whatever else the words
-  need with its own judgement. A spelling is held where nothing that is a letter or a figure stands before it and no
-  roman letter or figure follows it, so a Korean particle may be written onto one and a spelling holding a hyphen, a
-  dot, a space or a number is matched as the table keys it; matches are made without regard to case, as the table is
-  keyed, and where two spellings stand at one place the longer is taken, so a name that holds a shorter one inside it
-  is matched whole. A row the line holds no spelling of is no reading of that line and is not handed over, and a line
-  holding none is told so. A row whose reading the check refuses as the spoken words of its own spelling, a number in
-  it not said as written above all, is no agreed reading and is not handed over either. A name's reading is held to
-  the check's letters, marks and numbers alone: it may say the Hangul of its spelling otherwise, as the owner's
-  correction of a misspelled name does.
-- **The list is read once for the line,** before its first try, and every try of that line hands the model and holds
-  its answer to that one list, so a retry asks the same readings again whatever the answer that failed said. A store
-  that will not answer is a try that failed and is asked again, as every other wait is.
-- **A reading the model chose is kept:** its answer names each name it read that the readings did not hold, and
-  each is written into the voice name table, so the same spelling is read the same way next time. A spelling
+- **Every reading the table agrees is in the words before the model is asked.** The conversion puts a row in where it
+  says a whole word, matched as the table keys it: a spelling is held where nothing that is a letter or a figure stands
+  before it and no roman letter or figure follows it, so a Korean particle may be written onto one and a spelling
+  holding a hyphen, a dot, a space or a number is matched as the table keys it; matches are made without regard to
+  case, and where two spellings stand at one place the longer is taken, so a name that holds a shorter one inside it is
+  matched whole. A row whose reading the check refuses for its own spelling goes into no line, and where more than one
+  reading is right for a word none goes in. What the conversion leaves stands in the line as it was written, and that
+  is what the model reads with its own judgement: a name no row holds, an address, a path or code, a figure the rules
+  do not settle, and a figure of an English line. The owner's row is the first word, and the model is never asked over
+  it (`docs/voice-plan.md`, 「The mechanical conversion」).
+- **The conversion is run once for the line,** before its first try, and every try of that line hands the model and
+  holds its answer to that one converted line, so a retry asks the same words again whatever the answer that failed
+  said. A name table that will not answer is a try that failed and is asked again, as every other wait is. Where a line
+  stands with no conversion kept, one an earlier process left among them, its speaking runs the conversion then, and
+  what it gave is kept as the line's record and handed on as the words the next stage works on.
+- **What each stage gave is kept with the synthesis's row** (`docs/store.md`, `voice_syntheses`): the converted line,
+  what the conversion changed and what it left, what the review answered for a left word, what the check last refused,
+  and which stage's words the voice says. It is the engine's own record and none of it is answered to a caller.
+- **A reading the model chose is kept:** its answer names each name it read that no row of the table held, and
+  each is written into the voice name table, so the same spelling is read the same way next time, by the conversion
+  and with no model asked. A spelling
   the table holds is never written over: the owner's correction of a row (`scripts/voice-names.ts --set`) wins
   from then on. The one exception is a row the check refuses, which the next chosen reading that passes writes
   over, so long as the row still holds the reading refused. A chosen reading the check refuses against its
@@ -755,7 +787,7 @@ tool」).
 | `[units.node]` | `address` and `token_file?` of the node service |
 | `[units.arbiter]` | `address` and `token_file?` of the arbiter's master, which grants every synthesis its card |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
-| `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool derives the spoken words; a line with no `spoken` waits, its `waitingOn` saying so, while none is named |
+| `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool reviews what the mechanical conversion left; a line with a word left for the review waits, its `waitingOn` saying so, while none is named, and a line the conversion settles needs no agency at all |
 | `[units.gate]` | optional, `address` and `token_file?` of the gate, whose translator puts a delivery instruction into English (「bmo-gate」); one in another script goes as written while none is named |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |

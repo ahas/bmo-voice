@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use bmo_text::js;
 use serde::{Deserialize, Serialize};
 
-use super::figures::{Settled, said_word};
+use super::figures::{Settled, is_figure_mark, said_word};
 use super::reading::{Found, Language, VoiceName, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
@@ -186,6 +186,14 @@ fn says_itself(character: char, language: Language) -> bool {
   character.is_alphabetic() && !language.foreign_letter(character)
 }
 
+// Whether everything a language leaves unsaid of a word is a figure's own parts: figures, and the marks a figure is
+// written with, with at least one figure among them. Such a word is one the figure rules did not settle, which is the
+// review's to read, and not a word an address, a path or code is written with.
+fn says_a_figure(unsaid: &[char]) -> bool {
+  unsaid.iter().any(|character| character.is_numeric())
+    && unsaid.iter().all(|character| character.is_numeric() || is_figure_mark(*character))
+}
+
 // Why the conversion stops at one word, in the order the reasons tell most: a row that agrees more than one reading,
 // then a row that says nothing or says what the check refuses, then a word whose parts cannot all be said.
 fn reason(
@@ -209,8 +217,17 @@ fn reason(
   let written = js::text(&characters[word.start..word.end]);
 
   if held.is_empty() {
-    return unconverted(&written, language)
-      .map(|_| if written.chars().any(is_mark) { Reason::Mark } else { Reason::NoRule });
+    return unconverted(&written, language).map(|_| {
+      // A word of figures the line's language does not say for itself is the review's, and a mark a figure is written
+      // with is no mark of an address, a path or code: an English line's figures reach here, where its rules do not
+      // run, and so does a Korean word whose figure the rules would not settle
+      // (`docs/voice-plan.md`, 「The mechanical conversion」).
+      if says_a_figure(&unsaid(characters, word, &[], language)) || !written.chars().any(is_mark) {
+        Reason::NoRule
+      } else {
+        Reason::Mark
+      }
+    });
   }
 
   let stops = unsaid(characters, word, held, language);

@@ -99,18 +99,19 @@ One row per text handed to the engine.
 | `converted` | the line the mechanical conversion gave back; null until it ran |
 | `changed` | the conversion's list of what it changed, each as the word the line wrote, the word put in and the rule that said them, as JSON; null until it ran, empty where it changed nothing |
 | `left_words` | the conversion's list of what it left, each as the word whole and the reason it was left, as JSON; null until it ran, empty where it left nothing |
-| `corrected` | what the review corrected, each as the word and the word it answered for it, as JSON; null where no review was asked, empty where one was asked and mended nothing |
-| `found` | what the check of the spoken words found, the English sentence naming the word it failed on and what that word holds; null where the words stood |
+| `corrected` | what the review answered in place of a word the line stood on, each as the word and the word it answered for it, as JSON; null where its answer named no word of its own, empty where it was asked and mended nothing |
+| `found` | what the check refused in words a stage wrote, the English sentence naming the word it failed on and what that word holds, kept from the last answer it refused; null where spoken words came to stand |
 | `spoken_from` | where the spoken words came from: `code` where the conversion's own words were spoken, `review` where a model mended them, `caller` where the caller wrote them; null until they stand |
 | `duration_ms` | the sound's length once it is done; null before |
 | `created_at` | when it was taken in, in epoch milliseconds |
 
 - **The row keeps what each stage of a line gave,** so a word the room heard said wrongly is traced to the stage
   that said it. `text` is the script the words were given as; `converted`, `changed` and `left_words` are what the
-  conversion made of it and what it could not say; `corrected` is what the review mended; `found` is what the check
-  said of the words that stand; and `spoken_from` names the stage the words came from. Every one of them is the
-  engine's own record: none is answered to a caller, and the member a synthesis answers with and the event that
-  ends it hold none of them (`docs/boundary-api.md`, 「The spoken words」).
+  conversion made of it and what it could not say; `corrected` is what the review answered for a word of the converted
+  line; `found` is what the check refused on the way; and `spoken_from` names the stage the words came from. The
+  conversion's part is kept as the line is taken in, and the rest as its words come to stand, or as the line ends
+  without any. Every one of them is the engine's own record: none is answered to a caller, and the member a synthesis
+  answers with and the event that ends it hold none of them (`docs/boundary-api.md`, 「The spoken words」).
 - **The words the conversion left stand in `left_words`,** since `left` alone is a word the database reserves.
 - **A stage that did not run leaves its column null,** which is what tells a reader of the row that the line never
   reached it; an empty list is a stage that ran and had nothing to say.

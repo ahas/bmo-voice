@@ -1,22 +1,24 @@
 //! A line's spoken words derived from its written words (`docs/boundary-api.md`, 「How the engine derives the spoken
-//! words」): a model on a slot of agency's co-worker pool writes them with judgement, the agreed readings of the
-//! voice name table that the line's own words hold handed to it first, and the check holds the answer to what a
-//! voice can say. An answer that fails is asked again, as is every refusal and every silence on the way and every
-//! slot the pool holds back — a held slot
-//! tells what holds it, and one held past its try's span fails that try — each wait longer than the one before,
+//! words」): the mechanical conversion (`docs/voice-plan.md`, 「The mechanical conversion」) runs first, with the whole
+//! voice name table read for the line, and where it settles every word and its own words pass the check they are the
+//! spoken words and no model is asked at all. Any other line goes to a model on a slot of agency's co-worker pool,
+//! handed its converted line and never the table, and the check holds its answer to that line. An answer that fails is
+//! asked again, as is every refusal and every silence on the way and every slot the pool holds back: a held slot tells
+//! what holds it, and one held past its try's span fails that try, each wait longer than the one before,
 //! until the policy's count of tries is spent. A road that refuses the very same cause on try after try is given up
 //! on as soon as that count of repeats is spent, its own count standing under the tries. The readings the model
 //! chose for names the table did not hold are written into it.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::context::{Clocks, Context};
-use crate::script::reading::{Language, VoiceName, is_identifier, places};
-use crate::script::unconverted::{Finding, found_agreed, found_in_reading};
+use crate::script::convert::{self, Converted};
+use crate::script::reading::{Language, VoiceName, is_identifier};
+use crate::script::unconverted::{Finding, found, found_in_reading};
+use crate::store::syntheses::SpokenFrom;
 use crate::store::voices;
 use crate::units::UnitError;
 use crate::units::agency::{Agency, Slot, SlotAsk, Turned};
@@ -46,11 +48,51 @@ struct Answer {
   readings: Vec<Chosen>,
 }
 
-/// A reading the model chose for a name the agreed readings did not hold.
+/// A reading the model chose for a name no row of the voice name table held.
 #[derive(Debug, Deserialize)]
 struct Chosen {
   written: String,
   said: String,
+}
+
+/// What the mechanical conversion gave for a line, its rows read from the table for it
+/// (`docs/voice-plan.md`, 「The mechanical conversion」). The one place a road asks what a line's words are said as. A
+/// table that will not answer is answered so, and the line is asked again as every other wait is.
+pub async fn converted(context: &Context, language: Language, text: &str) -> Result<Converted, String> {
+  let names = voices::said_names(&context.db)
+    .await
+    .map_err(|why| format!("the voice name table was not read: {why}"))?;
+
+  Ok(convert::convert(text, language, &names))
+}
+
+/// The words a line is spoken with where the conversion settled it whole (`docs/boundary-api.md`, 「The spoken
+/// words」): its converted words, where it left no word, they pass the same check a review's answer stands to, and
+/// they stand within the bound every line's spoken words are held to. None where a model must be asked: a word the
+/// rules could not settle is left in them, or they hold something no voice says.
+pub fn settled(conversion: &Converted, language: Language) -> Option<&str> {
+  let words = conversion.line.trim();
+
+  (conversion.left.is_empty()
+    && words.chars().count() <= MOST_SPOKEN
+    && found(&conversion.line, words, language).is_none())
+  .then_some(words)
+}
+
+/// A line's spoken words as its derivation ended: what the conversion gave, the words the voice is handed, and the
+/// stage those words came from (`docs/store.md`, `voice_syntheses`).
+pub struct Derived {
+  pub conversion: Converted,
+  pub words: String,
+  pub from: SpokenFrom,
+}
+
+/// Why a derivation gave no spoken words: the sentence its synthesis's `failure` keeps, what the check last refused
+/// where an answer of the review's was what failed, and the conversion it got as far as.
+pub struct GivenUp {
+  pub conversion: Option<Converted>,
+  pub why: String,
+  pub found: Option<String>,
 }
 
 // Why one try gave no spoken words.
@@ -137,42 +179,60 @@ impl Pacing {
   }
 }
 
-/// The spoken words of `text` said in `language`, asked until they stand on slots asked for `asker`, or why the last
-/// try failed: once the pacing's tries are spent, or once the road has refused one cause on `same_cause_tries` tries
-/// running; `told` is handed an English sentence each time how the derivation stands changes.
+/// The words a line is spoken with where its caller gave none (`docs/boundary-api.md`, 「How the engine derives the
+/// spoken words」). `conversion` is the one the line was taken in with, where it had one: a line taken in while the
+/// name table would not answer, and a line an earlier process left, are converted here instead, asked again as every
+/// other wait is. Where the conversion settles the line, its own words are answered and no model is asked; every other
+/// line is put to the review on a slot asked for `asker` until its words stand, or the pacing's tries are spent, or the
+/// road's own same refusal is spent. `told` is handed an English sentence each time how the derivation stands changes.
 pub async fn derived(
   context: &Context,
   id: i64,
   language: Language,
   text: &str,
+  conversion: Option<Converted>,
   asker: Option<&str>,
   told: &mut (dyn FnMut(&str) + Send),
-) -> Result<String, String> {
+) -> Result<Derived, GivenUp> {
+  const NOT_CONVERTED: &str = "the line's words have not been converted yet";
   let pacing = context.clocks.spoken;
   let drawn = rand::random::<u32>();
-  let mut readings = agreed(context, language, text).await;
+  let mut conversion = conversion.map_or_else(|| Err(NOT_CONVERTED.to_owned()), Ok);
   let mut failed: Option<Finding> = None;
   let mut held: Option<Held> = None;
   let mut refused = Refused::default();
   let mut tried = 0;
 
   loop {
-    told(DERIVING);
     tried += 1;
 
-    // The line's agreed readings are read once for it, so every try hands the model and holds the check to the one
-    // list. A store that would not answer is read again by the next try, which waits as a try that met agency
-    // silent does.
-    if readings.is_err() {
-      readings = agreed(context, language, text).await;
+    // The line's rows are read once for it, so every try hands the model the one converted line and holds its answer
+    // to that same line. A store that would not answer is read again by the next try, which waits as a try that met
+    // agency silent does.
+    if conversion.is_err() {
+      conversion = converted(context, language, text).await;
     }
 
-    let missed = match (&readings, context.units.agency.as_ref()) {
-      (Err(why), _) => Missed::Waiting(format!("the agreed readings were not read: {why}")),
+    // Where the conversion settled every word of the line, its words are the spoken words, and the line never reaches
+    // a model or the pool at all.
+    if let Ok(held) = &conversion
+      && let Some(words) = settled(held, language)
+    {
+      return Ok(Derived {
+        conversion: held.clone(),
+        words: words.to_owned(),
+        from: SpokenFrom::Code,
+      });
+    }
+
+    told(DERIVING);
+
+    let missed = match (&conversion, context.units.agency.as_ref()) {
+      (Err(why), _) => Missed::Waiting(why.clone()),
       (Ok(_), None) => {
         Missed::Stopped("no agency is named in the settings, so no spoken words can be derived".to_owned())
       }
-      (Ok(agreed), Some(agency)) => {
+      (Ok(basis), Some(agency)) => {
         let standing = match held.take() {
           Some(standing) => Ok(standing),
           None => {
@@ -190,13 +250,18 @@ pub async fn derived(
             let turn = Try {
               name: format!("voice-synthesis-{id}-spoken-{drawn:08x}-{tried}"),
               language,
-              text,
-              agreed,
+              converted: &basis.line,
               failed: failed.as_ref(),
             };
 
             match tried_once(context, agency, standing, &turn).await {
-              Came::Spoken(words) => return Ok(words),
+              Came::Spoken(words) => {
+                return Ok(Derived {
+                  conversion: basis.clone(),
+                  words,
+                  from: SpokenFrom::Review,
+                });
+              }
               Came::Missed(missed, kept, unconverted) => {
                 held = kept;
 
@@ -217,7 +282,11 @@ pub async fn derived(
     if tried >= pacing.tries {
       give_the_line_up(context, held.take()).await;
 
-      return Err(format!("its spoken words did not stand after {tried} tries: {why}"));
+      return Err(GivenUp {
+        conversion: conversion.ok(),
+        why: format!("its spoken words did not stand after {tried} tries: {why}"),
+        found: failed.map(|found| found.to_string()),
+      });
     }
 
     // The road answered, and answered the same way as the tries before it: it has refused this line, and waiting
@@ -225,10 +294,14 @@ pub async fn derived(
     if running >= pacing.same_cause_tries {
       give_the_line_up(context, held.take()).await;
 
-      return Err(format!(
-        "its spoken words did not stand after {tried} tries: {why}; the road refused the same cause on {running} \
-         tries running, so the rest of its tries were not asked"
-      ));
+      return Err(GivenUp {
+        conversion: conversion.ok(),
+        why: format!(
+          "its spoken words did not stand after {tried} tries: {why}; the road refused the same cause on {running} \
+           tries running, so the rest of its tries were not asked"
+        ),
+        found: failed.map(|found| found.to_string()),
+      });
     }
 
     let wait = pacing.wait_after(tried);
@@ -275,13 +348,12 @@ async fn give_the_line_up(context: &Context, standing: Option<Held>) {
 }
 
 // One try's turn: the run name it goes out under, which no other try carries, so a stop put to one refuses no other;
-// the line's agreed readings, the same list every try of it hands and checks against; and what its prompt hands
-// over.
+// the line as the mechanical conversion gave it, the same words every try of it hands and checks against; and what its
+// prompt hands over.
 struct Try<'a> {
   name: String,
   language: Language,
-  text: &'a str,
-  agreed: &'a [(String, String)],
+  converted: &'a str,
   failed: Option<&'a Finding>,
 }
 
@@ -366,19 +438,16 @@ enum Refusal {
   Unconverted(Finding),
 }
 
-// Whether an answer's spoken words pass the check against the written words, a name the agreed readings the model was
-// handed spell in Hangul said as their reading or as written, and stand within the bound every line is spoken within.
-fn checked(
-  answer: &Answer,
-  written: &str,
-  language: Language,
-  agreed: &[(String, String)],
-) -> Result<(), Refusal> {
+// Whether an answer's spoken words pass the check against the line as the mechanical conversion gave it and stand
+// within the bound every line is spoken within. Every reading the table agrees and every figure the rules settle
+// already stands in that line, so an answer that says one of them otherwise, or leaves a number unsaid, does not
+// stand, and nothing of the answer is mended here.
+fn checked(answer: &Answer, converted: &str, language: Language) -> Result<(), Refusal> {
   if answer.spoken.trim().chars().count() > MOST_SPOKEN {
     return Err(Refusal::Unread(format!("the spoken words run past {MOST_SPOKEN} characters")));
   }
 
-  match found_agreed(written, &answer.spoken, language, agreed) {
+  match found(converted, &answer.spoken, language) {
     Some(found) => Err(Refusal::Unconverted(found)),
     None => Ok(()),
   }
@@ -394,25 +463,17 @@ fn read_answer(written: &str) -> Result<Answer, Refusal> {
   serde_json::from_str(object).map_err(|why| Refusal::Unread(format!("the answer did not read: {why}")))
 }
 
-// The turn the model is asked: the line's language, the readings the line's own words hold, the written words, and
-// the word the last answer failed on where it failed.
-fn turn_prompt(
-  language: Language,
-  agreed: &[(String, String)],
-  text: &str,
-  failed: Option<&Finding>,
-) -> String {
+// The turn the model is asked: the line's language, its converted words, and the word the last answer failed on where
+// it failed. The voice name table is never handed over: every reading it agrees for the line already stands in the
+// words the conversion wrote.
+fn turn_prompt(language: Language, converted: &str, failed: Option<&Finding>) -> String {
   let mut prompt = format!("The line's language: {}.\n\n", language.named());
 
-  prompt.push_str("The agreed readings, each applied exactly as it stands:\n");
-
-  if agreed.is_empty() {
-    prompt.push_str("(none)\n");
-  }
-
-  for (written, said) in agreed {
-    prompt.push_str(&format!("- {written}: {said}\n"));
-  }
+  prompt.push_str(
+    "The words you are given are the line as the engine's own rules converted it: every reading of its name table, \
+     and every figure its rules settle, already stands in them. Keep every one of them exactly as it stands, and read \
+     with your own judgement only what still stands unconverted.\n",
+  );
 
   if language == Language::Ko {
     prompt.push_str("\nRuns said in one breath, each as its parts are spelled and then as it is written, the way it sounds:\n");
@@ -422,8 +483,8 @@ fn turn_prompt(
     }
   }
 
-  prompt.push_str("\nThe written words, between the lines of three equals signs:\n===\n");
-  prompt.push_str(text.trim());
+  prompt.push_str("\nThe words you are given, between the lines of three equals signs:\n===\n");
+  prompt.push_str(converted.trim());
   prompt.push_str("\n===\n");
 
   if let Some(found) = failed {
@@ -437,33 +498,7 @@ fn turn_prompt(
   prompt
 }
 
-// The line's agreed readings, read from the store.
-async fn agreed(
-  context: &Context,
-  language: Language,
-  text: &str,
-) -> Result<Vec<(String, String)>, String> {
-  let names = voices::said_names(&context.db).await.map_err(|why| why.to_string())?;
-
-  Ok(held(text, language, names))
-}
-
-// The rows of the table the written words of `text` hold, each with its reading in `language`: the spellings are
-// matched as the table keys them, so the list handed to the model and the list the check holds are the one list.
-fn held(text: &str, language: Language, names: Vec<VoiceName>) -> Vec<(String, String)> {
-  let readings = names
-    .into_iter()
-    .filter_map(|name| reading_of(name, language))
-    .filter(|(written, said)| found_in_reading(written, said, language).is_none())
-    .collect::<Vec<_>>();
-  let standing = places(text, readings.iter().map(|(written, _)| written.as_str()))
-    .into_iter()
-    .map(|found| found.spelling.to_owned())
-    .collect::<BTreeSet<String>>();
-
-  readings.into_iter().filter(|(written, _)| standing.contains(written)).collect()
-}
-
+// The reading a row of the table gives in `language`, where it gives one.
 fn reading_of(name: VoiceName, language: Language) -> Option<(String, String)> {
   let said = match language {
     Language::Ko => name.ko,
@@ -634,12 +669,12 @@ pub async fn give_back_left(agency: &Agency, db: &sea_orm::DatabaseConnection) -
 // One try: one turn in the derivation's session. The answer where the model gave one, else agency's refusal or
 // silence.
 async fn one_try(agency: &Agency, held: &Held, turn: &Try<'_>) -> Result<Tried, UnitError> {
-  let body = turn_body(&turn.name, &turn_prompt(turn.language, turn.agreed, turn.text, turn.failed));
+  let body = turn_body(&turn.name, &turn_prompt(turn.language, turn.converted, turn.failed));
 
   Ok(match agency.turn(&held.session, &body).await? {
     Turned::Wrote(written) => Tried::Answered(
       read_answer(&written)
-        .and_then(|answer| checked(&answer, turn.text, turn.language, turn.agreed).map(|()| answer)),
+        .and_then(|answer| checked(&answer, turn.converted, turn.language).map(|()| answer)),
     ),
     ended @ Turned::Ended { .. } => Tried::Ended(ended.to_string()),
   })
@@ -751,42 +786,20 @@ pub mod testing {
 
   use super::*;
 
-  /// The agreed readings a line is handed: of `names`, the rows with a reading in `language` that the check accepts
-  /// as the spoken words of its own spelling, whose spelling the written words `text` hold as a spelling of its own.
-  pub fn held(text: &str, language: Language, names: Vec<VoiceName>) -> Vec<(String, String)> {
-    super::held(text, language, names)
+  /// The turn prompt for the given language and converted words, the last failure named where there was one.
+  pub fn prompt(language: Language, converted: &str, failed: Option<&Finding>) -> String {
+    turn_prompt(language, converted, failed)
   }
 
-  /// The turn prompt for the given agreed readings and written words, the last failure named where there was one.
-  pub fn prompt(
-    language: Language,
-    agreed: &[(String, String)],
-    text: &str,
-    failed: Option<&Finding>,
-  ) -> String {
-    turn_prompt(language, agreed, text, failed)
-  }
-
-  /// The spoken words of an answer the model wrote for the written words `text`, where it reads and passes the
-  /// check, else why not.
-  pub fn answer(written: &str, text: &str, language: Language) -> Result<String, String> {
-    answer_agreed(written, text, language, &[])
-  }
-
-  /// The spoken words of an answer as `answer` reads them, the model having been handed the agreed readings
-  /// `agreed`.
-  pub fn answer_agreed(
-    written: &str,
-    text: &str,
-    language: Language,
-    agreed: &[(String, String)],
-  ) -> Result<String, String> {
+  /// The spoken words of an answer the model wrote for a line standing as `converted` gives it, where the answer reads
+  /// and passes the check, else why not.
+  pub fn answer(written: &str, converted: &str, language: Language) -> Result<String, String> {
     let answer = read_answer(written).map_err(|why| match why {
       Refusal::Unread(why) => why,
       Refusal::Unconverted(found) => found.to_string(),
     })?;
 
-    match checked(&answer, text, language, agreed) {
+    match checked(&answer, converted, language) {
       Ok(()) => Ok(answer.spoken),
       Err(Refusal::Unconverted(found)) => Err(found.to_string()),
       Err(Refusal::Unread(why)) => Err(why),

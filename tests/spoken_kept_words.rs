@@ -3,9 +3,19 @@
 //! its joins to the figures, names and code around it, and those that leave one out or move it are refused, naming
 //! the word, and asked of the model again naming it.
 
-use bmo_voice::script::reading::Language;
+use bmo_voice::script::convert;
+use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::unconverted::{Finding, found, found_in_reading};
 use bmo_voice::speech::spoken::testing;
+
+/// A row of the voice name table.
+fn row(written: &str, ko: &str) -> VoiceName {
+  VoiceName {
+    written: written.to_owned(),
+    ko: ko.to_owned(),
+    en: String::new(),
+  }
+}
 
 /// Written words and spoken words that keep every Hangul word, each changed only as the rules allow.
 const KEPT: [(&str, &str); 11] = [
@@ -80,16 +90,24 @@ fn a_hangul_word_left_out_moved_or_respelled_is_refused_naming_it() {
 }
 
 #[test]
-fn a_hangul_spelling_the_agreed_readings_list_stands_as_its_reading() {
+fn a_name_the_table_reads_otherwise_is_said_as_the_row_reads_it() {
   let written = "에이하스는 작업을 끝냈습니다.";
-  let answer = r#"{"spoken": "아하스는 작업을 끝냈습니다.", "readings": []}"#;
-  let agreed = [("에이하스".to_owned(), "아하스".to_owned())];
+  let conversion = convert::convert(written, Language::Ko, &[row("에이하스", "아하스")]);
+  let kept = r#"{"spoken": "아하스는 작업을 끝냈습니다.", "readings": []}"#;
+  let as_written = r#"{"spoken": "에이하스는 작업을 끝냈습니다.", "readings": []}"#;
 
+  assert_eq!(conversion.line, "아하스는 작업을 끝냈습니다.");
   assert_eq!(
-    testing::answer_agreed(answer, written, Language::Ko, &agreed).as_deref(),
-    Ok("아하스는 작업을 끝냈습니다.")
+    testing::answer(kept, &conversion.line, Language::Ko).as_deref(),
+    Ok("아하스는 작업을 끝냈습니다."),
+    "the row's reading already stands in the line an answer is held to"
   );
-  assert!(testing::answer(answer, written, Language::Ko).unwrap_err().contains("\"에이하스는\""));
+  assert!(
+    testing::answer(as_written, &conversion.line, Language::Ko)
+      .unwrap_err()
+      .contains("\"아하스는\""),
+    "an answer that says the name as the line wrote it does not stand over the row"
+  );
 
   // A name's reading is not held to its spelling's letters, so the reading itself is agreed.
   assert_eq!(found_in_reading("에이하스", "아하스", Language::Ko), None);
@@ -105,7 +123,7 @@ fn an_answer_that_left_a_word_out_is_asked_again_naming_the_word() {
   )
   .unwrap_err();
   let finding = found(written, "응답 시간은 일쩌미초, 영쩌모퍼센트입니다.", Language::Ko).unwrap();
-  let prompt = testing::prompt(Language::Ko, &[], written, Some(&finding));
+  let prompt = testing::prompt(Language::Ko, written, Some(&finding));
 
   assert!(failed.contains("\"오류율은\""), "{failed}");
   assert!(prompt.contains(&finding.to_string()), "{prompt}");

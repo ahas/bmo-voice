@@ -134,9 +134,9 @@ the voice nodes. What a caller does with the sound is the caller's.
   - one sentence closes the script, however many addresses were taken out, in the line's language and politeness,
     as the reading table words it.
 - **The particle after a title** is settled last, once the title's reading stands.
-- **The script is a briefing's written words and what `POST /script-readings` answers.** The synthesiser is handed
-  a line's spoken words, which a model makes of the written words with judgement (`docs/boundary-api.md`, 「The
-  spoken words」), never the script itself.
+- **The script is a briefing's written words and what `POST /script-readings` answers,** and it is the words the
+  mechanical conversion works on. The synthesiser is handed a line's spoken words, never the script itself
+  (`docs/boundary-api.md`, 「The spoken words」).
 
 ### Which language a line is said in
 
@@ -154,15 +154,14 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 - **One table says it for both languages:** `voice_names` (`docs/store.md`), one row per spelling, each with what a
   Korean line and an English line say in its place. An empty reading leaves the spelling as written.
-- **Its rows are the agreed readings every line's spoken words are derived with** (`docs/boundary-api.md`, 「How the
-  engine derives the spoken words」): the rows whose spelling the line's own written words hold are handed to the
-  model as readings to apply as they stand, each with its reading in the line's language, and the model reads
-  whatever else the line needs with its own judgement. A spelling is held where nothing that is a letter or a figure
-  stands before it and no roman letter or figure follows it, so a Korean particle may be written onto one; matches
-  are made without regard to case, as the table is keyed, and where two stand at one place the longer is taken. A row
-  the line holds no spelling of stands out of the line's list, and a row whose reading the check refuses for its own
-  spelling, a figure in it not said as written, is neither handed over nor put into a line. Where the engine puts a
-  row into a line's words by itself is 「The mechanical conversion」, and no road runs it yet.
+- **Its rows are the agreed readings every line's spoken words are made with** (`docs/boundary-api.md`, 「The spoken
+  words」): the mechanical conversion puts a row into a line wherever the line's own words hold its spelling and the
+  row says the whole word (`「The mechanical conversion」`), and what it leaves is read by the review with its own
+  judgement (`docs/boundary-api.md`, 「How the engine derives the spoken words」). A spelling is held where nothing
+  that is a letter or a figure stands before it and no roman letter or figure follows it, so a Korean particle may be
+  written onto one; matches are made without regard to case, as the table is keyed, and where two stand at one place
+  the longer is taken. A row the line holds no spelling of stands out of the line, and a row whose reading the check
+  refuses for its own spelling, a figure in it not said as written, is put into no line.
 - **A reading the model chose is written in as a row,** for a spelling the table does not hold, so the same name is
   read the same way next time. A spelling the table holds is never written over, unless its row holds a reading
   the check refuses, which the next chosen reading that passes replaces. An identifier, a commit hash or a digest,
@@ -177,9 +176,9 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 - **These rules say a word of figures whole, or not at all.** The mechanical conversion puts what they say into a
   line's words where they settle one reading (`「The mechanical conversion」`); a word they cannot say whole is left
-  for the review, and never half-said. Until a road runs the conversion a line's figures are still said as its
-  spoken words say them, which a model writes with judgement, and the check refuses spoken words that still hold a
-  digit (`docs/boundary-api.md`, 「The spoken words」). The rules are the reading table's, kept with it.
+  for the review, and never half-said. The check holds a line's spoken words to these rules, so a word they settled
+  that its spoken words do not say is refused (`docs/boundary-api.md`, 「The spoken words」). The rules are the
+  reading table's, kept with it.
 - **The check reads the figures with the same words.** Every number of the written words is looked for in the
   spoken words in each reading the language's words give it: Sino-Korean; figure by figure, zero said either way,
   or as a name's figures are said in English; native, as a count alone; an hour on a twelve-hour clock; a decimal
@@ -236,8 +235,11 @@ the voice nodes. What a caller does with the sound is the caller's.
   speaks a line.
 - **It is the middle of the three stages a line goes through on its way to a voice:** the words as they were
   written, this conversion, and a review of what the conversion could not say (`docs/boundary-api.md`, 「The spoken
-  words」). No road runs it yet, so every line spoken today still has its spoken words written whole by a model, and
-  nothing the check of a line's spoken words finds is changed by it.
+  words」). Every road a line is spoken on runs it before a word of the line reaches a model: a synthesis's and a
+  briefing's, each on the words it takes in, a line an earlier process left, on the words its row keeps, and a
+  caller's own `spoken`, which is held to the check against what the conversion made of its written words. The rows it
+  reads are the whole table, read once for the line, and what it gave stands with the row
+  (`docs/store.md`, `voice_syntheses`).
 - **A row is put in only where it says a whole word.** A word is what stands of the line between two spaces, and every
   pair of them one spelling runs across, since a row is keyed to a spelling that may itself hold a space. The
   spelling must fill the word, matched without regard to case as the table is keyed, the longer spelling winning where
@@ -267,8 +269,11 @@ the voice nodes. What a caller does with the sound is the caller's.
   read, which is one of an address, a path, code or markup written with, one written between the parts of a word
   where a voice would pause, or the script's own mark of code, since code is said for what it names and never letter
   by letter. The reason is what the review is asked about, so a word the code settled is never opened again.
-- **A line the conversion changed nothing in and left nothing in needs no review at all:** its words are the words a
-  reader of its language says, and the check of them is the check every line's spoken words stand to.
+- **A line the conversion left nothing in needs no review at all:** where its words pass the check they are the
+  line's spoken words, no model is asked, and no slot of the pool is held for the line
+  (`docs/boundary-api.md`, 「How the engine derives the spoken words」). A line it changed nothing in and left nothing
+  in reaches its voice saying its written words as they stand. A line whose converted words do not pass the check, or
+  run past the length a line is spoken within, goes to the review as any other does.
 
 ## The voices
 
