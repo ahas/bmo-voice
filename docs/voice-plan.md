@@ -155,10 +155,13 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **One table says it for both languages:** `voice_names` (`docs/store.md`), one row per spelling, each with what a
   Korean line and an English line say in its place. An empty reading leaves the spelling as written.
 - **Its rows are the agreed readings every line's spoken words are derived with** (`docs/boundary-api.md`, 「How the
-  engine derives the spoken words」): the rows with a reading in the line's language are handed to the model as
-  readings to apply as they stand, and the model reads whatever else the line needs with its own judgement. No
-  row is applied to a line by the engine itself, and a row whose reading the check refuses for its own spelling,
-  a figure in it not said as written, is not handed over.
+  engine derives the spoken words」): the rows whose spelling the line's own written words hold are handed to the
+  model as readings to apply as they stand, each with its reading in the line's language, and the model reads
+  whatever else the line needs with its own judgement. A spelling is held where nothing that is a letter or a figure
+  stands before it and no roman letter or figure follows it, so a Korean particle may be written onto one; matches
+  are made without regard to case, as the table is keyed, and where two stand at one place the longer is taken. A row
+  the line holds no spelling of stands out of the line's list. No row is applied to a line by the engine itself, and
+  a row whose reading the check refuses for its own spelling, a figure in it not said as written, is not handed over.
 - **A reading the model chose is written in as a row,** for a spelling the table does not hold, so the same name is
   read the same way next time. A spelling the table holds is never written over, unless its row holds a reading
   the check refuses, which the next chosen reading that passes replaces. An identifier, a commit hash or a digest,

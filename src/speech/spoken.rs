@@ -1,19 +1,21 @@
 //! A line's spoken words derived from its written words (`docs/boundary-api.md`, 「How the engine derives the spoken
-//! words」): a model on a slot of agency's co-worker pool writes them with judgement, the agreed readings of the voice
-//! name table handed to it first, and the check holds the answer to what a voice can say. An answer that fails is
-//! asked again, as is every refusal and every silence on the way and every slot the pool holds back — a held slot
+//! words」): a model on a slot of agency's co-worker pool writes them with judgement, the agreed readings of the
+//! voice name table that the line's own words hold handed to it first, and the check holds the answer to what a
+//! voice can say. An answer that fails is asked again, as is every refusal and every silence on the way and every
+//! slot the pool holds back — a held slot
 //! tells what holds it, and one held past its try's span fails that try — each wait longer than the one before,
 //! until the policy's count of tries is spent. A road that refuses the very same cause on try after try is given up
 //! on as soon as that count of repeats is spent, its own count standing under the tries. The readings the model
 //! chose for names the table did not hold are written into it.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::context::{Clocks, Context};
-use crate::script::reading::{Language, VoiceName};
+use crate::script::reading::{Language, VoiceName, places};
 use crate::script::unconverted::{Finding, found_agreed, found_in_reading};
 use crate::store::voices;
 use crate::units::UnitError;
@@ -148,6 +150,7 @@ pub async fn derived(
 ) -> Result<String, String> {
   let pacing = context.clocks.spoken;
   let drawn = rand::random::<u32>();
+  let mut readings = agreed(context, language, text).await;
   let mut failed: Option<Finding> = None;
   let mut held: Option<Held> = None;
   let mut refused = Refused::default();
@@ -157,11 +160,19 @@ pub async fn derived(
     told(DERIVING);
     tried += 1;
 
-    let missed = match context.units.agency.as_ref() {
-      None => {
+    // The line's agreed readings are read once for it, so every try hands the model and holds the check to the one
+    // list. A store that would not answer is read again by the next try, which waits as a try that met agency
+    // silent does.
+    if readings.is_err() {
+      readings = agreed(context, language, text).await;
+    }
+
+    let missed = match (&readings, context.units.agency.as_ref()) {
+      (Err(why), _) => Missed::Waiting(format!("the agreed readings were not read: {why}")),
+      (Ok(_), None) => {
         Missed::Stopped("no agency is named in the settings, so no spoken words can be derived".to_owned())
       }
-      Some(agency) => {
+      (Ok(agreed), Some(agency)) => {
         let standing = match held.take() {
           Some(standing) => Ok(standing),
           None => {
@@ -180,6 +191,7 @@ pub async fn derived(
               name: format!("voice-synthesis-{id}-spoken-{drawn:08x}-{tried}"),
               language,
               text,
+              agreed,
               failed: failed.as_ref(),
             };
 
@@ -263,11 +275,13 @@ async fn give_the_line_up(context: &Context, standing: Option<Held>) {
 }
 
 // One try's turn: the run name it goes out under, which no other try carries, so a stop put to one refuses no other;
-// and what its prompt hands over.
+// the line's agreed readings, the same list every try of it hands and checks against; and what its prompt hands
+// over.
 struct Try<'a> {
   name: String,
   language: Language,
   text: &'a str,
+  agreed: &'a [(String, String)],
   failed: Option<&'a Finding>,
 }
 
@@ -281,7 +295,7 @@ enum Came {
 // One try on a session that stands: the words kept and the session given back once they stand, a session agency no
 // longer holds, or whose turn ended with no answer, given up.
 async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &Try<'_>) -> Came {
-  match one_try(context, agency, &standing, turn).await {
+  match one_try(agency, &standing, turn).await {
     // A turn that ended with no answer leaves a session nothing is read from: the road refused to carry the try,
     // its session is given up, and the next try stands a new one.
     Ok(Tried::Ended(how)) => {
@@ -380,8 +394,8 @@ fn read_answer(written: &str) -> Result<Answer, Refusal> {
   serde_json::from_str(object).map_err(|why| Refusal::Unread(format!("the answer did not read: {why}")))
 }
 
-// The turn the model is asked: the line's language, the agreed readings, the written words, and the word the last
-// answer failed on where it failed.
+// The turn the model is asked: the line's language, the readings the line's own words hold, the written words, and
+// the word the last answer failed on where it failed.
 fn turn_prompt(
   language: Language,
   agreed: &[(String, String)],
@@ -423,17 +437,31 @@ fn turn_prompt(
   prompt
 }
 
-// The agreed readings in the language: every row of the voice name table with a reading in it.
-async fn agreed(context: &Context, language: Language) -> Result<Vec<(String, String)>, String> {
+// The line's agreed readings, read from the store.
+async fn agreed(
+  context: &Context,
+  language: Language,
+  text: &str,
+) -> Result<Vec<(String, String)>, String> {
   let names = voices::said_names(&context.db).await.map_err(|why| why.to_string())?;
 
-  Ok(
-    names
-      .into_iter()
-      .filter_map(|name| reading_of(name, language))
-      .filter(|(written, said)| found_in_reading(written, said, language).is_none())
-      .collect(),
-  )
+  Ok(held(text, language, names))
+}
+
+// The rows of the table the written words of `text` hold, each with its reading in `language`: the spellings are
+// matched as the table keys them, so the list handed to the model and the list the check holds are the one list.
+fn held(text: &str, language: Language, names: Vec<VoiceName>) -> Vec<(String, String)> {
+  let readings = names
+    .into_iter()
+    .filter_map(|name| reading_of(name, language))
+    .filter(|(written, said)| found_in_reading(written, said, language).is_none())
+    .collect::<Vec<_>>();
+  let standing = places(text, readings.iter().map(|(written, _)| written.as_str()))
+    .into_iter()
+    .map(|found| found.spelling.to_owned())
+    .collect::<BTreeSet<String>>();
+
+  readings.into_iter().filter(|(written, _)| standing.contains(written)).collect()
 }
 
 fn reading_of(name: VoiceName, language: Language) -> Option<(String, String)> {
@@ -616,22 +644,13 @@ pub async fn give_back_left(agency: &Agency, db: &sea_orm::DatabaseConnection) -
 
 // One try: one turn in the derivation's session. The answer where the model gave one, else agency's refusal or
 // silence.
-async fn one_try(
-  context: &Context,
-  agency: &Agency,
-  held: &Held,
-  turn: &Try<'_>,
-) -> Result<Tried, UnitError> {
-  let agreed = agreed(context, turn.language).await.map_err(|why| UnitError::Unreached {
-    unit: "the voice's store",
-    why,
-  })?;
-  let body = turn_body(&turn.name, &turn_prompt(turn.language, &agreed, turn.text, turn.failed));
+async fn one_try(agency: &Agency, held: &Held, turn: &Try<'_>) -> Result<Tried, UnitError> {
+  let body = turn_body(&turn.name, &turn_prompt(turn.language, turn.agreed, turn.text, turn.failed));
 
   Ok(match agency.turn(&held.session, &body).await? {
     Turned::Wrote(written) => Tried::Answered(
       read_answer(&written)
-        .and_then(|answer| checked(&answer, turn.text, turn.language, &agreed).map(|()| answer)),
+        .and_then(|answer| checked(&answer, turn.text, turn.language, turn.agreed).map(|()| answer)),
     ),
     ended @ Turned::Ended { .. } => Tried::Ended(ended.to_string()),
   })
@@ -742,6 +761,12 @@ pub mod testing {
   //! The pure parts of the derivation, for the tests.
 
   use super::*;
+
+  /// The agreed readings a line is handed: of `names`, the rows with a reading in `language` that the check accepts
+  /// as the spoken words of its own spelling, whose spelling the written words `text` hold as a spelling of its own.
+  pub fn held(text: &str, language: Language, names: Vec<VoiceName>) -> Vec<(String, String)> {
+    super::held(text, language, names)
+  }
 
   /// The turn prompt for the given agreed readings and written words, the last failure named where there was one.
   pub fn prompt(

@@ -1,8 +1,9 @@
 //! The spoken words (`docs/boundary-api.md`, 「The spoken words」, 「How the engine derives the spoken words」): a
 //! line's spoken words given by its caller are held to the check and refused naming the first word that fails, never
 //! mended; a line given its written words alone has them derived on a slot of agency's pool asked for the asker the
-//! line names, a briefing's, a synthesis's and a line's taken up after a restart alike, the agreed readings
-//! handed over first, an answer that fails asked again naming the word, and the readings the model chose kept
+//! line names, a briefing's, a synthesis's and a line's taken up after a restart alike, the agreed readings the
+//! line's own words hold handed over first and the one list every try of it hands, an answer that fails asked again
+//! naming the word, and the readings the model chose kept
 //! without writing over a row that stands; with no agency named the line waits, saying so; a slot the pool holds
 //! back says what it is held for while the line waits, and one never let in ends the line naming that, its one
 //! slot to a try and each of them given back; every try goes out under a name of its own, and a line whose tries
@@ -22,7 +23,7 @@ use axum::routing::{delete, get, post};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
-use bmo_voice::script::reading::Language;
+use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::unconverted::{found, unconverted};
 use bmo_voice::script::words::VOICE_SCRIPT;
 use bmo_voice::settings::Settings;
@@ -39,6 +40,15 @@ const TOKEN: &str = "a-test-token";
 
 /// A Korean line carrying foreign words and a count, so its turn holds material in both languages.
 const KOREAN_LINE: &str = "오늘 receiver와 agency에 PR 두 개를 올렸어요.";
+
+/// A row of the voice name table.
+fn row(written: &str, ko: &str, en: &str) -> VoiceName {
+  VoiceName {
+    written: written.to_owned(),
+    ko: ko.to_owned(),
+    en: en.to_owned(),
+  }
+}
 
 /// A derivation's tries paced in milliseconds, three to a line and the pool asked again every two, so no test waits
 /// on the policy's seconds. Its count of the same cause stands past its tries, so none of these lines is given up on
@@ -313,6 +323,70 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
   assert!(
     !english.contains("the way it sounds"),
     "the Korean examples stay out of an English turn: {english}"
+  );
+}
+
+#[test]
+fn only_the_agreed_readings_the_written_words_hold_are_handed() {
+  // A row's reading the check refuses, and a row with no reading in the line's language, are no agreed readings at
+  // all; the rest are handed only where the line's own words hold the spelling.
+  let table = vec![
+    row("Nuxt", "넉스트", ""),
+    row("Claude", "클로드", ""),
+    row("AI", "에이아이", ""),
+    row("AI Model", "에이아이 모델", ""),
+    row("GPT-4", "지피티포", ""),
+    row("GitHub Actions", "깃허브 액션스", ""),
+    row("bmo.app", "비엠오 닷 앱", ""),
+    row("테슬라", "티슬라", ""),
+    row("Grok", "Grok", ""),
+    row("Discord", "", "디스코드"),
+  ];
+  let handed = |text: &str| testing::held(text, Language::Ko, table.clone());
+
+  assert!(handed("오늘 작업을 끝냈어요.").is_empty(), "a line holding no name is handed none");
+
+  assert_eq!(
+    handed("NUXT와 Nuxt, 그리고 Claude은 오전에 정리했어요."),
+    vec![("Nuxt".to_owned(), "넉스트".to_owned()), ("Claude".to_owned(), "클로드".to_owned())],
+    "every name the line holds is handed once, whatever its case and with its particle written onto it"
+  );
+
+  assert!(
+    handed("OpenAI 모델을 썼어요.").is_empty(),
+    "a short spelling inside a longer word is no match"
+  );
+  assert_eq!(
+    handed("AI Model을 먼저 불렀어요."),
+    vec![("AI Model".to_owned(), "에이아이 모델".to_owned())],
+    "where two spellings stand at one place the longer is taken"
+  );
+
+  assert_eq!(
+    handed("GPT-4와 GitHub Actions, bmo.app에서 확인했어요."),
+    vec![
+      ("GPT-4".to_owned(), "지피티포".to_owned()),
+      ("GitHub Actions".to_owned(), "깃허브 액션스".to_owned()),
+      ("bmo.app".to_owned(), "비엠오 닷 앱".to_owned()),
+    ],
+    "a spelling holding a hyphen, a space, a dot or a figure is matched as the table keys it"
+  );
+
+  assert_eq!(
+    handed("테슬라 주가가 올랐어요."),
+    vec![("테슬라".to_owned(), "티슬라".to_owned())],
+    "a spelling written in Hangul is matched too"
+  );
+  assert!(
+    handed("Grok와 Discord를 불렀어요.").is_empty(),
+    "a refused reading and a reading the language does not have are handed neither"
+  );
+
+  let prompt = testing::prompt(Language::Ko, &[], "오늘 작업을 끝냈어요.", None);
+
+  assert!(
+    prompt.contains("The agreed readings, each applied exactly as it stands:\n(none)"),
+    "a line with none is told so: {prompt}"
   );
 }
 
@@ -679,7 +753,8 @@ async fn written_words_alone_are_derived_on_a_slot_the_agreed_readings_first_and
 
   store
     .execute(
-      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES ('Nuxt', '넉스트', '', 0), ('11월', '시비뤌', '', 0)"#,
+      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES
+         ('Nuxt', '넉스트', '', 0), ('11월', '시비뤌', '', 0), ('Claude', '클로드', '', 0)"#,
     )
     .await
     .expect("an agreed reading is written");
@@ -709,8 +784,32 @@ async fn written_words_alone_are_derived_on_a_slot_the_agreed_readings_first_and
     "a row the check refuses is no agreed reading: {}",
     prompts[0]
   );
+  assert!(
+    !prompts[0].contains("Claude"),
+    "a name the line does not hold hands no reading: {}",
+    prompts[0]
+  );
   assert!(prompts[0].contains("Nuxt and the Qwen model"), "{}", prompts[0]);
   assert!(prompts[1].contains("\"Qwen\"") && prompts[1].contains("Latin letter"), "{}", prompts[1]);
+
+  // The line's readings are read once for it, so a retry hands and checks against the very same list.
+  let handed = |prompt: &str| {
+    let from = prompt.find("The agreed readings").expect("the agreed readings are handed");
+    let rest = &prompt[from..];
+    let to = ["Runs said in one breath", "The written words"]
+      .iter()
+      .filter_map(|heading| rest.find(heading))
+      .min()
+      .expect("a section follows the readings");
+
+    rest[..to]
+      .lines()
+      .filter(|row| row.starts_with("- "))
+      .map(str::to_owned)
+      .collect::<Vec<_>>()
+  };
+
+  assert_eq!(handed(&prompts[0]), handed(&prompts[1]), "every try of the line hands the one list");
 
   let slot = asked.slots.lock().unwrap()[0].clone();
 

@@ -288,10 +288,10 @@ server any other way.
 - **In one role's session for the whole derivation,** started on the slot once it is let in, so the session
   runs as the slot's role on the provider, model and effort the slot was let in on; on the runner line
   `[spoken]` names, `search` where it names none, its instructions the engine's own (`prompts/spoken-words.md`)
-  and no tool allowed. Each try is one turn in it, handing the model the line's language, the agreed readings,
-  the written words, in a Korean line the language's examples of runs written as they sound
-  (`data/ko/voice-script.yaml`), and, where the answer before failed the check, the word it failed on; a turn names no
-  road of its own. Each turn goes out under a run name no other try carries,
+  and no tool allowed. Each try is one turn in it, handing the model the line's language, the agreed readings the
+  line's own words hold, the written words, in a Korean line the language's examples of runs written as
+  they sound (`data/ko/voice-script.yaml`), and, where the answer before failed the check, the word it failed on; a
+  turn names no road of its own. Each turn goes out under a run name no other try carries,
   `voice-synthesis-<synthesisId>-spoken-<drawn>-<try>`, its middle a number drawn for the derivation and its end the
   try's count, so a stop agency puts to one turn refuses no other. The session is ended and the slot given back once the spoken words stand; a slot or a
   session agency no longer holds is given up and a new one asked, and no try leaves a session of its own
@@ -307,12 +307,21 @@ server any other way.
 - **Agency binds the slot to the session** as it starts it, so the slot stands for as long as the session does
   and is given back with its end (agency's `docs/role-slots.md`, 「The line」); the engine binds nothing itself,
   and its own give-back after the session's end finishes a slot agency may already have given back.
-- **The agreed readings come first, the model's judgement after:** every row of the voice name table
-  (`docs/store.md`, `voice_names`) with a reading in the line's language is handed over as a reading to apply
-  as it stands, and the model reads whatever else the words need with its own judgement. A row whose reading the
-  check refuses as the spoken words of its own spelling, a number in it not said as written above all, is no
-  agreed reading and is not handed over. A name's reading is held to the check's letters, marks and numbers alone:
-  it may say the Hangul of its spelling otherwise, as the owner's correction of a misspelled name does.
+- **The agreed readings come first, the model's judgement after:** the rows of the voice name table
+  (`docs/store.md`, `voice_names`) whose spelling the line's own written words hold, each with its reading in the
+  line's language, are handed over as readings to apply as they stand, and the model reads whatever else the words
+  need with its own judgement. A spelling is held where nothing that is a letter or a figure stands before it and no
+  roman letter or figure follows it, so a Korean particle may be written onto one and a spelling holding a hyphen, a
+  dot, a space or a number is matched as the table keys it; matches are made without regard to case, as the table is
+  keyed, and where two spellings stand at one place the longer is taken, so a name that holds a shorter one inside it
+  is matched whole. A row the line holds no spelling of is no reading of that line and is not handed over, and a line
+  holding none is told so. A row whose reading the check refuses as the spoken words of its own spelling, a number in
+  it not said as written above all, is no agreed reading and is not handed over either. A name's reading is held to
+  the check's letters, marks and numbers alone: it may say the Hangul of its spelling otherwise, as the owner's
+  correction of a misspelled name does.
+- **The list is read once for the line,** before its first try, and every try of that line hands the model and holds
+  its answer to that one list, so a retry asks the same readings again whatever the answer that failed said. A store
+  that will not answer is a try that failed and is asked again, as every other wait is.
 - **A reading the model chose is kept:** its answer names each name it read that the readings did not hold, and
   each is written into the voice name table, so the same spelling is read the same way next time. A spelling
   the table holds is never written over: the owner's correction of a row (`scripts/voice-names.ts --set`) wins

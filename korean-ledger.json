@@ -10,8 +10,8 @@
   "tests/english_style.rs": 2,
   "tests/import.rs": 2,
   "tests/mouth_long_line.py": 1,
-  "tests/script_figures.rs": 23,
+  "tests/script_figures.rs": 32,
   "tests/spoken_kept_words.rs": 31,
   "tests/spoken_numbers.rs": 38,
-  "tests/spoken_words.rs": 50
+  "tests/spoken_words.rs": 73
 }

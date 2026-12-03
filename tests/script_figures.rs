@@ -1,11 +1,21 @@
 //! The Korean date readings (docs/voice-plan.md, 「How figures are said」): a month and a day said as the reading
 //! table gives them, their neighbours kept whole, and the same readings settled in the voice name table the spoken
-//! words are derived with, so a month the model once said wrongly is said the same way next time.
+//! words are derived with, so a month the model once said wrongly is said the same way next time, and the names of
+//! that table read whole and whatever case the line spells them in (docs/voice-plan.md, 「How names are said」).
 
 use bmo_voice::script::figures::say_figures;
-use bmo_voice::script::reading::{Language, say_names};
+use bmo_voice::script::reading::{Language, VoiceName, places, say_names};
 use bmo_voice::script::spoken::spoken_script;
 use bmo_voice::store::voices;
+
+/// A row of the voice name table.
+fn row(written: &str, ko: &str, en: &str) -> VoiceName {
+  VoiceName {
+    written: written.to_owned(),
+    ko: ko.to_owned(),
+    en: en.to_owned(),
+  }
+}
 
 /// The month and day spellings whose reading is settled, and what a Korean voice says.
 const SETTLED: [(&str, &str); 9] = [
@@ -41,6 +51,36 @@ fn the_longer_spelling_is_read_whole_before_the_shorter_one() {
 
   assert_eq!(say_names("11월 5일", Language::Ko, &names), "십일월 오일");
   assert_eq!(say_names("1월 11일", Language::Ko, &names), "일월 십일일");
+}
+
+#[test]
+fn a_name_is_read_whole_and_whatever_the_case_of_its_spelling() {
+  let names = [
+    row("OpenAI", "오픈아이", ""),
+    row("GPT-4", "지피티포", ""),
+    row("S2-Pro", "에스투프로", ""),
+  ];
+
+  assert_eq!(say_names("OpenAI 모델을 봤어요", Language::Ko, &names), "오픈아이 모델을 봤어요");
+  assert_eq!(
+    say_names("openai의 GPT-4와 s2-pro", Language::Ko, &names),
+    "오픈아이의 지피티포와 에스투프로",
+    "a row is read whatever case the line spells it in, a hyphen in the spelling or not"
+  );
+  assert_eq!(
+    say_names("OpenAIModel을 불렀어요", Language::Ko, &names),
+    "OpenAIModel을 불렀어요",
+    "a spelling inside a longer word is no name, and the word is left as written"
+  );
+
+  assert_eq!(
+    places("GPT-4를, OpenAI에서 봤어요", ["OpenAI", "GPT-4"])
+      .into_iter()
+      .map(|found| found.spelling)
+      .collect::<Vec<_>>(),
+    vec!["GPT-4", "OpenAI"],
+    "every place a spelling stands, as the table keys it, in the order they stand in the line"
+  );
 }
 
 #[test]
