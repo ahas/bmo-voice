@@ -1,8 +1,9 @@
 //! A line's spoken words derived from its written words (`docs/boundary-api.md`, 「How the engine derives the spoken
 //! words」): the mechanical conversion (`docs/voice-plan.md`, 「The mechanical conversion」) runs first, with the whole
 //! voice name table read for the line, and where it settles every word and its own words pass the check they are the
-//! spoken words and no model is asked at all. Any other line goes to a model on a slot of agency's co-worker pool,
-//! handed its converted line and never the table, and the check holds its answer to that line. An answer that fails is
+//! spoken words and no model is asked at all. Any other line goes to a model on a slot of agency's co-worker pool: the
+//! review is handed the script, the converted line and the two lists of what the conversion changed and left, never
+//! the table, and answers only its corrections, which are put into the line and held to the check. An answer that fails is
 //! asked again, as is every refusal and every silence on the way and every slot the pool holds back: a held slot tells
 //! what holds it, and one held past its try's span fails that try, each wait longer than the one before,
 //! until the policy's count of tries is spent. A road that refuses the very same cause on try after try is given up
@@ -15,10 +16,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::context::{Clocks, Context};
-use crate::script::convert::{self, Converted};
+use crate::script::convert::{self, Converted, Reason};
 use crate::script::reading::{Language, VoiceName, is_identifier};
 use crate::script::unconverted::{Finding, found, found_in_reading};
-use crate::store::syntheses::SpokenFrom;
+use crate::store::syntheses::{Correction, SpokenFrom};
 use crate::store::voices;
 use crate::units::UnitError;
 use crate::units::agency::{Agency, Slot, SlotAsk, Turned};
@@ -40,19 +41,19 @@ const SOURCE: &str = "voice";
 /// pacing keeps by default (`crate::context::Clocks`).
 pub const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
-/// The answer the model is asked for.
+/// The answer the review is asked for: its corrections alone, each the word of the converted line it reads otherwise
+/// and the word to say in its place (`docs/boundary-api.md`, 「How the engine derives the spoken words」).
 #[derive(Debug, Deserialize)]
 struct Answer {
-  spoken: String,
   #[serde(default)]
-  readings: Vec<Chosen>,
+  corrections: Vec<Correction>,
 }
 
-/// A reading the model chose for a name no row of the voice name table held.
-#[derive(Debug, Deserialize)]
-struct Chosen {
-  written: String,
-  said: String,
+/// What an answer came to: the line its corrections give, and the corrections themselves, kept with the line's record
+/// and read against the conversion for the names the table is to hold.
+struct Mended {
+  words: String,
+  corrections: Vec<Correction>,
 }
 
 /// What the mechanical conversion gave for a line, its rows read from the table for it
@@ -79,11 +80,13 @@ pub fn settled(conversion: &Converted, language: Language) -> Option<&str> {
   .then_some(words)
 }
 
-/// A line's spoken words as its derivation ended: what the conversion gave, the words the voice is handed, and the
-/// stage those words came from (`docs/store.md`, `voice_syntheses`).
+/// A line's spoken words as its derivation ended: what the conversion gave, the words the voice is handed, what the
+/// review answered for them where it was asked, and the stage those words came from (`docs/store.md`,
+/// `voice_syntheses`).
 pub struct Derived {
   pub conversion: Converted,
   pub words: String,
+  pub corrected: Vec<Correction>,
   pub from: SpokenFrom,
 }
 
@@ -221,6 +224,7 @@ pub async fn derived(
       return Ok(Derived {
         conversion: held.clone(),
         words: words.to_owned(),
+        corrected: vec![],
         from: SpokenFrom::Code,
       });
     }
@@ -250,15 +254,17 @@ pub async fn derived(
             let turn = Try {
               name: format!("voice-synthesis-{id}-spoken-{drawn:08x}-{tried}"),
               language,
-              converted: &basis.line,
+              script: text,
+              conversion: basis,
               failed: failed.as_ref(),
             };
 
             match tried_once(context, agency, standing, &turn).await {
-              Came::Spoken(words) => {
+              Came::Spoken(mended) => {
                 return Ok(Derived {
                   conversion: basis.clone(),
-                  words,
+                  words: mended.words,
+                  corrected: mended.corrections,
                   from: SpokenFrom::Review,
                 });
               }
@@ -348,19 +354,20 @@ async fn give_the_line_up(context: &Context, standing: Option<Held>) {
 }
 
 // One try's turn: the run name it goes out under, which no other try carries, so a stop put to one refuses no other;
-// the line as the mechanical conversion gave it, the same words every try of it hands and checks against; and what its
-// prompt hands over.
+// the script and the line as the mechanical conversion gave it, the same words every try of it hands and checks
+// against; and what its prompt hands over.
 struct Try<'a> {
   name: String,
   language: Language,
-  converted: &'a str,
+  script: &'a str,
+  conversion: &'a Converted,
   failed: Option<&'a Finding>,
 }
 
-// What one try on a standing session came to: the spoken words, or why it missed, with the session to try again on
-// where it still stands and the word a failed answer stopped at.
+// What one try on a standing session came to: the line the review's answer gave, or why the try missed, with the
+// session to try again on where it still stands and the word a failed answer stopped at.
 enum Came {
-  Spoken(String),
+  Spoken(Mended),
   Missed(Missed, Option<Held>, Option<Finding>),
 }
 
@@ -376,11 +383,11 @@ async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &T
       Came::Missed(Missed::Stopped(how), None, None)
     }
     Ok(Tried::Answered(answer)) => match answer {
-      Ok(answer) => {
+      Ok(mended) => {
         release(agency, standing, "answered").await;
-        keep_readings(context, turn.language, &answer.readings).await;
+        keep_names(context, turn.language, turn.conversion, &mended.corrections).await;
 
-        Came::Spoken(answer.spoken.trim().to_owned())
+        Came::Spoken(mended)
       }
       Err(Refusal::Unread(why)) => Came::Missed(Missed::Answer(why), Some(standing), None),
       Err(Refusal::Unconverted(found)) => {
@@ -426,9 +433,10 @@ struct Held {
   session: String,
 }
 
-// What one try came to: the answer its turn wrote, read and held to the check, or how a turn that wrote none ended.
+// What one try came to: the line its answer gave, read, put together and held to the check, or how a turn that wrote
+// none ended.
 enum Tried {
-  Answered(Result<Answer, Refusal>),
+  Answered(Result<Mended, Refusal>),
   Ended(String),
 }
 
@@ -438,16 +446,108 @@ enum Refusal {
   Unconverted(Finding),
 }
 
-// Whether an answer's spoken words pass the check against the line as the mechanical conversion gave it and stand
-// within the bound every line is spoken within. Every reading the table agrees and every figure the rules settle
-// already stands in that line, so an answer that says one of them otherwise, or leaves a number unsaid, does not
-// stand, and nothing of the answer is mended here.
-fn checked(answer: &Answer, converted: &str, language: Language) -> Result<(), Refusal> {
-  if answer.spoken.trim().chars().count() > MOST_SPOKEN {
+// The line a review's answer gives: every correction put in place of each word of the converted line that stands as
+// the word it names, and nothing else changed. A correction names a word the conversion left or a word it wrote, and
+// no other: the script's own words are not the review's to rewrite (`docs/boundary-api.md`, 「How the engine derives
+// the spoken words」). Each word answered for is held to the rule a row's reading stands to, so it says the figures of
+// the word it replaces as those figures are read and holds nothing a voice cannot say.
+fn mended(
+  conversion: &Converted,
+  corrections: &[Correction],
+  language: Language,
+) -> Result<String, Refusal> {
+  let mut line = conversion.line.clone();
+
+  for correction in corrections {
+    let written = correction.written.trim();
+    let said = correction.said.trim();
+
+    if !touched(conversion, written) {
+      return Err(Refusal::Unread(format!(
+        "the correction names \"{written}\", which the conversion left and wrote neither"
+      )));
+    }
+
+    // What the word was written as in the script is what the reading must say: for a word the conversion wrote, its
+    // own spelling or figure, and for a word it left, the word itself.
+    if !said.is_empty()
+      && let Some(found) = found_in_reading(answered_as(conversion, written), said, language)
+    {
+      return Err(Refusal::Unconverted(found));
+    }
+
+    line = match mended_word(&line, written, said) {
+      Some(line) => line,
+      None => {
+        return Err(Refusal::Unread(format!(
+          "the correction names \"{written}\", which no word of the line stands as"
+        )));
+      }
+    };
+  }
+
+  Ok(line.trim().to_owned())
+}
+
+// The line with every word standing as `written` answered as `said`, which is empty where the word is left out: none
+// where no word of the line stands so. What is not a word of the line is left exactly as it stands, spaces included.
+fn mended_word(line: &str, written: &str, said: &str) -> Option<String> {
+  let mut out = String::new();
+  let mut held = false;
+
+  for part in line.split_inclusive(char::is_whitespace) {
+    let word = part.trim_end();
+    let stood_on = &part[word.len()..];
+
+    if word == written {
+      held = true;
+      out.push_str(said);
+    } else {
+      out.push_str(word);
+    }
+
+    out.push_str(stood_on);
+  }
+
+  held.then_some(out)
+}
+
+// Whether the conversion left this word, or wrote it: a word it left stands in the line as it was written, and a word
+// it wrote stands as the reading it put in, with whatever particle it fitted onto the end of it.
+fn touched(conversion: &Converted, word: &str) -> bool {
+  conversion.left.iter().any(|left| left.written == word)
+    || conversion.changed.iter().any(|change| stands_as(&change.said, word))
+}
+
+// Whether `word` is the reading the conversion wrote, with a standing particle written onto its end or nothing on it.
+fn stands_as(said: &str, word: &str) -> bool {
+  let Some(stood_on) = word.strip_prefix(said) else {
+    return false;
+  };
+
+  stood_on.is_empty() || crate::script::spoken::standing_particle(stood_on) == Some(stood_on)
+}
+
+// What a corrected word was written as in the script: for a word the conversion wrote, the spelling or figure it put
+// its reading in place of, and for a word it left, the word as it stands. A reading is held to the rule of what it
+// replaces, so a figure mended for the line's context still has to say the figures the script wrote.
+fn answered_as<'a>(conversion: &'a Converted, word: &'a str) -> &'a str {
+  conversion
+    .changed
+    .iter()
+    .find(|change| stands_as(&change.said, word))
+    .map_or(word, |change| change.written.as_str())
+}
+
+// Whether the line a review's answer gives is spoken whole: within the bound every line's spoken words are held to,
+// and holding nothing the check finds. Code set every word of it in its place, so no word of it can be left out or
+// moved; what stands to be found is a word no voice says.
+fn speakable(line: &str, language: Language) -> Result<(), Refusal> {
+  if line.trim().chars().count() > MOST_SPOKEN {
     return Err(Refusal::Unread(format!("the spoken words run past {MOST_SPOKEN} characters")));
   }
 
-  match found(converted, &answer.spoken, language) {
+  match found(line, line, language) {
     Some(found) => Err(Refusal::Unconverted(found)),
     None => Ok(()),
   }
@@ -463,17 +563,51 @@ fn read_answer(written: &str) -> Result<Answer, Refusal> {
   serde_json::from_str(object).map_err(|why| Refusal::Unread(format!("the answer did not read: {why}")))
 }
 
-// The turn the model is asked: the line's language, its converted words, and the word the last answer failed on where
-// it failed. The voice name table is never handed over: every reading it agrees for the line already stands in the
-// words the conversion wrote.
-fn turn_prompt(language: Language, converted: &str, failed: Option<&Finding>) -> String {
+// The turn the review is asked: the line's language, the script, the converted line, the two lists of what the
+// conversion changed and left with the reason each word was left, and the word the last answer failed on where it
+// failed. The voice name table is never handed over: every reading it agrees for the line already stands in the words.
+fn turn_prompt(
+  language: Language,
+  script: &str,
+  conversion: &Converted,
+  failed: Option<&Finding>,
+) -> String {
   let mut prompt = format!("The line's language: {}.\n\n", language.named());
 
   prompt.push_str(
-    "The words you are given are the line as the engine's own rules converted it: every reading of its name table, \
-     and every figure its rules settle, already stands in them. Keep every one of them exactly as it stands, and read \
-     with your own judgement only what still stands unconverted.\n",
+    "The words of the line have already been converted by the engine's own rules. Answer only your corrections: each \
+     `written` one word of the converted line exactly as it stands there, and `said` the whole word to say in its \
+     place, its particle written onto it. Every word you do not name is said as the converted line holds it, so a word \
+     still written in another language's letters, in figures, or with a mark is a word no voice can say.\n",
   );
+
+  prompt.push_str("\nThe script, the words as they were written:\n===\n");
+  prompt.push_str(script.trim());
+  prompt.push_str("\n===\n");
+
+  prompt.push_str("\nThe converted line, what the voice is handed unless you change it:\n===\n");
+  prompt.push_str(conversion.line.trim());
+  prompt.push_str("\n===\n");
+
+  prompt.push_str("\nWhat the rules changed, each word of the script and the reading put in its place:\n");
+
+  if conversion.changed.is_empty() {
+    prompt.push_str("(nothing)\n");
+  }
+
+  for change in &conversion.changed {
+    prompt.push_str(&format!("- {}: {}\n", change.written, change.said));
+  }
+
+  prompt.push_str("\nWhat the rules left, each word and why it was left:\n");
+
+  if conversion.left.is_empty() {
+    prompt.push_str("(nothing)\n");
+  }
+
+  for left in &conversion.left {
+    prompt.push_str(&format!("- {}: {}\n", left.written, left.reason.named()));
+  }
 
   if language == Language::Ko {
     prompt.push_str("\nRuns said in one breath, each as its parts are spelled and then as it is written, the way it sounds:\n");
@@ -483,17 +617,14 @@ fn turn_prompt(language: Language, converted: &str, failed: Option<&Finding>) ->
     }
   }
 
-  prompt.push_str("\nThe words you are given, between the lines of three equals signs:\n===\n");
-  prompt.push_str(converted.trim());
-  prompt.push_str("\n===\n");
-
   if let Some(found) = failed {
     prompt.push_str(&format!(
-      "\nYour last answer failed the check: {found}. Write that word again by the rules and keep the rest.\n"
+      "\nThe line your last answer gave failed the check: {found}. Name that word again, mended, and keep every other \
+       correction you made.\n"
     ));
   }
 
-  prompt.push_str("\nAnswer with the JSON object alone: `spoken` and `readings`.\n");
+  prompt.push_str("\nAnswer with the JSON object alone: `corrections`.\n");
 
   prompt
 }
@@ -508,28 +639,113 @@ fn reading_of(name: VoiceName, language: Language) -> Option<(String, String)> {
   (!said.trim().is_empty()).then_some((name.written, said))
 }
 
-// Each reading the model chose kept in the voice name table, where it is no identifier's and passes the check as the
-// spoken words of its spelling: as a new row where the spelling stands in none, and over a row the check refuses;
-// any other row the table holds is left as it stands.
-async fn keep_readings(context: &Context, language: Language, chosen: &[Chosen]) {
-  for reading in chosen {
-    let written = reading.written.trim();
-    let said = reading.said.trim();
+// Why the conversion left this word, where it left it at all: a word it changed, or one it neither left nor wrote, is
+// none of the table's business (`docs/boundary-api.md`, 「How the engine derives the spoken words」).
+fn left_as(conversion: &Converted, word: &str) -> Option<Reason> {
+  conversion.left.iter().find(|left| left.written == word).map(|left| left.reason)
+}
 
-    if written.is_empty() || is_identifier(written) || found_in_reading(written, said, language).is_some() {
+// Where a review's correction belongs in the voice name table: the spelling and the reading to keep for it. None
+// where the word is read for this line alone, which is every word the conversion wrote, every word it left as an
+// address, a path or code, as one of several readings or as one its row says nothing of on the owner's word, and every
+// word that is no spelling: an identifier, a run of seven or more hexadecimal characters holding a figure, among them,
+// and a reading the check refuses against its own spelling.
+fn kept_name<'a>(
+  conversion: &'a Converted,
+  language: Language,
+  correction: &'a Correction,
+) -> Option<(&'a str, &'a str)> {
+  let written = correction.written.trim();
+  let said = correction.said.trim();
+
+  let reason = left_as(conversion, written)?;
+
+  // A reading of a word nothing could say is taken for the spelling only where the word is a name. A figure the
+  // review reads is read for this line alone: the rules are a number's, and one they left unread has more than one
+  // reading right, which is the line's to say and not the spelling's.
+  let new_name = reason == Reason::NoRule && !written.chars().any(|character| character.is_numeric());
+
+  if said.is_empty() || !(new_name || reason == Reason::Refused) {
+    return None;
+  }
+
+  let (spelling, read) = name_of(written, said)?;
+
+  if is_identifier(spelling) || found_in_reading(spelling, read, language).is_some() {
+    return None;
+  }
+
+  Some((spelling, read))
+}
+
+// Each name the review read kept in the voice name table, so the next line says it by the conversion with no model
+// asked: as a new row where the spelling stands in none, and over a row whose own reading the check refuses. The
+// spelling is the word with the Korean written onto its end taken off, and the reading is what was answered for it
+// with the same taken off, so a row is never keyed to a word wearing its particle nor read as one.
+async fn keep_names(
+  context: &Context,
+  language: Language,
+  conversion: &Converted,
+  corrections: &[Correction],
+) {
+  for correction in corrections {
+    let Some((spelling, read)) = kept_name(conversion, language, correction) else {
       continue;
-    }
+    };
 
-    let kept = match voices::keep_reading(&context.db, written, language, said, crate::now_ms()).await {
+    let kept = match voices::keep_reading(&context.db, spelling, language, read, crate::now_ms()).await {
       Ok(true) => Ok(()),
-      Ok(false) => mend_refused(context, language, written, said).await,
+      Ok(false) => mend_refused(context, language, spelling, read).await,
       Err(why) => Err(why.to_string()),
     };
 
     if let Err(why) = kept {
-      eprintln!("voice: the reading of {written} was not kept: {why}");
+      eprintln!("voice: the reading of {spelling} was not kept: {why}");
     }
   }
+}
+
+// The spelling a corrected word is written with, and the reading answered for it: each with whatever Korean stands on
+// its end taken off, which is where a particle or a copula is written onto a spelling. The reading gives up as much of
+// its end as the word it answers wore, so a word answered as a word of the language keeps its own ending.
+fn name_of<'a>(written: &'a str, said: &'a str) -> Option<(&'a str, &'a str)> {
+  let written = own_word(written);
+  let said = own_word(said);
+  let (spelling, worn) = match crate::script::spoken::spelling_of(written) {
+    Some(held) => held,
+    None => (written, ""),
+  };
+
+  let read = reading_off(said, worn.chars().count());
+
+  (!spelling.is_empty() && !read.is_empty()).then_some((spelling, read))
+}
+
+// A word with the sentence's own ending taken off its end: a row is keyed to what it is written with, and a full stop
+// or a comma at the end of a word is the sentence's, not the word's.
+fn own_word(word: &str) -> &str {
+  word.trim_end_matches(|character: char| !character.is_alphanumeric())
+}
+
+// The words a review answered, with the last `worn` of them taken off where those are Korean syllables and something
+// is left standing: the ending the word it answers wore is the ending this one stands on, and a reading is kept for
+// the spelling alone.
+fn reading_off(said: &str, worn: usize) -> &str {
+  let characters: Vec<char> = said.chars().collect();
+  let rests = characters.len().saturating_sub(worn);
+
+  if worn == 0
+    || rests == 0
+    || !characters[rests..]
+      .iter()
+      .all(|character| crate::script::spoken::is_syllable(*character))
+  {
+    return said;
+  }
+
+  let stood_on: String = characters[rests..].iter().collect();
+
+  &said[..said.len() - stood_on.len()]
 }
 
 // The row the table holds for a spelling written over with a chosen reading, where the check refuses the reading the
@@ -669,13 +885,17 @@ pub async fn give_back_left(agency: &Agency, db: &sea_orm::DatabaseConnection) -
 // One try: one turn in the derivation's session. The answer where the model gave one, else agency's refusal or
 // silence.
 async fn one_try(agency: &Agency, held: &Held, turn: &Try<'_>) -> Result<Tried, UnitError> {
-  let body = turn_body(&turn.name, &turn_prompt(turn.language, turn.converted, turn.failed));
+  let body = turn_body(&turn.name, &turn_prompt(turn.language, turn.script, turn.conversion, turn.failed));
 
   Ok(match agency.turn(&held.session, &body).await? {
-    Turned::Wrote(written) => Tried::Answered(
-      read_answer(&written)
-        .and_then(|answer| checked(&answer, turn.converted, turn.language).map(|()| answer)),
-    ),
+    Turned::Wrote(written) => Tried::Answered(read_answer(&written).and_then(|answer| {
+      let words = mended(turn.conversion, &answer.corrections, turn.language)?;
+
+      speakable(&words, turn.language).map(|()| Mended {
+        words,
+        corrections: answer.corrections,
+      })
+    })),
     ended @ Turned::Ended { .. } => Tried::Ended(ended.to_string()),
   })
 }
@@ -786,23 +1006,46 @@ pub mod testing {
 
   use super::*;
 
-  /// The turn prompt for the given language and converted words, the last failure named where there was one.
-  pub fn prompt(language: Language, converted: &str, failed: Option<&Finding>) -> String {
-    turn_prompt(language, converted, failed)
+  /// The turn the review is asked for the given language, script and conversion, the last failure named where there
+  /// was one.
+  pub fn prompt(
+    language: Language,
+    script: &str,
+    conversion: &Converted,
+    failed: Option<&Finding>,
+  ) -> String {
+    turn_prompt(language, script, conversion, failed)
   }
 
-  /// The spoken words of an answer the model wrote for a line standing as `converted` gives it, where the answer reads
-  /// and passes the check, else why not.
-  pub fn answer(written: &str, converted: &str, language: Language) -> Result<String, String> {
-    let answer = read_answer(written).map_err(|why| match why {
+  /// The line an answer the review wrote for `conversion` gives: its corrections read, put in place, and held to the
+  /// rule a reading stands to and to the check, or why the answer does not stand.
+  pub fn mends(answer: &str, conversion: &Converted, language: Language) -> Result<String, String> {
+    let answer = read_answer(answer).map_err(|why| match why {
       Refusal::Unread(why) => why,
       Refusal::Unconverted(found) => found.to_string(),
     })?;
 
-    match checked(&answer, converted, language) {
-      Ok(()) => Ok(answer.spoken),
-      Err(Refusal::Unconverted(found)) => Err(found.to_string()),
-      Err(Refusal::Unread(why)) => Err(why),
-    }
+    let words = mended(conversion, &answer.corrections, language).map_err(|why| match why {
+      Refusal::Unread(why) => why,
+      Refusal::Unconverted(found) => found.to_string(),
+    })?;
+
+    speakable(&words, language).map(|()| words).map_err(|why| match why {
+      Refusal::Unread(why) => why,
+      Refusal::Unconverted(found) => found.to_string(),
+    })
+  }
+
+  /// The names a correction set is written into the table for: each spelling and the reading kept for it.
+  pub fn names(
+    conversion: &Converted,
+    language: Language,
+    corrections: &[Correction],
+  ) -> Vec<(String, String)> {
+    corrections
+      .iter()
+      .filter_map(|correction| kept_name(conversion, language, correction))
+      .map(|(spelling, read)| (spelling.to_owned(), read.to_owned()))
+      .collect()
   }
 }

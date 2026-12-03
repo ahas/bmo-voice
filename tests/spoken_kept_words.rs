@@ -1,12 +1,15 @@
-//! The check's reading of the words a line's spoken words keep as written (docs/boundary-api.md, 「The spoken
-//! words」): spoken words that say every Hangul word of a Korean line in its place pass, whatever the rules change at
-//! its joins to the figures, names and code around it, and those that leave one out or move it are refused, naming
-//! the word, and asked of the model again naming it.
+//! The check's reading of the words a line's spoken words keep as written, and the review's corrections put into the
+//! line it is handed (docs/boundary-api.md, 「The spoken words」, 「How the engine derives the spoken words」): spoken
+//! words that say every Hangul word of a Korean line in its place pass, whatever the rules change at its joins to the
+//! figures, names and code around it, and those that leave one out or move it are refused, naming the word. A
+//! correction names a word of the converted line and no other, says the figures of what it replaces, and mends a
+//! settled reading for the line alone, writing no row of the table.
 
 use bmo_voice::script::convert;
 use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::unconverted::{Finding, found, found_in_reading};
 use bmo_voice::speech::spoken::testing;
+use bmo_voice::store::syntheses::Correction;
 
 /// A row of the voice name table.
 fn row(written: &str, ko: &str) -> VoiceName {
@@ -91,22 +94,34 @@ fn a_hangul_word_left_out_moved_or_respelled_is_refused_naming_it() {
 
 #[test]
 fn a_name_the_table_reads_otherwise_is_said_as_the_row_reads_it() {
-  let written = "에이하스는 작업을 끝냈습니다.";
-  let conversion = convert::convert(written, Language::Ko, &[row("에이하스", "아하스")]);
-  let kept = r#"{"spoken": "아하스는 작업을 끝냈습니다.", "readings": []}"#;
-  let as_written = r#"{"spoken": "에이하스는 작업을 끝냈습니다.", "readings": []}"#;
+  let script = "에이하스는 작업을 끝냈습니다.";
+  let conversion = convert::convert(script, Language::Ko, &[row("에이하스", "아하스")]);
+  let reverted = r#"{"corrections": [{"written": "에이하스는", "said": "에이하스는"}]}"#;
+  let for_this_line = Correction {
+    written: "아하스는".to_owned(),
+    said: "에이하스는".to_owned(),
+  };
 
   assert_eq!(conversion.line, "아하스는 작업을 끝냈습니다.");
-  assert_eq!(
-    testing::answer(kept, &conversion.line, Language::Ko).as_deref(),
-    Ok("아하스는 작업을 끝냈습니다."),
-    "the row's reading already stands in the line an answer is held to"
-  );
   assert!(
-    testing::answer(as_written, &conversion.line, Language::Ko)
+    testing::mends(reverted, &conversion, Language::Ko)
       .unwrap_err()
-      .contains("\"아하스는\""),
-    "an answer that says the name as the line wrote it does not stand over the row"
+      .contains("left and wrote neither"),
+    "the review answers the line the conversion gave, never the script's word put back"
+  );
+
+  // Where the line's own context asks the name read as it was written, the review says so and the line is spoken so.
+  let mended = r#"{"corrections": [{"written": "아하스는", "said": "에이하스는"}]}"#;
+
+  assert_eq!(
+    testing::mends(mended, &conversion, Language::Ko).as_deref(),
+    Ok("에이하스는 작업을 끝냈습니다."),
+    "a reading mended for the line's context stands for that line"
+  );
+  assert_eq!(
+    testing::names(&conversion, Language::Ko, &[for_this_line]),
+    Vec::<(String, String)>::new(),
+    "and it writes no row of the table"
   );
 
   // A name's reading is not held to its spelling's letters, so the reading itself is agreed.
@@ -114,17 +129,88 @@ fn a_name_the_table_reads_otherwise_is_said_as_the_row_reads_it() {
 }
 
 #[test]
-fn an_answer_that_left_a_word_out_is_asked_again_naming_the_word() {
-  let written = "응답 시간은 1.2초, 오류율은 0.5%입니다.";
-  let failed = testing::answer(
-    r#"{"spoken": "응답 시간은 일쩌미초, 영쩌모퍼센트입니다.", "readings": []}"#,
-    written,
+fn an_answer_that_leaves_a_word_unread_fails_the_line_naming_it() {
+  let script = "오류율은 Qwen입니다.";
+  let conversion = convert::convert(script, Language::Ko, &[]);
+  let unread = r#"{"corrections": []}"#;
+
+  assert_eq!(conversion.line, script, "nothing holds the word, so nothing is put in");
+
+  let failed = testing::mends(unread, &conversion, Language::Ko)
+    .expect_err("a word still written in another language's letters is no line")
+    .to_string();
+  let finding = found(&conversion.line, &conversion.line, Language::Ko).unwrap();
+  let prompt = testing::prompt(Language::Ko, script, &conversion, Some(&finding));
+
+  assert!(failed.contains("\"Qwen입니다.\""), "{failed}");
+  assert!(prompt.contains(&finding.to_string()), "{prompt}");
+  assert!(
+    prompt.contains("- Qwen입니다.: no row of the table"),
+    "the word is asked about by the reason it was left: {prompt}"
+  );
+
+  let mended = r#"{"corrections": [{"written": "Qwen입니다.", "said": "퀜입니다."}]}"#;
+
+  assert_eq!(
+    testing::mends(mended, &conversion, Language::Ko).as_deref(),
+    Ok("오류율은 퀜입니다."),
+    "the word read gives a line that stands"
+  );
+  assert_eq!(
+    testing::names(
+      &conversion,
+      Language::Ko,
+      &[Correction {
+        written: "Qwen입니다.".to_owned(),
+        said: "퀜입니다.".to_owned(),
+      }],
+    ),
+    vec![("Qwen".to_owned(), "퀜".to_owned())],
+    "the row is keyed to the spelling and read as one, the sentence's ending and the particle left off"
+  );
+}
+
+#[test]
+fn a_correction_says_the_figures_of_the_word_it_replaces_and_names_only_what_stands() {
+  // The percent is the rules' own, and a reading of it mended for the line still has to say its figures.
+  let settled = convert::convert("12%를 남겼어요", Language::Ko, &[]);
+
+  assert_eq!(settled.line, "십이퍼센트를 남겼어요");
+
+  let refused = testing::mends(
+    r#"{"corrections": [{"written": "십이퍼센트를", "said": "시비퍼센트를"}]}"#,
+    &settled,
     Language::Ko,
   )
-  .unwrap_err();
-  let finding = found(written, "응답 시간은 일쩌미초, 영쩌모퍼센트입니다.", Language::Ko).unwrap();
-  let prompt = testing::prompt(Language::Ko, written, Some(&finding));
+  .expect_err("a reading that does not say the figures as they are written");
 
-  assert!(failed.contains("\"오류율은\""), "{failed}");
-  assert!(prompt.contains(&finding.to_string()), "{prompt}");
+  assert!(refused.contains("12"), "{refused}");
+  assert!(refused.contains("십이퍼센트"), "{refused}");
+
+  // The script's own words, which the conversion touched in no way, are not the review's to rewrite.
+  let conversion = convert::convert("Qwen을 봤어요", Language::Ko, &[]);
+
+  assert!(
+    testing::mends(
+      r#"{"corrections": [{"written": "봤어요", "said": "보았습니다"}]}"#,
+      &conversion,
+      Language::Ko,
+    )
+    .expect_err("a word nothing was said for stands as the script wrote it")
+    .contains("left and wrote neither")
+  );
+
+  // A correction names a word of the converted line, never the script's spelling put back.
+  let named = convert::convert("Nuxt를 불렀어요", Language::Ko, &[row("Nuxt", "넉스트")]);
+
+  assert_eq!(named.line, "넉스트를 불렀어요");
+  assert_eq!(
+    testing::mends(
+      r#"{"corrections": [{"written": "Nuxt를", "said": "넉스트를"}]}"#,
+      &named,
+      Language::Ko,
+    )
+    .expect_err("the script's spelling stands in no word of the line"),
+    "the correction names \"Nuxt를\", which the conversion left and wrote neither"
+  );
 }

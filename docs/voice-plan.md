@@ -162,10 +162,11 @@ the voice nodes. What a caller does with the sound is the caller's.
   written onto one; matches are made without regard to case, as the table is keyed, and where two stand at one place
   the longer is taken. A row the line holds no spelling of stands out of the line, and a row whose reading the check
   refuses for its own spelling, a figure in it not said as written, is put into no line.
-- **A reading the model chose is written in as a row,** for a spelling the table does not hold, so the same name is
-  read the same way next time. A spelling the table holds is never written over, unless its row holds a reading
-  the check refuses, which the next chosen reading that passes replaces. An identifier, a commit hash or a digest,
-  is no name and gets no row.
+- **A reading the review answered for a word nothing held is written in as a row,** for the spelling the word is
+  written with, so the same name is read the same way next time, by the conversion and with no model asked. What the
+  review mends for one line's context, a settled reading the line makes wrong, writes no row: it stands with that
+  line's record alone, where a row mended again and again shows itself and waits for its owner. A row is never keyed to
+  a word of one character, to an address, a path or code, or to an identifier, a commit hash or a digest.
 - **A row is the owner's to correct,** and a correction wins from then on: `scripts/voice-names.ts` lists the table,
   `--set <spelling> <korean> <english>` writes a row, `--remove <spelling>` takes one off. A Korean reading carries
   no roman letter and an English one no Hangul.

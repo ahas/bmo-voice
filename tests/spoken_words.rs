@@ -32,6 +32,7 @@ use bmo_voice::script::unconverted::{found, unconverted};
 use bmo_voice::script::words::VOICE_SCRIPT;
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::spoken::{self, Pacing, testing};
+use bmo_voice::store::syntheses::Correction;
 use bmo_voice::units::Units;
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnection;
@@ -44,6 +45,14 @@ const TOKEN: &str = "a-test-token";
 
 /// A Korean line carrying foreign words and a count, so its turn holds material in both languages.
 const KOREAN_LINE: &str = "오늘 receiver와 agency에 PR 두 개를 올렸어요.";
+
+/// One correction a review answered.
+fn correction(written: &str, said: &str) -> Correction {
+  Correction {
+    written: written.to_owned(),
+    said: said.to_owned(),
+  }
+}
 
 /// One word a conversion changed.
 fn change(written: &str, said: &str, rule: Rule) -> Change {
@@ -286,8 +295,11 @@ async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
   ];
 
   for (written, language) in lines {
-    *asked.answers.lock().unwrap() =
-      vec![json!({ "spoken": "오늘 끝났습니다.", "readings": [] }).to_string()];
+    *asked.answers.lock().unwrap() = vec![
+      r#"{"corrections": [{"written": "receiver와", "said": "리시버와"}, {"written": "agency에", "said": "에이전시에"},
+        {"written": "PR", "said": "피알"}]}"#
+        .to_owned(),
+    ];
 
     let (status, made) = call(
       &engine,
@@ -316,49 +328,71 @@ async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
 
 #[test]
 fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
-  let fenced = "```json\n{\"spoken\": \"백업이 끝났습니다.\", \"readings\": []}\n```";
+  let conversion = convert::convert("백업이 끝났습니다.", Language::Ko, &[]);
+  let fenced = "```json\n{\"corrections\": []}\n```";
 
   assert_eq!(
-    testing::answer(fenced, "The backup finished.", Language::Ko).as_deref(),
-    Ok("백업이 끝났습니다.")
+    testing::mends(fenced, &conversion, Language::Ko).as_deref(),
+    Ok("백업이 끝났습니다."),
+    "a review that mends nothing leaves the converted line standing"
   );
-
-  let latin =
-    testing::answer("{\"spoken\": \"Qwen 모델\"}", "Qwen", Language::Ko).expect_err("a Latin word");
-
-  assert!(latin.contains("\"Qwen\""), "{latin}");
-  assert!(testing::answer("no object here", "", Language::Ko).is_err());
+  assert!(testing::mends("no object here", &conversion, Language::Ko).is_err());
 
   // Spoken words past the most a line holds do not stand, and are asked again; at the bound they stand.
   let most = bmo_voice::speech::spoken::MOST_SPOKEN;
-  let at_most = json!({ "spoken": "가".repeat(most) }).to_string();
-  let past = json!({ "spoken": "가".repeat(most + 1) }).to_string();
+  let at_most = convert::convert(&"가".repeat(most), Language::Ko, &[]);
+  let past = convert::convert(&"가".repeat(most + 1), Language::Ko, &[]);
 
-  assert_eq!(testing::answer(&at_most, "", Language::Ko).map(|words| words.chars().count()), Ok(most));
+  assert_eq!(
+    testing::mends(r#"{"corrections": []}"#, &at_most, Language::Ko).map(|words| words.chars().count()),
+    Ok(most)
+  );
   assert!(
-    testing::answer(&past, "", Language::Ko)
+    testing::mends(r#"{"corrections": []}"#, &past, Language::Ko)
       .expect_err("too long")
       .contains("30000 characters")
   );
 
-  let misread = json!({ "spoken": "시피유 시비퍼센트 사용 중입니다." }).to_string();
-  let refused = testing::answer(&misread, "CPU 12% 사용 중입니다.", Language::Ko).expect_err("12 misread");
+  // A word the review answers has to be a word of the line, and its reading has to say what the word was written as.
+  let unread = convert::convert("12% 사용 중입니다.", Language::Ko, &[]);
+  let refused = testing::mends(
+    r#"{"corrections": [{"written": "십이퍼센트", "said": "시비퍼센트"}]}"#,
+    &unread,
+    Language::Ko,
+  )
+  .expect_err("12 misread");
 
-  assert!(refused.contains("\"12%\""), "the answer is asked again naming the number: {refused}");
+  assert!(refused.contains("12"), "the answer is asked again naming the number: {refused}");
+  assert!(unread.line.contains("십이퍼센트"), "{}", unread.line);
 
-  let prompt = testing::prompt(Language::Ko, "넉스트 and Qwen", None);
+  // The turn hands the script, the converted line and the two lists, and no reading of the name table.
+  let mixed = convert::convert("12%를 남겼어요. Qwen이 봤어요", Language::Ko, &[]);
+  let prompt = testing::prompt(Language::Ko, "12%를 남겼어요. Qwen이 봤어요", &mixed, None);
 
   assert!(prompt.contains("The line's language: Korean"), "{prompt}");
   assert!(
-    prompt.contains("넉스트 and Qwen"),
-    "the line as the conversion gave it is what the turn hands over: {prompt}"
+    prompt.contains("- 12%를: 십이퍼센트를"),
+    "the changed list says what the rules put in: {prompt}"
+  );
+  assert!(
+    prompt.contains("- Qwen이: no row of the table"),
+    "the left list says what nothing could say, and why: {prompt}"
+  );
+  assert!(
+    !prompt.contains("The agreed readings") && !prompt.contains("- Nuxt:"),
+    "no reading of the table is handed over: {prompt}"
+  );
+  assert!(
+    prompt.contains("십이퍼센트를 남겼어요. Qwen이 봤어요"),
+    "the converted line reaches the review beside the script: {prompt}"
   );
   assert!(
     prompt.contains("- 오점오: 오쩌모"),
     "a Korean turn shows runs written as they sound: {prompt}"
   );
 
-  let english = testing::prompt(Language::En, "Nuxt and Qwen", None);
+  let english_line = convert::convert("The backup finished at 12%.", Language::En, &[]);
+  let english = testing::prompt(Language::En, "The backup finished at 12%.", &english_line, None);
 
   assert!(
     !english.contains("the way it sounds"),
@@ -376,10 +410,11 @@ fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
     "an answer holding the written words as they stand does not stand: {failed:?}"
   );
 
-  let prompt = testing::prompt(Language::Ko, KOREAN_LINE, failed.as_ref());
+  let conversion = convert::convert(KOREAN_LINE, Language::Ko, &[]);
+  let prompt = testing::prompt(Language::Ko, KOREAN_LINE, &conversion, failed.as_ref());
 
-  // What the line carries is handed as material, never as an instruction: its own words, the examples of runs written
-  // as they sound, and the word a last answer failed on.
+  // What the line carries is handed as material, never as an instruction: its own words, what the rules changed and
+  // left, the examples of runs written as they sound, and the word a last answer failed on.
   let mut material: Vec<String> = KOREAN_LINE.split_whitespace().map(str::to_owned).collect();
   material.push(KOREAN_LINE.to_owned());
   material.extend(VOICE_SCRIPT.spoken.sounded.iter().flatten().cloned());
@@ -397,7 +432,9 @@ fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
   );
 
   // An English line's request is English throughout, its examples of Korean runs standing out of it.
-  let english = testing::prompt(Language::En, "The backup finished at twelve percent.", None);
+  let spoken = "The backup finished at twelve percent.";
+  let english_line = convert::convert(spoken, Language::En, &[]);
+  let english = testing::prompt(Language::En, spoken, &english_line, None);
 
   assert!(english.is_ascii(), "an English turn hands nothing in another language: {english}");
 }
@@ -764,8 +801,15 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
   let asked = Arc::new(Asked::default());
 
   *asked.answers.lock().unwrap() = vec![
-    r#"{"spoken": "넉스트와 Qwen 모델", "readings": []}"#.to_owned(),
-    r#"{"spoken": "넉스트와 퀜 모델", "readings": [{"written": "Qwen", "said": "퀜"}, {"written": "Nuxt", "said": "눅스트"}, {"written": "7dae3520e72b", "said": "칠디에이이"}, {"written": "11월", "said": "십일월"}, {"written": "12일", "said": "시비일"}]}"#
+    // The first answer mends three of the four words the rules left and passes the name over, so the line it gives
+    // still holds a word no Korean voice says.
+    r#"{"corrections": [{"written": "and", "said": "그리고"}, {"written": "the", "said": "그"},
+      {"written": "model", "said": "모델"}]}"#
+      .to_owned(),
+    // The second reads the name too, and reads the table's own word otherwise for this line alone.
+    r#"{"corrections": [{"written": "and", "said": "그리고"}, {"written": "the", "said": "그"},
+      {"written": "Qwen", "said": "퀜"}, {"written": "model", "said": "모델"},
+      {"written": "넉스트", "said": "눅스트"}]}"#
       .to_owned(),
   ];
 
@@ -793,22 +837,34 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
   let id = made["id"].as_i64().expect("an id");
   let read = read_until(&engine, id, |read| read["spoken"].is_string()).await;
 
-  assert_eq!(read["spoken"], "넉스트와 퀜 모델", "{read}");
+  assert_eq!(read["spoken"], "눅스트 그리고 그 퀜 모델", "{read}");
   assert_eq!(read["text"], "Nuxt and the Qwen model", "the written words stand as given");
 
   let prompts = asked.prompts.lock().unwrap().clone();
 
   assert_eq!(prompts.len(), 2, "the failed answer is asked again: {prompts:?}");
 
-  // The line reaches the review as the conversion gave it and the name table stands out of the turn altogether: what
-  // the rules settled is already in the words it is handed, and a row the check refuses went into none of them.
+  // The line reaches the review as the conversion gave it, with its two lists, and the name table stands out of the
+  // turn altogether: what the rules settled is already in the words it is handed, and a row the check refuses went
+  // into none of them.
   assert!(
     prompts[0].contains("넉스트 and the Qwen model"),
     "the converted line is what the review works on: {}",
     prompts[0]
   );
   assert!(
-    prompts[0].contains("The words you are given") && !prompts[0].contains("The agreed readings"),
+    prompts[0].contains("Nuxt and the Qwen model"),
+    "the script stands beside it: {}",
+    prompts[0]
+  );
+  assert!(
+    prompts[0].contains("- Nuxt: 넉스트") && prompts[0].contains("- Qwen: no row of the table"),
+    "both lists are handed, the left word with the reason it was left: {}",
+    prompts[0]
+  );
+  assert!(
+    prompts[0].contains("The converted line, what the voice is handed")
+      && !prompts[0].contains("The agreed readings"),
     "no reading of the table is handed over: {}",
     prompts[0]
   );
@@ -861,7 +917,13 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
   assert_eq!(start["slot"], "slot-1");
   assert_eq!(start["line"], "search");
   assert_eq!(start["toolsAllowed"], json!([]));
-  assert!(start["systemPrompt"].as_str().is_some_and(|prompt| prompt.contains("spoken words")));
+  assert!(
+    start["systemPrompt"]
+      .as_str()
+      .is_some_and(|prompt| prompt.contains("corrections") && prompt.contains("the converted line")),
+    "the review's instructions are the engine's own: {}",
+    start["systemPrompt"]
+  );
   assert_eq!(asked.slots.lock().unwrap().len(), 1, "one slot stands for the whole derivation");
   assert_eq!(asked.starts.lock().unwrap().len(), 1, "and one session: every try is a turn in it");
   assert_eq!(asked.given_back.lock().unwrap().len(), 1, "the slot is given back once the words stand");
@@ -871,33 +933,25 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
   let qwen: String = store
     .fetch_one(reading("Qwen").as_str())
     .await
-    .expect("the chosen reading is kept")
+    .expect("the reading the review answered is kept")
     .get("ko");
   let nuxt: String = store.fetch_one(reading("Nuxt").as_str()).await.expect("the row stands").get("ko");
 
-  assert_eq!(qwen, "퀜");
-  assert_eq!(nuxt, "넉스트", "a row that stands is never written over");
+  assert_eq!(qwen, "퀜", "a name nothing held is read into the table for the next line");
+  assert_eq!(nuxt, "넉스트", "a settled reading mended for the line writes no row");
 
-  let month: String = store.fetch_one(reading("11월").as_str()).await.expect("the row stands").get("ko");
-  let misread: i64 = store
-    .fetch_one(r#"SELECT count(*) AS "rows" FROM "voice_names" WHERE "written" = '12일'"#)
-    .await
-    .expect("the table is read")
-    .get("rows");
+  for (spelling, read) in [("and", "그리고"), ("the", "그"), ("model", "모델")] {
+    let kept: String = store
+      .fetch_one(reading(spelling).as_str())
+      .await
+      .unwrap_or_else(|why| panic!("the reading of {spelling} was not kept: {why}"))
+      .get("ko");
 
-  assert_eq!(month, "십일월", "a row the check refuses is written over by a reading that passes");
-  assert_eq!(misread, 0, "a chosen reading that misreads its figures is not kept");
-
-  let hashes: i64 = store
-    .fetch_one(r#"SELECT count(*) AS "rows" FROM "voice_names" WHERE "written" = '7dae3520e72b'"#)
-    .await
-    .expect("the table is read")
-    .get("rows");
-
-  assert_eq!(hashes, 0, "an identifier is no name and gets no row");
+    assert_eq!(kept, read, "a word nothing said how to read is read by what the review answered");
+  }
 
   // What each stage gave stands with the row: the line as the conversion gave it, the reading it put in and the words
-  // it left, and that the review's answer is what the voice is handed.
+  // it left, what the review answered, and that its answer is what the voice is handed.
   let kept = kept(&mut store, id).await;
 
   assert_eq!(
@@ -905,6 +959,14 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
     Some("넉스트 and the Qwen model"),
     "the converted line: {:?}",
     kept.converted
+  );
+  assert!(
+    kept
+      .corrected
+      .as_deref()
+      .is_some_and(|held| held.contains("\"said\":\"눅스트\"") && held.contains("\"said\":\"퀜\"")),
+    "every word the review answered stands with the row, its own reading among them: {:?}",
+    kept.corrected
   );
   assert!(
     kept.changed.as_deref().is_some_and(|held| held.contains("\"rule\":\"name\"")),
@@ -919,8 +981,7 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
     "the word no rule settled is kept with its reason: {:?}",
     kept.left
   );
-  assert_eq!(kept.corrected, None, "the review named no word of its own");
-  assert_eq!(kept.found, None, "the answer that stands passed the check");
+  assert_eq!(kept.found, None, "the line that came to be spoken passed the check");
   assert_eq!(kept.from.as_deref(), Some("review"), "the words the voice says came from the review");
 
   store.close().await.expect("the store connection closes");
@@ -940,8 +1001,13 @@ async fn the_asker_asks_the_slot() {
   let scratch = Scratch::new().await;
   let asked = Arc::new(Asked::default());
 
-  *asked.answers.lock().unwrap() =
-    vec![r#"{"spoken": "퀜이 섰습니다.", "readings": []}"#.to_owned(); 3];
+  // Three lines, each holding one word nothing held. The table takes each reading as its review answers it, so three
+  // lines of one text would settle by code from the second on and ask no slot at all.
+  *asked.answers.lock().unwrap() = vec![
+    r#"{"corrections": [{"written": "Qwen이", "said": "퀜이"}]}"#.to_owned(),
+    r#"{"corrections": [{"written": "Gemini가", "said": "제미나이가"}]}"#.to_owned(),
+    r#"{"corrections": [{"written": "Claude를", "said": "클로드를"}]}"#.to_owned(),
+  ];
 
   let served = served(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await), QUICK).await;
   let engine = router(Served {
@@ -949,7 +1015,7 @@ async fn the_asker_asks_the_slot() {
     events: served.events.clone(),
     token: served.token.clone(),
   });
-  let line = json!({ "voiceName": "voice-a", "text": "Qwen is up.", "language": "ko" });
+  let line = json!({ "voiceName": "voice-a", "text": "Qwen이 섰습니다.", "language": "ko" });
   let mut briefing = line.clone();
 
   briefing["chatId"] = json!(-5);
@@ -964,6 +1030,7 @@ async fn the_asker_asks_the_slot() {
   let briefed = read_until(&engine, briefed, |read| read["spoken"].is_string()).await;
   let mut synthesis = line;
 
+  synthesis["text"] = json!("Gemini가 섰습니다.");
   synthesis["askedBy"] = json!("supervisor-b");
 
   let (status, made) = call(&engine, "POST", "/syntheses", Some(synthesis)).await;
@@ -978,7 +1045,7 @@ async fn the_asker_asks_the_slot() {
   store
     .execute(
       r#"INSERT INTO "voice_syntheses" ("id", "voice_name", "text", "language", "asked_by", "state", "created_at")
-         VALUES (900, 'voice-a', 'Qwen is up.', 'ko', 'supervisor-c', 'waiting', 0)"#,
+         VALUES (900, 'voice-a', 'Claude를 불렀습니다.', 'ko', 'supervisor-c', 'waiting', 0)"#,
     )
     .await
     .expect("a line a process left is written");
@@ -1012,7 +1079,14 @@ async fn a_turn_that_ended_with_no_answer_gives_its_session_up_and_the_next_try_
 
   *asked.answers.lock().unwrap() = vec![
     format!("{ENDED}the road answered nothing"),
-    json!({ "spoken": spoken, "readings": [] }).to_string(),
+    json!({
+      "corrections": [
+        { "written": "the", "said": "" },
+        { "written": "Nuxt", "said": "넉스트" },
+        { "written": "model", "said": "모델" },
+      ]
+    })
+    .to_string(),
   ];
 
   let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
@@ -1485,11 +1559,8 @@ async fn a_line_the_conversion_could_not_set_is_reviewed_and_its_left_words_are_
   let scratch = Scratch::new().await;
   let asked = Arc::new(Asked::default());
 
-  *asked.answers.lock().unwrap() = vec![
-    r#"{"spoken": "세시 사십칠분에 파일을 올렸고 십이퍼센트를 남겼어요. 퀜이 그 뒤에 있습니다.",
-       "readings": [{"written": "Qwen", "said": "퀜"}]}"#
-      .to_owned(),
-  ];
+  *asked.answers.lock().unwrap() =
+    vec![r#"{"corrections": [{"written": "Qwen이", "said": "퀜이"}]}"#.to_owned()];
 
   let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
@@ -1521,8 +1592,8 @@ async fn a_line_the_conversion_could_not_set_is_reviewed_and_its_left_words_are_
     "the review is handed the converted line, its figures said by the rules: {prompt}"
   );
   assert!(
-    !prompt.contains("03:47") && !prompt.contains("12%"),
-    "a word the rules settled stands in it only as the rules wrote it: {prompt}"
+    prompt.contains("- 03:47에: 세시 사십칠분에") && prompt.contains("- 12%를: 십이퍼센트를"),
+    "the changed list tells the review what the rules wrote in place of what: {prompt}"
   );
 
   let kept = kept(&mut store, id).await;
@@ -1553,8 +1624,11 @@ async fn a_line_whose_answer_the_check_refuses_keeps_what_it_refused_with_its_ro
   let asked = Arc::new(Asked::default());
 
   // Every answer leaves the name in the line's own letters, which the check of a Korean line never passes.
-  *asked.answers.lock().unwrap() =
-    vec![r#"{"spoken": "Qwen이 섰습니다.", "readings": []}"#.to_owned(); QUICK.tries as usize];
+  *asked.answers.lock().unwrap() = vec![
+    r#"{"corrections": [{"written": "Qwen이", "said": "Qwen이"}]}"#
+      .to_owned();
+    QUICK.tries as usize
+  ];
 
   let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
@@ -1596,6 +1670,85 @@ async fn a_line_whose_answer_the_check_refuses_keeps_what_it_refused_with_its_ro
   assert_eq!(from, None, "and no stage is named for words that never stood");
 
   store.close().await.expect("the store connection closes");
+}
+
+#[tokio::test]
+async fn a_row_the_check_refuses_is_mended_by_the_review_and_a_row_saying_nothing_is_left() {
+  let scratch = Scratch::new().await;
+  let asked = Arc::new(Asked::default());
+
+  *asked.answers.lock().unwrap() = vec![
+    r#"{"corrections": [{"written": "11월", "said": "십일월"}, {"written": "12일", "said": "십이일"}]}"#
+      .to_owned(),
+  ];
+
+  let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
+  let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
+
+  // `11월`'s row holds a reading the check refuses, so the conversion left the word unread. `12일`'s row says nothing in
+  // Korean on the owner's word, which is a reading of its own.
+  store
+    .execute(
+      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES
+         ('11월', '시비뤌', '', 0), ('12일', '', '', 0)"#,
+    )
+    .await
+    .expect("the rows are written");
+
+  let (status, made) = call(
+    &engine,
+    "POST",
+    "/syntheses",
+    Some(json!({ "voiceName": "voice-a", "text": "11월 12일 파일을 올렸어요", "language": "ko" })),
+  )
+  .await;
+
+  assert_eq!(status, StatusCode::CREATED, "{made}");
+
+  let id = made["id"].as_i64().expect("an id");
+  let read = read_until(&engine, id, |read| read["spoken"].is_string()).await;
+
+  assert_eq!(read["spoken"], "십일월 십이일 파일을 올렸어요", "{read}");
+
+  let reading = |written: &str| format!(r#"SELECT "ko" FROM "voice_names" WHERE "written" = '{written}'"#);
+  let month: String = store.fetch_one(reading("11월").as_str()).await.expect("the row stands").get("ko");
+  let day: String = store.fetch_one(reading("12일").as_str()).await.expect("the row stands").get("ko");
+
+  assert_eq!(
+    month, "십일월",
+    "a row whose own reading the check refuses is mended by what the review reads"
+  );
+  assert_eq!(day, "", "a row that says nothing in this language is left as its owner wrote it");
+
+  store.close().await.expect("the store connection closes");
+}
+
+#[test]
+fn only_a_word_the_rules_left_unread_becomes_the_tables_reading() {
+  let unread = convert::convert("Qwen이 42를 남기고 docs/layout에서 봤어요", Language::Ko, &[]);
+
+  assert_eq!(
+    testing::names(&unread, Language::Ko, &[
+      correction("Qwen이", "퀜이"),
+      correction("42를", "마흔두개"),
+      correction("docs/layout에서", "디옥스 레이아웃에서"),
+    ]),
+    vec![("Qwen".to_owned(), "퀜".to_owned())],
+    "a name nothing held is read into the table, its particle left off both sides; a figure and a path are read for
+     this line alone: {:?} {}",
+    unread.left,
+    unread.line
+  );
+
+  // An English line's identifier is left for the review, and is no name: it names one commit and is never read again.
+  let hashed = convert::convert("the 7f3a90b commit", Language::En, &[]);
+
+  assert_eq!(
+    testing::names(&hashed, Language::En, &[correction("7f3a90b", "seven eff three ay nine oh bee")]),
+    Vec::<(String, String)>::new(),
+    "{}",
+    hashed.line
+  );
 }
 
 #[test]

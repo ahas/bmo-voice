@@ -431,7 +431,7 @@ async fn create_synthesis(
   );
 
   if let Some(conversion) = &words.conversion {
-    keep_record(&served.context, id, &record(conversion, words.from, None)).await;
+    keep_record(&served.context, id, &record(conversion, words.from)).await;
   }
 
   speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
@@ -579,15 +579,15 @@ struct Words {
   from: Option<SpokenFrom>,
 }
 
-// What each stage of a line gave, as its row keeps it (`docs/store.md`, `voice_syntheses`). `corrected` stands none
-// of the review's answer yet: the words the review reads for itself are kept as it names them.
-fn record(conversion: &Converted, from: Option<SpokenFrom>, found: Option<String>) -> Record {
+// What the conversion gave for a line, as its row keeps it (`docs/store.md`, `voice_syntheses`). What the review
+// answered and what the check refused are laid over it where either came to be.
+fn record(conversion: &Converted, from: Option<SpokenFrom>) -> Record {
   Record {
     converted: Some(conversion.line.clone()),
     changed: Some(conversion.changed.clone()),
     left_words: Some(conversion.left.clone()),
     corrected: None,
-    found,
+    found: None,
     spoken_from: from,
   }
 }
@@ -663,7 +663,10 @@ async fn derived_words(context: &Context, id: i64, words: &Words) -> Result<Stri
 
   match made {
     Ok(spoken) => {
-      keep_record(context, id, &record(&spoken.conversion, Some(spoken.from), None)).await;
+      let mut held = record(&spoken.conversion, Some(spoken.from));
+      held.corrected = Some(spoken.corrected);
+
+      keep_record(context, id, &held).await;
 
       if let Err(why) = store::syntheses::set_spoken(&context.db, id, &spoken.words).await {
         eprintln!("voice: synthesis {id}'s spoken words were not kept: {why}");
@@ -675,7 +678,10 @@ async fn derived_words(context: &Context, id: i64, words: &Words) -> Result<Stri
     }
     Err(given_up) => {
       if let Some(conversion) = &given_up.conversion {
-        keep_record(context, id, &record(conversion, None, given_up.found.clone())).await;
+        let mut held = record(conversion, None);
+        held.found = given_up.found.clone();
+
+        keep_record(context, id, &held).await;
       }
 
       Err(given_up.why)
@@ -1183,7 +1189,7 @@ async fn create_briefing(
   );
 
   if let Some(conversion) = &words.conversion {
-    keep_record(&served.context, synthesis_id, &record(conversion, words.from, None)).await;
+    keep_record(&served.context, synthesis_id, &record(conversion, words.from)).await;
   }
 
   speak_apart(Arc::clone(&served.context), served.events.clone(), synthesis_id, Some(id), voice, words);
