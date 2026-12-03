@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use bmo_voice::wire::{Synthesis, SynthesisState};
 use serde_json::json;
-use voice_servers_tool::{not_finished, not_its_own, read_sound_arguments, write};
+use voice_servers_tool::{Ground, not_finished, not_its_own, read_sound_arguments};
 
 fn synthesis(key: Option<&str>, state: SynthesisState) -> Synthesis {
   Synthesis {
@@ -87,15 +87,16 @@ fn only_a_done_synthesis_has_a_sound() {
 fn the_sound_is_written_whole() {
   let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("voice-sound-{}", std::process::id()));
   let path = root.join("lines").join("one.ogg");
-  let path = path.to_str().unwrap();
 
   let _ = std::fs::remove_dir_all(&root);
 
-  write(path, b"first").unwrap();
-  assert_eq!(std::fs::read(path).unwrap(), b"first");
+  let ground = Ground::whole_machine();
 
-  write(path, b"second").unwrap();
-  assert_eq!(std::fs::read(path).unwrap(), b"second");
+  ground.write(&path, b"first").unwrap();
+  assert_eq!(std::fs::read(&path).unwrap(), b"first");
+
+  ground.write(&path, b"second").unwrap();
+  assert_eq!(std::fs::read(&path).unwrap(), b"second");
 
   let left: Vec<_> = std::fs::read_dir(root.join("lines"))
     .unwrap()

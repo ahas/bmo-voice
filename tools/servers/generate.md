@@ -12,8 +12,9 @@ speaking: it moves no face and plays nowhere by itself. Your own voice in a room
   taken in as it is written.
 - `emotion`: one of the voice's emotions; default: the voice's own.
 - `language`: `ko` or `en`; default: the language the words are in, else the voice's own.
-- `path`: an absolute path to write the file to; default: `bmo-voice/generated-<synthesisId>.ogg` under the
-  temporary folder. Missing folders are made and a file already there is replaced.
+- `path`: an absolute path to write the file to, inside the folders that are yours to open; default:
+  `generated-<synthesisId>.ogg` in the outbox of the room your turn answers, or in your own work folder where it
+  answers no room. Missing folders are made and a file already there is replaced.
 
 The call waits until the sound is made, up to ten minutes. The answer is
 `wrote <path>: <n> bytes of OGG/Opus, <s> seconds in the voice <voice>, synthesis <id>`, then
@@ -31,5 +32,7 @@ An answer with `isError: true` is a refusal and its text says why.
 | `synthesis <id> is waiting and has not ended, waiting on: ...` | Ten minutes passed. Say what it waits on; do not retry at once. |
 | JSON with `status`, `code` and `error` | The engine refused; act on `error` (`unknown-emotion`: pick one of the voice's emotions). |
 | `<path> was not written: ...` | Pick a path you can write to and call again. |
+| `path-outside: ...` | The path is outside the folders that are yours. Name one inside your own folders, in the room you stand in or your own work folder, or drop `path` and take the answer's path. |
+| `ground-unknown: ...` | Report it; the tool could not read which folders are yours, so it spoke nothing and wrote nothing. |
 | `the voice's settings do not read` or `the voice's token does not read` | Report the sentence to the owner; do not read the settings or the token yourself. |
 | JSON with `error` alone | The engine did not answer. Try once more; if it still fails, report that the voice service is down. |

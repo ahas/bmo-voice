@@ -13,7 +13,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use voice_servers_tool::{GenerateAsked, Pace, generate_at, read_generate_arguments, target};
+use voice_servers_tool::{GenerateAsked, Ground, Pace, generate_at, read_generate_arguments};
 
 /// The sound the stand-in engine answers.
 const SOUND: &[u8] = b"OggS a sound";
@@ -173,7 +173,10 @@ fn the_arguments_are_read() {
 
   assert_eq!(asked.voice_name, "alpha");
   assert_eq!(asked.path, None);
-  assert_eq!(target(&asked, 7), std::env::temp_dir().join("bmo-voice").join("generated-7.ogg"));
+  assert_eq!(
+    Ground::whole_machine().target(asked.path.as_deref(), "generated-7.ogg"),
+    std::env::temp_dir().join("bmo-voice").join("generated-7.ogg")
+  );
 
   for (arguments, said) in [
     (json!({ "text": "hi" }), "voiceName"),
@@ -195,7 +198,8 @@ async fn a_sound_of_the_words_is_written_where_named() {
   let (root, settings) = settings_at("done", &at);
   let path = root.join("out").join("hello.ogg");
 
-  let answer = generate_at(&settings, &asked("alpha", Some(&path)), AT_ONCE).await;
+  let answer =
+    generate_at(&Ground::whole_machine(), &settings, &asked("alpha", Some(&path)), AT_ONCE).await;
   let said = text(&answer);
 
   assert!(!answer.is_error, "{said}");
@@ -224,7 +228,8 @@ async fn an_unknown_voice_names_the_served_ones() {
   let (root, settings) = settings_at("unknown", &at);
   let path = root.join("nobody.ogg");
 
-  let answer = generate_at(&settings, &asked("nobody", Some(&path)), AT_ONCE).await;
+  let answer =
+    generate_at(&Ground::whole_machine(), &settings, &asked("nobody", Some(&path)), AT_ONCE).await;
   let said = text(&answer);
 
   assert!(answer.is_error, "{said}");
@@ -253,7 +258,7 @@ async fn a_synthesis_with_no_sound_is_refused() {
     let (root, settings) = settings_at(name, &at);
     let path = root.join("line.ogg");
 
-    let answer = generate_at(&settings, &asked("alpha", Some(&path)), pace).await;
+    let answer = generate_at(&Ground::whole_machine(), &settings, &asked("alpha", Some(&path)), pace).await;
 
     assert!(answer.is_error);
     assert_eq!(text(&answer), expected);

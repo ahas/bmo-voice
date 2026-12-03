@@ -725,7 +725,8 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   briefing, no room and no line, so no listener plays it and nothing follows it as a speaker. It takes the words
   in through `POST /syntheses`, reads the synthesis every half second until it ends, and at most ten minutes, then
   writes its sound at `path` whole or not at all, the folders it names made and a file there replaced; where no
-  `path` is given, at `bmo-voice/generated-<synthesisId>.ogg` under the machine's temporary folder. It answers the
+  `path` is given, at `generated-<synthesisId>.ogg` in the folder its caller's own ground holds (「Whose ground a
+  call writes on」). It answers the
   path, the bytes written, the sound's length, the synthesis and the words the voice said. A voice no list holds is
   refused with the served voices named; a synthesis that failed or was stopped is refused with its `failure`; one
   still not ended after ten minutes is let go, its caller's clock ending it, and refused naming what it waits on.
@@ -733,16 +734,44 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   and carries the given key, the bytes of `GET /syntheses/{synthesisId}/sound` written at `path` whole or not at
   all, the folders it names made where they do not stand and a file already there replaced. Only the caller's own
   line is written: a synthesis taken in with no key, or under another key, is refused, since the key is the
-  caller's own name for the line. The sound is OGG/Opus, as the route answers it.
+  caller's own name for the line. The path is held to stand inside the caller's own ground (「Whose ground a
+  call writes on」). The sound is OGG/Opus, as the route answers it.
+- **Whose ground a call writes on:** both entries that write a sound hold to one rule, the one every unit of the
+  deployment that takes a caller's path stands on. The folder the sound's file stands in is opened and the way
+  down walked from it, so nothing outward is followed, a link laid inside a folder leads nowhere out and `..`
+  climbs nothing; the part file the sound is written into and the file it is moved over are names of that one
+  folder. Whom a call acts for is read from the session record the tool host hands it, and whose folders those
+  are the receiver answers (`GET /acting-account`, under `RECEIVER_ADDRESS` and `RECEIVER_TOKEN` from the call's
+  environment or `env/receiver.env` under the data root, as bmo-receiver's `docs/chat-mcp.md` states where a
+  placed tool finds it). A record acting for no account is the deployment's own hand and keeps the machine whole,
+  and so does an answer naming the administrator's account; a job's run is that hand too, whatever account the
+  seat it sits in names, and it asks nothing. Every other caller reaches the folders of its own ground and
+  nothing else: the home its isolation node runs as, the work folder of every agent its account owns, and the
+  kept files, the pictures and the outbox of every room it stands in. A path beyond that ground is refused with
+  one sentence that says nothing of the file (`path-outside`), the same sentence answering a path that stands,
+  one that does not and one that runs out through a link. Where the ground cannot be read the call is refused
+  (`ground-unknown`) before the engine is asked for anything, and the whole machine is never handed over in its
+  place.
+- **Where a sound of a call's own stands:** a caller reaching its own ground alone is given no temporary folder,
+  for its room's photo and file tools would refuse a file outside it; where it names no path the sound is laid as
+  `generated-<synthesisId>.ogg` in the outbox of the room its turn answers, which is where that room's files wait
+  to be sent, or, where the turn answers no room, in the agent's own work folder. A folder the receiver answered
+  is made where it does not stand, for the answer says where that caller's work may stand and not that a folder
+  already does, and every file below it is opened beneath it. A call keeping the machine whole still takes
+  `bmo-voice/generated-<synthesisId>.ogg` under the machine's temporary folder, so its own check is made of a
+  sound standing outside every room's folder (bmo-receiver's `docs/room-files.md`, 「A job's sends」).
 - **Its settings** are the file `BMO_VOICE_SETTINGS` names, else `settings.toml` under the link of the voice's
   deploy tree, `~/.local/share/bmo-voice/deploy`: the tool host runs the registry's copy of the placed folder,
-  which stands in no release. Every entry calls the settings' address with the settings' token.
+  which stands in no release. Every entry calls the settings' address with the settings' token, and its entries
+  that write take the data root the same file names, which is where the rooms' outboxes, the agents' work folders
+  and the receiver's env file stand. The receiver is named no setting of the tool's.
 - **What it refuses,** each as an answer marked as an error: settings or a token that do not read, with the
   sentence saying why; an engine that does not answer, or one that refuses, carrying the status, code and sentence
   of the refusal, or the sentence saying why nothing answered, as the harness plugin's failures do; an entry's
   arguments when they do not read, naming what is wrong; a synthesis that is not the caller's own or is not done,
-  naming the key or the state; a path that is not absolute or could not be written, naming it; and a call of
-  another entry, naming its own. It serves no resources, and a kind of request it does not answer ends the call
+  naming the key or the state; a path that is not absolute or could not be written, naming it; a path beyond the
+  caller's own ground, in the one sentence that tells nothing of the file (`path-outside`); a caller's ground that
+  cannot be read, saying so (`ground-unknown`); and a call of another entry, naming its own. It serves no resources, and a kind of request it does not answer ends the call
   unclean.
 
 ## The command line

@@ -291,6 +291,7 @@ name = "bmo-app-transport"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "libc",
  "reqwest",
  "tokio",
 ]
@@ -3742,6 +3743,7 @@ name = "voice-servers-tool"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "bmo-app-transport",
  "bmo-voice",
  "serde",
  "serde_json",

@@ -2,15 +2,15 @@
 //! words taken in as a synthesis, read until it ends within its bound, and its sound written whole. It is no
 //! briefing, so it is tied to no room and no line, and no listener plays it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use bmo_voice::client::{ClientFailure, VoiceClient};
 use bmo_voice::wire::{NewSynthesis, PageQuery, Synthesis, SynthesisState};
 
 use crate::call::Answer;
+use crate::ground::Ground;
 use crate::servers::{client_of, failure_text};
-use crate::sound::write;
 
 /// The entry's full name.
 pub const ENTRY: &str = "voice/generate";
@@ -68,15 +68,6 @@ pub fn read_generate_arguments(arguments: &serde_json::Value) -> Result<Asked, S
   }
 
   Ok(asked)
-}
-
-/// Where the sound of the synthesis is written: the path the caller named, else a file named for the synthesis
-/// under the machine's temporary folder.
-pub fn target(asked: &Asked, synthesis_id: i64) -> PathBuf {
-  asked.path.as_deref().map_or_else(
-    || std::env::temp_dir().join("bmo-voice").join(format!("generated-{synthesis_id}.ogg")),
-    PathBuf::from,
-  )
 }
 
 /// Why an ended synthesis has no sound to write, or none where it is done.
@@ -169,13 +160,15 @@ async fn ended(client: &VoiceClient, taken: Synthesis, pace: Pace) -> Result<Syn
   }
 }
 
-/// A sound of the words asked, written where the caller names or under the temporary folder, as the call's answer.
-pub async fn generate(settings: &Path, asked: &Asked) -> Answer {
-  generate_at(settings, asked, Pace::default()).await
+/// A sound of the words asked, written where the caller names inside its own ground or, where it names no
+/// path, in a folder of that ground (or under the machine's temporary folder for a call keeping the machine
+/// whole), as the call's answer.
+pub async fn generate(ground: &Ground, settings: &Path, asked: &Asked) -> Answer {
+  generate_at(ground, settings, asked, Pace::default()).await
 }
 
 /// [`generate`] at the pace given.
-pub async fn generate_at(settings: &Path, asked: &Asked, pace: Pace) -> Answer {
+pub async fn generate_at(ground: &Ground, settings: &Path, asked: &Asked, pace: Pace) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
     Err(why) => return Answer::error(why),
@@ -219,9 +212,9 @@ pub async fn generate_at(settings: &Path, asked: &Asked, pace: Pace) -> Answer {
     Ok(bytes) => bytes,
     Err(failure) => return Answer::error(failure_text(&failure)),
   };
-  let path = target(asked, synthesis.id);
+  let path = ground.target(asked.path.as_deref(), &format!("generated-{}.ogg", synthesis.id));
 
-  match write(&path.to_string_lossy(), &bytes) {
+  match ground.write(&path, &bytes) {
     Ok(()) => Answer::text(written_text(&path, bytes.len(), &synthesis)),
     Err(why) => Answer::error(why),
   }

@@ -27,7 +27,8 @@ pub enum Asked {
 }
 
 /// Everything the executable is handed: the protocol version, what it is asked and the session record it is
-/// asked under. The record and the sockets beside it are passed over: the tool calls nothing back.
+/// asked under. The sockets beside the record are passed over; the record itself says whom the call acts as,
+/// which is what decides where a sound of the call's may stand (`ground`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Handed {
   pub protocol: u32,

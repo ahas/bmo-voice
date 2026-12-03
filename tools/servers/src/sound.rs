@@ -3,11 +3,11 @@
 //! replaced whole or left as it stood.
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bmo_voice::wire::{Synthesis, SynthesisState};
 
 use crate::call::Answer;
+use crate::ground::Ground;
 use crate::servers::{client_of, failure_text};
 
 /// The entry's full name.
@@ -75,9 +75,9 @@ pub fn not_finished(synthesis: &Synthesis) -> Option<String> {
   ))
 }
 
-/// The sound of the caller's own finished synthesis at `asked`, written to the path it names, as the call's
-/// answer.
-pub async fn sound(settings: &Path, asked: &Asked) -> Answer {
+/// The sound of the caller's own finished synthesis at `asked`, written to the path it names inside its own
+/// ground, as the call's answer.
+pub async fn sound(ground: &Ground, settings: &Path, asked: &Asked) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
     Err(why) => return Answer::error(why),
@@ -96,7 +96,7 @@ pub async fn sound(settings: &Path, asked: &Asked) -> Answer {
     Err(failure) => return Answer::error(failure_text(&failure)),
   };
 
-  match write(&asked.path, &bytes) {
+  match ground.write(Path::new(&asked.path), &bytes) {
     Ok(()) => Answer::text(format!(
       "wrote synthesis {} to {} ({} bytes of OGG/Opus)",
       asked.synthesis_id,
@@ -105,33 +105,4 @@ pub async fn sound(settings: &Path, asked: &Asked) -> Answer {
     )),
     Err(why) => Answer::error(why),
   }
-}
-
-/// `bytes` written at `path` whole or not at all: the file beside it and renamed over it, so a failure leaves any
-/// file already there as it stood. The folders the path names are made where they do not stand.
-pub fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
-  let target = Path::new(path);
-  let parent = target
-    .parent()
-    .filter(|parent| !parent.as_os_str().is_empty())
-    .ok_or_else(|| format!("{path} names no folder to write in"))?;
-  let name = target.file_name().ok_or_else(|| format!("{path} names no file"))?;
-
-  std::fs::create_dir_all(parent)
-    .map_err(|why| format!("{path} was not written: its folder could not be made: {why}"))?;
-
-  let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_nanos()).unwrap_or(0);
-  let beside = parent.join(format!(".{}.part-{}-{stamp}", name.to_string_lossy(), std::process::id()));
-
-  if let Err(why) = std::fs::write(&beside, bytes) {
-    let _ = std::fs::remove_file(&beside);
-    return Err(format!("{path} was not written: {why}"));
-  }
-
-  if let Err(why) = std::fs::rename(&beside, target) {
-    let _ = std::fs::remove_file(&beside);
-    return Err(format!("{path} was not written: {why}"));
-  }
-
-  Ok(())
 }
