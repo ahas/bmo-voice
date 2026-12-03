@@ -1,9 +1,92 @@
 //! The syntheses table (`docs/store.md`): one row for each text handed to the engine, and its state.
 
 use sea_orm::{DatabaseConnection, QueryResult, Value};
+use serde::{Deserialize, Serialize};
 
 use super::{StoreError, all, one, run};
+use crate::script::convert::{Change, Left};
 use crate::wire::{Synthesis, SynthesisState};
+
+/// Where a synthesis's spoken words came from (`docs/store.md`, `voice_syntheses`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpokenFrom {
+  /// The conversion's own words, with no model asked.
+  Code,
+  /// The words a model mended the conversion's left for it into.
+  Review,
+  /// The words the caller wrote itself.
+  Caller,
+}
+
+impl SpokenFrom {
+  /// The word the column keeps.
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Code => "code",
+      Self::Review => "review",
+      Self::Caller => "caller",
+    }
+  }
+
+  /// The origin a column's word names, or none.
+  pub fn parse(word: &str) -> Option<Self> {
+    match word {
+      "code" => Some(Self::Code),
+      "review" => Some(Self::Review),
+      "caller" => Some(Self::Caller),
+      _ => None,
+    }
+  }
+}
+
+/// One word the review answered in place of the word the code wrote (`docs/store.md`, `voice_syntheses`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Correction {
+  pub written: String,
+  pub said: String,
+}
+
+/// What each stage of a line gave, kept with the row that was spoken from it so a word said wrongly is traced to the
+/// stage that said it (`docs/store.md`, `voice_syntheses`). A stage that did not run is none; an empty list is a
+/// stage that ran and had nothing to say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Record {
+  /// The line the mechanical conversion gave back.
+  pub converted: Option<String>,
+  /// What it changed.
+  pub changed: Option<Vec<Change>>,
+  /// What it left, and why.
+  pub left_words: Option<Vec<Left>>,
+  /// What the review corrected.
+  pub corrected: Option<Vec<Correction>>,
+  /// What the check of the spoken words found.
+  pub found: Option<String>,
+  /// Where the spoken words came from.
+  pub spoken_from: Option<SpokenFrom>,
+}
+
+// A list as the column keeps it: none where its stage did not run, and JSON whether or not it had anything in it.
+fn kept<T: Serialize>(list: &Option<Vec<T>>) -> Value {
+  match list {
+    None => Value::String(None),
+    Some(list) => {
+      Value::String(Some(Box::new(serde_json::to_string(list).unwrap_or_else(|_| "[]".to_owned()))))
+    }
+  }
+}
+
+// A list read back, refusing a row whose JSON does not read.
+fn read<T: for<'de> Deserialize<'de>>(
+  column: &str,
+  text: Option<String>,
+) -> Result<Option<Vec<T>>, StoreError> {
+  text
+    .map(|text| {
+      serde_json::from_str(&text)
+        .map_err(|why| StoreError(format!("the {column} of a synthesis do not read: {why}")))
+    })
+    .transpose()
+}
 
 /// One row as the table keeps it.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +101,7 @@ pub struct Row {
   pub asked_by: Option<String>,
   pub state: SynthesisState,
   pub failure: Option<String>,
+  pub record: Record,
   pub duration_ms: Option<i64>,
   pub created_at: i64,
 }
@@ -48,6 +132,7 @@ macro_rules! selected {
   ($rest:literal) => {
     concat!(
       r#"SELECT "id", "voice_name", "text", "spoken", "language", "emotion", "key", "asked_by", "state", "failure",
+         "converted", "changed", "left_words", "corrected", "found", "spoken_from",
          "duration_ms", "created_at"
        FROM "voice_syntheses" "#,
       $rest
@@ -59,6 +144,14 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
   let state: String = row.try_get("", "state")?;
   let state = SynthesisState::parse(&state)
     .ok_or_else(|| StoreError(format!("a synthesis is {state}, which is no state")))?;
+  let spoken_from: Option<String> = row.try_get("", "spoken_from")?;
+  let spoken_from = spoken_from
+    .as_deref()
+    .map(|word| {
+      SpokenFrom::parse(word)
+        .ok_or_else(|| StoreError(format!("a synthesis's words are from {word}, which is none")))
+    })
+    .transpose()?;
 
   Ok(Row {
     id: row.try_get("", "id")?,
@@ -71,6 +164,14 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
     asked_by: row.try_get("", "asked_by")?,
     state,
     failure: row.try_get("", "failure")?,
+    record: Record {
+      converted: row.try_get("", "converted")?,
+      changed: read("changed", row.try_get("", "changed")?)?,
+      left_words: read("left_words", row.try_get("", "left_words")?)?,
+      corrected: read("corrected", row.try_get("", "corrected")?)?,
+      found: row.try_get("", "found")?,
+      spoken_from,
+    },
     duration_ms: row.try_get("", "duration_ms")?,
     created_at: row.try_get("", "created_at")?,
   })
@@ -171,6 +272,31 @@ pub async fn set_spoken(db: &DatabaseConnection, id: i64, spoken: &str) -> Resul
     db,
     r#"UPDATE "voice_syntheses" SET "spoken" = $2 WHERE "id" = $1"#,
     vec![id.into(), spoken.into()],
+  )
+  .await?;
+
+  Ok(())
+}
+
+/// What each stage of a line gave, kept with its row (`docs/store.md`, `voice_syntheses`). The whole record is
+/// written in the one statement, so no row stands with a stage's part half kept.
+pub async fn set_record(db: &DatabaseConnection, id: i64, record: &Record) -> Result<(), StoreError> {
+  let origin = record.spoken_from.map_or(Value::String(None), |origin| origin.as_str().into());
+
+  run(
+    db,
+    r#"UPDATE "voice_syntheses"
+          SET "converted" = $2, "changed" = $3, "left_words" = $4, "corrected" = $5, "found" = $6, "spoken_from" = $7
+        WHERE "id" = $1"#,
+    vec![
+      id.into(),
+      record.converted.clone().map_or(Value::String(None), Into::into),
+      kept(&record.changed),
+      kept(&record.left_words),
+      kept(&record.corrected),
+      record.found.clone().map_or(Value::String(None), Into::into),
+      origin,
+    ],
   )
   .await?;
 

@@ -22,4 +22,5 @@ mod spoken_words;
 mod studio_address;
 mod studio_sign_in;
 mod synthesis_clocks;
+mod synthesis_record;
 mod transcriber_card;

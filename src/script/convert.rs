@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use bmo_text::js;
+use serde::{Deserialize, Serialize};
 
 use super::figures::{Settled, said_word};
 use super::reading::{Found, Language, VoiceName, places};
@@ -14,7 +15,8 @@ use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
 
 /// Which of the conversion's rules said a word of the line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Rule {
   /// A reading the voice name table agrees for the spelling the line writes.
   Name,
@@ -26,7 +28,8 @@ pub enum Rule {
 }
 
 /// Why the conversion left a word as the line wrote it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
   /// No row of the table and no rule of the engine's says how the word is read.
   NoRule,
@@ -45,7 +48,7 @@ pub enum Reason {
 
 /// One word of the line the conversion changed: the words as the line wrote them, the words put in their place, and
 /// the rule that said them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
   pub written: String,
   pub said: String,
@@ -53,7 +56,7 @@ pub struct Change {
 }
 
 /// One word the conversion left: the word as the line wrote it, whole, and why it was left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
   pub written: String,
   pub reason: Reason,

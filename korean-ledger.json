@@ -14,5 +14,6 @@
   "tests/script_figures.rs": 22,
   "tests/spoken_kept_words.rs": 31,
   "tests/spoken_numbers.rs": 38,
-  "tests/spoken_words.rs": 73
+  "tests/spoken_words.rs": 73,
+  "tests/synthesis_record.rs": 9
 }

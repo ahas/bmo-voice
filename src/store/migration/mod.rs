@@ -3,6 +3,7 @@
 //! service's tables without either's record standing in the other's way.
 
 mod m20261124_000001_baseline;
+mod m20261203_000001_stages;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -25,6 +26,9 @@ pub const OWN_TABLES: [&str; 8] = [
 /// The migration that makes the schema whole.
 pub const BASELINE: &str = m20261124_000001_baseline::NAME;
 
+/// The migration that keeps what each stage of a line gave with the synthesis it was spoken from.
+pub const STAGES: &str = m20261203_000001_stages::NAME;
+
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
 pub const BEFORE: [&str; 9] = [
@@ -44,7 +48,10 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
   fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-    vec![Box::new(m20261124_000001_baseline::Migration)]
+    vec![
+      Box::new(m20261124_000001_baseline::Migration),
+      Box::new(m20261203_000001_stages::Migration),
+    ]
   }
 
   fn migration_table_name() -> DynIden {
