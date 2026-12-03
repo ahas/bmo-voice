@@ -78,8 +78,9 @@ stands, and no other.
 
 - **The MCP server is `bmo-voice mcp`,** a command of the crate, built on the service's own client. Its tools
   are the OpenAPI document's `x-tools`, each a thin call of one route.
-- **The skill** `plugin/skills/bmo-voice/` says how the hosted voice tools and the server are used: which voice to
-  choose, how a synthesis ends, and how a refusal reads.
+- **The skill** `plugin/skills/bmo-voice/` says how the hosted voice tools and the server are used: which voice
+  to choose, that the words a voice says are the engine's to work out of what is written and not the caller's,
+  how a synthesis ends, and how a refusal reads.
 
 ## Where things run
 

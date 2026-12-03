@@ -8,6 +8,10 @@ description: How the hosted voice tools make your own voice, another voice and a
 The voice engine keeps trained voices and speaks text in them on the voice nodes' servers. A synthesis is
 answered at once; its sound follows, and the synthesis says when it is done.
 
+Write the line as you would write it for the eye. The engine works the words a voice says out of what was
+written: its rules say every name, number and date of the line that has one settled reading, and its review is
+asked only about the words no rule can say. A line the rules settle whole is spoken with no model asked at all.
+
 ## Hosted tools
 
 - **Your own voice in the room you answer** is the receiver's `bmo/speak`: `bmo use bmo/speak` says your round's
@@ -41,9 +45,10 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
    `emotions` and `changedAt`. Pick a voice whose `served` is true.
 2. `voice_synthesize` with `{"voiceName": "<name>", "text": "<the words>"}`.
    - `voiceName` (required), `text` (required): the written words, what people read of the line.
-   - `spoken`: the words the voice says. Write every foreign name, acronym and product name in the line's
-     language's letters and every number, date and unit in words, with no address, path, code or markup; or
-     leave it out and the engine derives it.
+   - `spoken`: the words the voice says. Leave it out and the engine works them out of `text`. Give it only
+     where you already hold the exact words to be said: they stand to the same check the engine's own words
+     stand to, so a word no voice says, an address, a path, code or markup in them is refused, the sentence
+     naming the first one.
    - `language`: `ko` or `en`; default: English where more of the words are English than Korean, Korean for
      any other mix, the voice's own language for a line of neither.
    - `emotion`, `seed`: optional.
@@ -83,11 +88,13 @@ A refusal's text is JSON with `status`, `code` and `error`, the engine's sentenc
 | `retired-voice` | The voice is not served. Pick one whose `served` is true. |
 | `bad-request` | Fix the argument the sentence names and call again. |
 | `unknown-emotion` | Pick one of the voice's `emotions` from `voice_voices`, or leave `emotion` out. |
-| `unconverted-run` | Write the word the sentence names in the line's language in `spoken` and call again. |
+| `unconverted-run` | The words you gave in `spoken` hold a word no voice says, which the sentence names. Call again with `spoken` left out, or with that word written as a voice says it. |
 | `unreadable-source` | The file is not one the engine can read. Pass a readable sound file. |
 | `unauthorized` | The server's token is missing or wrong. Report it; do not read the token yourself. |
 | `failed` | The engine failed; act on the sentence, or report it. |
 
 JSON with `error` and no `code` means the engine could not be reached. Try once more; if it still fails, report
 that the voice service is down. A synthesis that could not be spoken ends with `state` `failed`: act on its
-`failure`, then ask again with a new `key` or none.
+`failure`. Where the `failure` names a word of the line, the engine's review could not say that word to the
+end of its tries: write the line again with that word spelled out in the line's language's letters in `text`
+and ask with a new `key`.

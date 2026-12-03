@@ -6,8 +6,10 @@ speaking: it moves no face and plays nowhere by itself. Your own voice in a room
     bmo use voice/generate --json '{"voiceName": "<voice>", "text": "<the words>"}'
 
 - `voiceName` (required): a served voice. `voice/servers` lists the voices each node has loaded.
-- `text` (required): the words as written, up to 10,000 characters. The engine works out how the voice says
-  them, so write names and numbers as you would write them.
+- `text` (required): the words as written, up to 10,000 characters. Write names, numbers and dates as you would
+  write them for the eye: the engine works out the words the voice says out of them by its own rules, and only
+  what no rule reaches goes on to its review. This entry has no argument for the words to be said: a line is
+  taken in as it is written.
 - `emotion`: one of the voice's emotions; default: the voice's own.
 - `language`: `ko` or `en`; default: the language the words are in, else the voice's own.
 - `path`: an absolute path to write the file to; default: `bmo-voice/generated-<synthesisId>.ogg` under the
