@@ -160,8 +160,9 @@ the voice nodes. What a caller does with the sound is the caller's.
   whatever else the line needs with its own judgement. A spelling is held where nothing that is a letter or a figure
   stands before it and no roman letter or figure follows it, so a Korean particle may be written onto one; matches
   are made without regard to case, as the table is keyed, and where two stand at one place the longer is taken. A row
-  the line holds no spelling of stands out of the line's list. No row is applied to a line by the engine itself, and
-  a row whose reading the check refuses for its own spelling, a figure in it not said as written, is not handed over.
+  the line holds no spelling of stands out of the line's list, and a row whose reading the check refuses for its own
+  spelling, a figure in it not said as written, is neither handed over nor put into a line. Where the engine puts a
+  row into a line's words by itself is 「The mechanical conversion」, and no road runs it yet.
 - **A reading the model chose is written in as a row,** for a spelling the table does not hold, so the same name is
   read the same way next time. A spelling the table holds is never written over, unless its row holds a reading
   the check refuses, which the next chosen reading that passes replaces. An identifier, a commit hash or a digest,
@@ -196,6 +197,43 @@ the voice nodes. What a caller does with the sound is the caller's.
   a fraction; a date year first; an hour native from 1 to 12 and Sino-Korean otherwise; a clock time; a ratio; a
   range; percent, degrees, currency and a leading minus. A counter is a word of its own, and the particle after a
   figure follows its reading.
+
+## The mechanical conversion
+
+- **What it takes and what it gives back:** the written words of a line, the language it is said in and the rows of
+  `voice_names`. It gives the converted line, every word it changed with the words it put in and the rule that said
+  them, and every word it left with the reason it left it. Code does all of it; no model is asked, and nothing here
+  speaks a line.
+- **It is the middle of the three stages a line goes through on its way to a voice:** the words as they were
+  written, this conversion, and a review of what the conversion could not say (`docs/boundary-api.md`, 「The spoken
+  words」). No road runs it yet, so every line spoken today still has its spoken words written whole by a model, and
+  nothing the check of a line's spoken words finds is changed by it.
+- **A row is put in only where it says a whole word.** A word is what stands of the line between two spaces, and every
+  pair of them one spelling runs across, since a row is keyed to a spelling that may itself hold a space. The
+  spelling must fill the word, matched without regard to case as the table is keyed, the longer spelling winning where
+  two stand at one place; the sentence's own punctuation at either end is not the word's to say, and the line's own
+  letters written onto the word stand on as written, a particle among them. Where a row says only part of a word
+  nothing is put in there and the word is left: the conversion never writes a reading into half a word, and never
+  leaves a mark of the word it broke standing between the parts of what it said.
+- **A reading is put in as the row writes it,** spaces and all, so a name the table says in two runs is said in two
+  runs with the pause where the row has it. The owner's row is the first word (`scripts/voice-names.ts`), and a row
+  whose reading the check refuses for its own spelling is no reading to put in.
+- **The particle after a name follows the reading put in,** not the spelling it replaced: the form that fits the
+  reading's last syllable stands in place of the one the line wrote, of each pair the reading table gives
+  (`data/ko/voice-script.yaml`). It is a change of its own, told by its own rule.
+- **Where more than one reading is right, the word is left and none is guessed.** Two rows keyed to one spelling with
+  different readings give more than one reading at that place, and the conversion takes neither: which is right is
+  the line's to say, and a row is read the same way in every line.
+- **Every word it leaves stays in the converted line exactly as the line wrote it,** once, and is named once in the
+  list of what was left. Nothing is copied, nothing is said twice, and nothing left is answered with a part of itself.
+- **What it leaves, and why,** is one of: no row of the table and no rule here says how the word is read; the row
+  that holds it says nothing in the language the line is said in; the row's own reading is one the check refuses;
+  more than one reading is right; a row says only part of the word; or the word holds a mark nothing here says how to
+  read, which is one of an address, a path, code or markup written with, one written between the parts of a word
+  where a voice would pause, or the script's own mark of code, since code is said for what it names and never letter
+  by letter. The reason is what the review is asked about, so a word the code settled is never opened again.
+- **A line the conversion changed nothing in and left nothing in needs no review at all:** its words are the words a
+  reader of its language says, and the check of them is the check every line's spoken words stand to.
 
 ## The voices
 

@@ -14,6 +14,7 @@ mod narration_owner;
 mod node_target;
 mod road;
 mod scratch;
+mod script_convert;
 mod script_figures;
 mod spoken_kept_words;
 mod spoken_numbers;

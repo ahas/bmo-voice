@@ -1,0 +1,285 @@
+//! The mechanical conversion of a line's written words (docs/voice-plan.md, 「The mechanical conversion」): every
+//! reading the voice name table agrees put in where it says a whole word, the particle after a name following the
+//! reading it now stands on, every word it cannot say whole left as the line wrote it, and the two lists telling what
+//! was changed and what was left. The matching of a spelling itself is `tests/script_figures.rs`; nothing here looks
+//! at it again.
+
+use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
+use bmo_voice::script::reading::{Language, VoiceName};
+use bmo_voice::script::spoken::{CODE_CLOSE, CODE_OPEN};
+use bmo_voice::store::voices;
+
+/// A row of the voice name table.
+fn row(written: &str, ko: &str, en: &str) -> VoiceName {
+  VoiceName {
+    written: written.to_owned(),
+    ko: ko.to_owned(),
+    en: en.to_owned(),
+  }
+}
+
+/// What the conversion changed, each as the word it wrote, the word it put in and the rule that said them.
+fn changed(conversion: &convert::Converted) -> Vec<String> {
+  conversion
+    .changed
+    .iter()
+    .map(|change| format!("{}→{}:{}", change.written, change.said, name_of(change)))
+    .collect()
+}
+
+/// What the conversion left, each as the word it left and the reason it left it.
+fn left(conversion: &convert::Converted) -> Vec<String> {
+  conversion
+    .left
+    .iter()
+    .map(|left| format!("{}:{}", left.written, reason_name(left)))
+    .collect()
+}
+
+fn name_of(change: &Change) -> &'static str {
+  match change.rule {
+    Rule::Name => "name",
+    Rule::Particle => "particle",
+  }
+}
+
+fn reason_name(left: &Left) -> &'static str {
+  match left.reason {
+    Reason::NoRule => "no-rule",
+    Reason::Partial => "partial",
+    Reason::NoReading => "no-reading",
+    Reason::Refused => "refused",
+    Reason::Several => "several",
+    Reason::Mark => "mark",
+  }
+}
+
+#[test]
+fn a_row_is_put_in_where_it_says_the_whole_word() {
+  let names = [row("OpenAI", "오픈아이", "")];
+
+  let conversion = convert::convert("OpenAI 모델을 봤어요", Language::Ko, &names);
+
+  assert_eq!(conversion.line, "오픈아이 모델을 봤어요");
+  assert_eq!(changed(&conversion), vec!["OpenAI→오픈아이:name"]);
+  assert_eq!(left(&conversion), Vec::<String>::new(), "nothing is left of the line");
+}
+
+#[test]
+fn a_row_is_read_whatever_case_the_line_spells_its_spelling_in() {
+  let names = [
+    row("OpenAI", "오픈아이", ""),
+    row("GPT-4", "지피티포", ""),
+    row("S2-Pro", "에스투프로", ""),
+  ];
+
+  let conversion = convert::convert("openai의 GPT-4와 s2-pro", Language::Ko, &names);
+
+  assert_eq!(conversion.line, "오픈아이의 지피티포와 에스투프로");
+  assert_eq!(
+    changed(&conversion),
+    vec!["openai→오픈아이:name", "GPT-4→지피티포:name", "s2-pro→에스투프로:name"],
+    "the table is keyed without regard to case, and a spelling holding a hyphen is read as it is keyed"
+  );
+  assert_eq!(left(&conversion), Vec::<String>::new());
+}
+
+#[test]
+fn a_word_only_partly_said_is_left_whole_and_never_half_written() {
+  let names = [row("bmo", "비모에옴", "")];
+
+  let conversion = convert::convert("bmo-voice를 켰어요", Language::Ko, &names);
+
+  assert_eq!(
+    conversion.line, "bmo-voice를 켰어요",
+    "a reading is never written into part of a word, and the mark it broke the word on never stands between the parts"
+  );
+  assert_eq!(changed(&conversion), Vec::<String>::new());
+  assert_eq!(left(&conversion), vec!["bmo-voice를:partial"]);
+  assert!(
+    !conversion.line.contains("비모에옴"),
+    "a word the conversion left is not answered with the reading it could not put in"
+  );
+}
+
+#[test]
+fn the_particle_after_a_name_follows_the_reading_put_in() {
+  let names = [row("GPT-4", "지피티사", ""), row("S2-Pro", "에스투프로", "")];
+
+  let open = convert::convert("GPT-4을 씁니다", Language::Ko, &names);
+
+  assert_eq!(open.line, "지피티사를 씁니다", "an open reading takes the open form");
+  assert_eq!(
+    changed(&open),
+    vec!["GPT-4→지피티사:name", "을→를:particle"],
+    "the particle is a change of its own, told by its own rule"
+  );
+
+  let liquid = convert::convert("S2-Pro으로 갑니다", Language::Ko, &names);
+
+  assert_eq!(
+    liquid.line, "에스투프로로 갑니다",
+    "a reading closing on ㄹ takes the open form, however it ends"
+  );
+  assert_eq!(changed(&liquid), vec!["S2-Pro→에스투프로:name", "으로→로:particle"]);
+
+  let already = convert::convert("AI을 불렀어요", Language::Ko, &[row("AI", "인공지능", "")]);
+
+  assert_eq!(already.line, "인공지능을 불렀어요");
+  assert_eq!(
+    changed(&already),
+    vec!["AI→인공지능:name"],
+    "a particle already in the form the reading asks is no change"
+  );
+}
+
+#[test]
+fn a_reading_is_put_in_as_the_row_writes_it_spaces_and_all() {
+  let names = [
+    row("WWW2027", "더블류 더블류 이천이십칠", ""),
+    row("Microsoft Research", "마이크로소프트 리서치", ""),
+  ];
+
+  let spaced = convert::convert("WWW2027에서 만났어요", Language::Ko, &names);
+
+  assert_eq!(spaced.line, "더블류 더블류 이천이십칠에서 만났어요");
+  assert_eq!(
+    left(&spaced),
+    Vec::<String>::new(),
+    "a reading of two runs is no reason to leave the word"
+  );
+
+  let across = convert::convert("Microsoft Research에서 왔어요", Language::Ko, &names);
+
+  assert_eq!(across.line, "마이크로소프트 리서치에서 왔어요");
+  assert_eq!(changed(&across), vec!["Microsoft Research→마이크로소프트 리서치:name"]);
+  assert_eq!(left(&across), Vec::<String>::new(), "a spelling across a space is one word");
+}
+
+#[test]
+fn a_row_that_says_nothing_in_the_lines_language_leaves_the_word() {
+  let names = [row("NYU", "", "N Y U")];
+
+  let korean = convert::convert("NYU에서 만났어요", Language::Ko, &names);
+
+  assert_eq!(korean.line, "NYU에서 만났어요");
+  assert_eq!(
+    left(&korean),
+    vec!["NYU에서:no-reading"],
+    "a row keyed to a spelling the table gives no Korean reading for is no reading to put in"
+  );
+
+  let english = convert::convert("NYU said so", Language::En, &names);
+
+  assert_eq!(english.line, "N Y U said so", "the same row says it in the language it does hold");
+  assert_eq!(
+    left(&english),
+    Vec::<String>::new(),
+    "an English line's own words hold nothing a voice cannot say"
+  );
+}
+
+#[test]
+fn two_rows_agreeing_different_readings_leave_the_word_unread() {
+  let names = [row("Ais", "아이에스", ""), row("AIS", "에이아이에스", "")];
+
+  let conversion = convert::convert("Ais를 불렀어요", Language::Ko, &names);
+
+  assert_eq!(
+    conversion.line, "Ais를 불렀어요",
+    "which of two readings is right is the line's to say, and a row is read the same way in every line"
+  );
+  assert_eq!(left(&conversion), vec!["Ais를:several"]);
+}
+
+#[test]
+fn a_reading_the_check_refuses_is_not_put_in() {
+  let names = [row("ahas", "ahas 에이치", "")];
+
+  let conversion = convert::convert("ahas를 불렀어요", Language::Ko, &names);
+
+  assert_eq!(conversion.line, "ahas를 불렀어요");
+  assert_eq!(
+    left(&conversion),
+    vec!["ahas를:refused"],
+    "a row whose own reading holds a Latin letter is no reading to put in"
+  );
+}
+
+#[test]
+fn a_word_of_an_address_a_path_or_code_is_left_whole() {
+  let names = [row("example", "예제", "")];
+
+  let address = convert::convert("https://example.com에서 열었다", Language::Ko, &names);
+
+  assert_eq!(address.line, "https://example.com에서 열었다");
+  assert_eq!(left(&address), vec!["https://example.com에서:mark"]);
+
+  let code = convert::convert(&format!("{CODE_OPEN}bmo{CODE_CLOSE}를 켰어요"), Language::Ko, &names);
+
+  assert_eq!(code.line, format!("{CODE_OPEN}bmo{CODE_CLOSE}를 켰어요"));
+  assert_eq!(
+    left(&code),
+    vec![format!("{CODE_OPEN}bmo{CODE_CLOSE}를:mark")],
+    "code is said for what it names, so no reading is put into it"
+  );
+}
+
+#[test]
+fn a_word_nothing_says_is_left_and_named_once() {
+  let names = [row("OpenAI", "오픈아이", "")];
+
+  let conversion = convert::convert("HY-MT3와 VL을 OpenAI가 올렸다", Language::Ko, &names);
+
+  assert_eq!(conversion.line, "HY-MT3와 VL을 오픈아이가 올렸다");
+  assert_eq!(
+    left(&conversion),
+    vec!["HY-MT3와:no-rule", "VL을:no-rule"],
+    "a roman word no row of the table holds is named once, whole, and stands in the line once too"
+  );
+  assert_eq!(
+    changed(&conversion),
+    vec!["OpenAI→오픈아이:name"],
+    "the particle the line wrote already fits the reading it now stands on"
+  );
+}
+
+#[test]
+fn a_line_with_nothing_to_say_needs_nothing() {
+  let names = voices::seeds();
+
+  let conversion = convert::convert(
+    "오늘 아침 브리핑입니다. 시장은 어제보다 조금 안정을 되찾았습니다.",
+    Language::Ko,
+    &names,
+  );
+
+  assert_eq!(conversion.line, "오늘 아침 브리핑입니다. 시장은 어제보다 조금 안정을 되찾았습니다.");
+  assert!(conversion.changed.is_empty(), "a line of the language's own letters changes nothing");
+  assert!(conversion.left.is_empty(), "and leaves nothing for a review");
+}
+
+#[test]
+fn the_readings_the_table_seeds_are_put_in_by_the_table_rule() {
+  let names = voices::seeds();
+
+  let conversion = convert::convert("11월 5일에 만났어요", Language::Ko, &names);
+
+  assert_eq!(conversion.line, "십일월 오일에 만났어요");
+  assert_eq!(
+    changed(&conversion),
+    vec!["11월→십일월:name", "5일→오일:name"],
+    "the settled readings of a date are put in as rows, the longer spelling first"
+  );
+  assert_eq!(left(&conversion), Vec::<String>::new());
+}
+
+#[test]
+fn a_spelling_inside_a_longer_word_is_no_name() {
+  let names = [row("OpenAI", "오픈아이", "")];
+
+  let conversion = convert::convert("OpenAIModel을 불렀어요", Language::Ko, &names);
+
+  assert_eq!(conversion.line, "OpenAIModel을 불렀어요");
+  assert_eq!(left(&conversion), vec!["OpenAIModel을:no-rule"]);
+}

@@ -77,7 +77,8 @@ pub struct VoiceName {
 }
 
 impl VoiceName {
-  fn reading(&self, language: Language) -> &str {
+  /// What a line said in this language says in this row's place.
+  pub(super) fn reading(&self, language: Language) -> &str {
     match language {
       Language::Ko => &self.ko,
       Language::En => &self.en,
@@ -224,34 +225,4 @@ pub fn places<'a>(text: &str, spellings: impl IntoIterator<Item = &'a str>) -> V
   }
 
   found
-}
-
-/// A stretch with every name the voice name table holds written the way that stretch's language says it
-/// (docs/voice-plan.md, 「How names are said」). A name whose reading in that language is empty is left as
-/// written, and so is every other word. The longest spelling is tried first, so a name that holds a shorter
-/// one inside it is read whole.
-pub fn say_names(text: &str, language: Language, names: &[VoiceName]) -> String {
-  let said = names
-    .iter()
-    .filter(|name| !name.written.is_empty() && !name.reading(language).is_empty())
-    .collect::<Vec<_>>();
-  let characters = js::chars(text);
-  let mut out = String::new();
-  let mut at = 0;
-
-  for name in places(text, said.iter().map(|name| name.written.as_str())) {
-    let written = js::text(&characters[name.at..name.at + name.len]);
-
-    out.extend(&characters[at..name.at]);
-    out.push_str(
-      said
-        .iter()
-        .find(|name| name.written.to_lowercase() == written.to_lowercase())
-        .map_or(written.as_str(), |name| name.reading(language)),
-    );
-    at = name.at + name.len;
-  }
-
-  out.extend(&characters[at..]);
-  out
 }

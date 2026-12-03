@@ -13,6 +13,16 @@ const MARKS: &[char] = &[
   '/', '\\', '`', '*', '_', '#', '|', '<', '>', '[', ']', '{', '}', '~', '=', '^', '@', '$', '%', '&', '+',
 ];
 
+/// The characters of the private use area, which the script's own marks are written with.
+const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
+
+/// Whether a character is a mark no word of a line's spoken words holds and no reading rule of the engine's says: one
+/// an address, a path, code or markup is written with, or one of the script's own private marks. A letter and a
+/// figure are not: what they are said as is the voice name table's and the reading rules' business.
+pub(super) fn is_mark(character: char) -> bool {
+  MARKS.contains(&character) || PRIVATE.contains(&character)
+}
+
 /// The first word of the spoken words that holds what a voice cannot say as written, and what it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unconverted {
@@ -32,7 +42,7 @@ impl std::fmt::Display for Unconverted {
 
 impl Language {
   /// Whether a letter belongs to a script this language's spoken words never hold.
-  fn foreign_letter(self, character: char) -> bool {
+  pub(super) fn foreign_letter(self, character: char) -> bool {
     match self {
       Self::Ko => character.is_ascii_alphabetic() || ('\u{FF21}'..='\u{FF5A}').contains(&character),
       Self::En => holds_korean(character.encode_utf8(&mut [0; 4])),
@@ -56,7 +66,7 @@ fn held(character: char, language: Language) -> Option<&'static str> {
     Some("a digit")
   } else if MARKS.contains(&character) {
     Some("a mark an address, a path, code or markup is written with")
-  } else if ('\u{E000}'..='\u{F8FF}').contains(&character) {
+  } else if PRIVATE.contains(&character) {
     Some("a private mark no voice says")
   } else {
     None
