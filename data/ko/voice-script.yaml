@@ -115,6 +115,35 @@ figures:
   zero: 공
   # The figures 0 to 9 as a name's figures are said in English, one by one.
   english_digits: [제로, 원, 투, 쓰리, 포, 파이브, 식스, 세븐, 에잇, 나인]
+  # What a Korean voice names each roman letter by, for a run that is no word: its identifier, its letter marks.
+  # The names are run together as one breath says them, a final consonant carried onto the name after it.
+  letters:
+    a: 에이
+    b: 비
+    c: 시
+    d: 디
+    e: 이
+    f: 에프
+    g: 지
+    h: 에이치
+    i: 아이
+    j: 제이
+    k: 케이
+    l: 엘
+    m: 엠
+    n: 엔
+    o: 오
+    p: 피
+    q: 큐
+    r: 아르
+    s: 에스
+    t: 티
+    u: 유
+    v: 브이
+    w: 더블류
+    x: 엑스
+    y: 와이
+    z: 제트
   # One as an ordinal says it before figures.ordinal.
   first: 첫
   # The months said otherwise than their Sino-Korean figure, by the figure.
@@ -187,18 +216,18 @@ figures:
   point: 점
   # The decimal point as it sounds in one breath, tensed.
   point_tensed: 쩜
-  # An {amount} of dollars and of won.
-  dollars: "{amount} 달러"
-  won: "{amount} 원"
+  # An {amount} of dollars and of won, the unit written onto the amount: the two are said in one breath.
+  dollars: "{amount}달러"
+  won: "{amount}원"
   # A sign opening a figure.
   plus: 플러스
   minus: 마이너스
   # A tilde between two figures, said after the first of them.
   range: 에서
-  # The marks a figure is written with that are said, each as it follows the figure, a space before it
-  # where one is said.
+  # The marks a figure is written with that are said, each written onto the figure it follows, with no space
+  # before it: a voice pauses at a space, and the figure and its unit are one breath.
   symbols:
-    "%": " 퍼센트"
+    "%": 퍼센트
     "°": 도
     "℃": 도
   # The other words a percent sign is said in.

@@ -718,6 +718,47 @@ pub fn fitted_particle(said: &str, particle: &str) -> String {
   particle_after(final_sound(said), particle)
 }
 
+/// The final consonant closing `head` carried onto `tail` where `tail` opens on a vowel, as a run said in one breath
+/// sounds: the tensed decimal point and the letter names of a run that is no word are joined so. None where there is
+/// nothing to carry.
+pub fn carried(head: &str, tail: &str) -> Option<String> {
+  // The Hangul syllables are composed as (initial * 21 + medial) * 28 + final from the first syllable; the initial
+  // that writes no sound is the twelfth, and each simple final consonant has an initial of the same sound.
+  const FIRST: u32 = 0xAC00;
+  const SILENT: u32 = 11;
+  const ONSETS: [(u32, u32); 14] = [
+    (1, 0),
+    (2, 1),
+    (4, 2),
+    (7, 3),
+    (8, 5),
+    (16, 6),
+    (17, 7),
+    (19, 9),
+    (20, 10),
+    (22, 12),
+    (23, 14),
+    (24, 15),
+    (25, 16),
+    (26, 17),
+  ];
+
+  let last = head.chars().last().filter(|&last| is_syllable(last))? as u32 - FIRST;
+  let first = tail.chars().next().filter(|&first| is_syllable(first))? as u32 - FIRST;
+  let onset = ONSETS.iter().find(|(closing, _)| *closing == last % 28)?.1;
+
+  if first / (21 * 28) != SILENT {
+    return None;
+  }
+
+  let closed = char::from_u32(FIRST + last - last % 28)?;
+  let opened = char::from_u32(FIRST + first - SILENT * 21 * 28 + onset * 21 * 28)?;
+  let head = head.strip_suffix(|_: char| true)?;
+  let tail = tail.strip_prefix(|_: char| true)?;
+
+  Some(format!("{head}{closed}{opened}{tail}"))
+}
+
 /// A particle standing on its own at the start of a text: one of the forms that change with the sound
 /// before them, with no Hangul syllable after it, so a word that only opens like one is not taken for it.
 pub fn standing_particle(text: &str) -> Option<&'static str> {

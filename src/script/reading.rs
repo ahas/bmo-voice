@@ -92,6 +92,18 @@ pub fn needs_reading(text: &str) -> bool {
   text.chars().any(|character| character.is_ascii_alphanumeric())
 }
 
+/// The shortest run of hexadecimal characters taken for an identifier: a commit hash as git abbreviates it.
+const IDENTIFIER_LEAST: usize = 7;
+
+/// Whether a spelling is an identifier rather than a name: a run of hexadecimal characters as long as an abbreviated
+/// commit hash, holding a figure. It names one commit or one digest, so it is said by its first four characters
+/// alone and a reading of it would never be read again (`docs/voice-plan.md`, 「How figures are said」).
+pub fn is_identifier(written: &str) -> bool {
+  written.chars().count() >= IDENTIFIER_LEAST
+    && written.chars().all(|letter| letter.is_ascii_hexdigit())
+    && written.chars().any(|letter| letter.is_ascii_digit())
+}
+
 fn spaces_only(text: &str) -> bool {
   !text.is_empty() && text.chars().all(|character| character == ' ' || character == '\t')
 }

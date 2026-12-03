@@ -287,6 +287,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmo-app-transport"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
 name = "bmo-text"
 version = "0.0.0"
 dependencies = [
@@ -313,6 +322,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "bmo-app-transport",
  "bmo-text",
  "chrono",
  "clap",

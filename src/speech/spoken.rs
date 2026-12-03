@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::context::{Clocks, Context};
-use crate::script::reading::{Language, VoiceName, places};
+use crate::script::reading::{Language, VoiceName, is_identifier, places};
 use crate::script::unconverted::{Finding, found_agreed, found_in_reading};
 use crate::store::voices;
 use crate::units::UnitError;
@@ -518,17 +518,6 @@ async fn mend_refused(
     .await
     .map(|_| ())
     .map_err(|why| why.to_string())
-}
-
-// The shortest run of hexadecimal characters taken for an identifier: a commit hash as git abbreviates it.
-const IDENTIFIER_LEAST: usize = 7;
-
-// Whether a spelling is an identifier rather than a name: a run of hexadecimal characters as long as an abbreviated
-// commit hash, holding a digit. It names one commit or one digest, so a reading of it would never be read again.
-fn is_identifier(written: &str) -> bool {
-  written.len() >= IDENTIFIER_LEAST
-    && written.chars().all(|letter| letter.is_ascii_hexdigit())
-    && written.chars().any(|letter| letter.is_ascii_digit())
 }
 
 // A slot asked under the synthesis's owner and a key drawn for it, for the line's asker, let in within the `pacing`'s

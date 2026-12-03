@@ -59,6 +59,7 @@ pub struct FigureWords {
   pub twenty: String,
   pub zero: String,
   pub english_digits: Vec<String>,
+  pub letters: BTreeMap<String, String>,
   pub first: String,
   pub months: BTreeMap<String, String>,
   pub native_counters: Vec<String>,

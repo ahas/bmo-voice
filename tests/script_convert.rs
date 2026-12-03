@@ -1,12 +1,13 @@
 //! The mechanical conversion of a line's written words (docs/voice-plan.md, 「The mechanical conversion」): every
-//! reading the voice name table agrees put in where it says a whole word, the particle after a name following the
-//! reading it now stands on, every word it cannot say whole left as the line wrote it, and the two lists telling what
-//! was changed and what was left. The matching of a spelling itself is `tests/script_figures.rs`; nothing here looks
-//! at it again.
+//! reading the voice name table agrees put in where it says a whole word, every figure the figure rules settle said
+//! in the runs one breath asks, the particle after a name following the reading it now stands on, every word it
+//! cannot say whole left as the line wrote it, and the two lists telling what was changed and what was left. The
+//! matching of a spelling itself is `tests/script_figures.rs`; nothing here looks at it again.
 
 use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
 use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::spoken::{CODE_CLOSE, CODE_OPEN};
+use bmo_voice::script::unconverted::found;
 use bmo_voice::store::voices;
 
 /// A row of the voice name table.
@@ -40,6 +41,7 @@ fn name_of(change: &Change) -> &'static str {
   match change.rule {
     Rule::Name => "name",
     Rule::Particle => "particle",
+    Rule::Figure => "figure",
   }
 }
 
@@ -272,6 +274,163 @@ fn the_readings_the_table_seeds_are_put_in_by_the_table_rule() {
     "the settled readings of a date are put in as rows, the longer spelling first"
   );
   assert_eq!(left(&conversion), Vec::<String>::new());
+}
+
+#[test]
+fn a_figure_with_its_unit_is_said_in_one_breath() {
+  let conversion = convert::convert("61%가 올랐고 6개를 쌓았습니다.", Language::Ko, &[]);
+
+  assert_eq!(conversion.line, "육십일퍼센트가 올랐고 여섯개를 쌓았습니다.");
+  assert_eq!(
+    changed(&conversion),
+    vec!["61%가→육십일퍼센트가:figure", "6개를→여섯개를:figure"],
+    "a unit or a counter written onto a figure stands on it with no space between"
+  );
+  assert_eq!(left(&conversion), Vec::<String>::new());
+
+  let won = convert::convert("5000원을 냈어요", Language::Ko, &[]);
+
+  assert_eq!(won.line, "오천원을 냈어요", "a long round number is short enough for one run");
+}
+
+#[test]
+fn a_long_number_is_broken_after_its_hundreds_once() {
+  let item = convert::convert("#4429를 열었어요", Language::Ko, &[]);
+
+  assert_eq!(
+    item.line, "사천사백 이십구번을 열었어요",
+    "the mark gives its counter once and the number breaks after its hundreds, the counter on the last run"
+  );
+  assert_eq!(changed(&item), vec!["#4429를→사천사백 이십구번을:figure"]);
+
+  let written = convert::convert("4429번을 열었어요", Language::Ko, &[]);
+
+  assert_eq!(
+    written.line, "사천사백 이십구번을 열었어요",
+    "a counter the line already writes is not said twice"
+  );
+
+  let plain = convert::convert("4429가 남았어요", Language::Ko, &[]);
+
+  assert_eq!(plain.line, "사천사백 이십구가 남았어요");
+}
+
+#[test]
+fn a_decimal_and_a_version_are_one_run_with_the_point_tensed() {
+  let decimal = convert::convert("99.5초 걸렸어요", Language::Ko, &[]);
+
+  assert_eq!(
+    decimal.line, "구십구쩌모초 걸렸어요",
+    "the point is tensed and its final consonant carried onto the figure after it"
+  );
+
+  let version = convert::convert("0.5.5가 나왔어요", Language::Ko, &[]);
+
+  assert_eq!(version.line, "영쩌모쩌모가 나왔어요", "the parts of a version are one run");
+}
+
+#[test]
+fn the_parts_of_a_date_and_of_a_time_are_each_a_run() {
+  let date = convert::convert("2026-12-03에 만났어요", Language::Ko, &[]);
+
+  assert_eq!(date.line, "이천이십육년 십이월 삼일에 만났어요");
+
+  let clock = convert::convert("03:47에 알렸어요", Language::Ko, &[]);
+
+  assert_eq!(clock.line, "세시 사십칠분에 알렸어요", "each part carries its own counter");
+}
+
+#[test]
+fn an_identifier_is_said_by_its_first_four_characters() {
+  let hash = convert::convert("f1ddc8b를 올렸어요", Language::Ko, &[]);
+
+  assert_eq!(
+    hash.line, "에프일디디를 올렸어요",
+    "the first four characters are one run, the rest of the hash is left out, and the word beside it stays"
+  );
+  assert_eq!(changed(&hash), vec!["f1ddc8b를→에프일디디를:figure"]);
+
+  let digest = convert::convert("7cb61f8가 그 커밋", Language::Ko, &[]);
+
+  assert_eq!(
+    digest.line, "칠시비육이 그 커밋",
+    "figures among the letters are said by their own words"
+  );
+}
+
+#[test]
+fn a_figure_with_several_readings_right_is_left() {
+  let conversion = convert::convert("42를 불렀어요", Language::Ko, &[]);
+
+  assert_eq!(conversion.line, "42를 불렀어요");
+  assert_eq!(
+    left(&conversion),
+    vec!["42를:several"],
+    "a count, an hour and a number read whole are all right for it, and the line alone decides"
+  );
+  assert_eq!(changed(&conversion), Vec::<String>::new());
+
+  let beside = convert::convert("Qwen 3이 나왔어요", Language::Ko, &[]);
+
+  assert_eq!(beside.line, "Qwen 3이 나왔어요");
+  assert_eq!(
+    left(&beside),
+    vec!["Qwen:no-rule", "3이:no-rule"],
+    "a figure only spaces away from a roman word belongs to that word"
+  );
+}
+
+#[test]
+fn a_word_holding_a_mark_the_rules_do_not_say_is_left_whole() {
+  let conversion = convert::convert("1.1.0-0.nightly.20261202이 그 빌드", Language::Ko, &[]);
+
+  assert_eq!(
+    conversion.line, "1.1.0-0.nightly.20261202이 그 빌드",
+    "a run holding a roman word the table does not hold is never half-said, and no mark is echoed inside what was said"
+  );
+  assert_eq!(left(&conversion), vec!["1.1.0-0.nightly.20261202이:no-rule"]);
+}
+
+#[test]
+fn the_words_the_rules_write_stand_to_the_check_of_spoken_words() {
+  for written in [
+    "61%가 올랐고 6개를 쌓았습니다.",
+    "#4429를 열었어요",
+    "4429가 남았어요",
+    "99.5초 걸렸어요",
+    "0.5.5가 나왔어요",
+    "2026-12-03에 만났어요",
+    "03:47에 알렸어요",
+    "f1ddc8b를 올렸어요",
+    "5000원을 냈어요",
+    "3.5%를 12시에 냈어요",
+  ] {
+    let conversion = convert::convert(written, Language::Ko, &[]);
+
+    assert!(
+      conversion.left.is_empty(),
+      "{written} left {:?}, which the rules should say or the check should not refuse",
+      conversion.left
+    );
+    assert_eq!(
+      found(written, &conversion.line, Language::Ko),
+      None,
+      "the words the rules wrote for {written} are refused: {:?}",
+      conversion.line
+    );
+  }
+}
+
+#[test]
+fn an_english_line_leaves_its_figures_to_the_review() {
+  let conversion = convert::convert("The build 4429 took 61% longer.", Language::En, &[]);
+
+  assert_eq!(conversion.line, "The build 4429 took 61% longer.");
+  assert_eq!(
+    left(&conversion),
+    vec!["4429:no-rule", "61%:mark"],
+    "its figures are read in English by the review, and no Korean reading is put into them"
+  );
 }
 
 #[test]

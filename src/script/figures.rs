@@ -8,10 +8,11 @@
 
 use std::sync::LazyLock;
 
-use bmo_text::js::SPACE;
+use bmo_text::js::{self, SPACE};
 use regex::Regex;
 
-use super::spoken::{HANGUL, fitted_particle, is_syllable, standing_particle};
+use super::reading::is_identifier;
+use super::spoken::{HANGUL, carried, fitted_particle, is_syllable, standing_particle};
 use super::words::{FigureWords, VOICE_SCRIPT, fill};
 
 fn words() -> &'static FigureWords {
@@ -52,8 +53,8 @@ fn group_word(four: &str) -> String {
     .collect()
 }
 
-/// A whole number in Sino-Korean, grouped by tens of thousands with a space between groups. One opening
-/// with 0, or too long to group, is said figure by figure.
+/// A whole number in Sino-Korean, its places run together as one breath says them. One opening with 0, or too long
+/// to group, is said figure by figure.
 pub fn sino_korean(figures: &str) -> String {
   let groups = &words().groups;
 
@@ -89,7 +90,55 @@ pub fn sino_korean(figures: &str) -> String {
   }
 
   said.reverse();
-  said.join(" ")
+  said.concat()
+}
+
+/// A whole number said for a voice: its word broken before its tens and ones where the whole of it is too long for
+/// one breath, since a voice handed a long number as one run breaks it in the wrong place. A counter or a unit
+/// written onto such a number stands on its last run, being written after the whole of the word. A number of fewer
+/// than four figures, one whose tens and ones are nothing, and one opening on a figure that makes it said figure by
+/// figure are one run.
+fn broken(figures: &str, reading: Reading) -> String {
+  let digits = trimmed(figures);
+
+  if digits.len() < 4 || digits.starts_with('0') || digits.ends_with("00") {
+    return reading(figures);
+  }
+
+  let cut = digits.len() - 2;
+  let (hundreds, tens) = digits.split_at(cut);
+
+  format!("{} {}", reading(&format!("{hundreds}00")), reading(&trimmed(tens)))
+}
+
+/// A run of the line that is no word, said by the names of its first four characters and the words of its figures: a
+/// commit hash as git abbreviates it, a digest among them. The names run together as one breath says them, a final
+/// consonant carried onto the name after it, and the rest of the run is left out. None where the run is no
+/// identifier, since a name's spelling is the voice name table's to say.
+pub fn said_identifier(run: &str) -> Option<String> {
+  is_identifier(run).then(|| {
+    run.chars().take(FIRST_CHARACTERS).fold(String::new(), |said, character| {
+      let name = letter_word(character);
+
+      carried(&said, name).unwrap_or_else(|| format!("{said}{name}"))
+    })
+  })
+}
+
+// How many characters of an identifier are said.
+const FIRST_CHARACTERS: usize = 4;
+
+// What a Korean voice names a letter or a figure of a run that is no word by.
+fn letter_word(character: char) -> &'static str {
+  if character.is_ascii_digit() {
+    return digit_word(character);
+  }
+
+  VOICE_SCRIPT
+    .figures
+    .letters
+    .get(&character.to_ascii_lowercase().to_string())
+    .map_or("", String::as_str)
 }
 
 // A count of one to ninety-nine in the native form a counter takes.
@@ -236,22 +285,20 @@ pub(crate) fn counted(figures: &str, after: &str) -> Option<String> {
   counter_reading(after).map(|reading| reading(figures))
 }
 
-// A decimal as its whole part, the point, and the figures after the point one by one; three parts or more
-// are a version, each part a whole number.
+// A decimal as one breath says it, which is one run: its whole part, the point tensed and its final consonant
+// carried onto the word after it, and the figures after the point said one by one. Three parts or more are a version,
+// each part a whole number, and the whole of it is still one run.
 fn dotted_reading(head: &str, tail: &str) -> String {
-  let point = &words().point;
+  let point = &words().point_tensed;
   let parts = tail[1..].split('.').collect::<Vec<_>>();
+  let version = parts.len() > 1;
 
-  if let [only] = parts.as_slice() {
-    return format!("{} {point} {}", sino_korean(head), spelled(only));
-  }
+  parts.iter().fold(sino_korean(head), |said, part| {
+    let word = if version { sino_korean(part) } else { spelled(part) };
+    let joined = format!("{said}{point}");
 
-  [head]
-    .iter()
-    .chain(&parts)
-    .map(|part| sino_korean(part))
-    .collect::<Vec<_>>()
-    .join(&format!(" {point} "))
+    carried(&joined, &word).unwrap_or_else(|| format!("{joined}{word}"))
+  })
 }
 
 // One piece of a run of figures: how it is said and how many characters of the run it takes.
@@ -472,7 +519,7 @@ fn item(rest: &[char], place: &RunPlace) -> Option<Piece> {
   let written = place.at + length == place.run.len() && place.after.starts_with(word.as_str());
 
   Some(Piece {
-    said: format!("{}{}", sino_korean(&text(rest, 1, length)), if written { "" } else { word }),
+    said: format!("{}{}", broken(&text(rest, 1, length), sino_korean), if written { "" } else { word }),
     length,
   })
 }
@@ -511,7 +558,7 @@ fn currency(rest: &[char], _: &RunPlace) -> Option<Piece> {
   };
   let figures = text(rest, 1, amount_end).replace(',', "");
   let amount = if decimals_end == amount_end {
-    sino_korean(&figures)
+    broken(&figures, sino_korean)
   } else {
     dotted_reading(&figures, &text(rest, amount_end, decimals_end))
   };
@@ -564,7 +611,7 @@ fn whole(rest: &[char], place: &RunPlace) -> Option<Piece> {
   let reading = last.then(|| counter_reading(place.after)).flatten().unwrap_or(sino_korean);
 
   Some(Piece {
-    said: reading(&figures),
+    said: broken(&figures, reading),
     length,
   })
 }
@@ -579,12 +626,13 @@ fn range(rest: &[char], place: &RunPlace) -> Option<Piece> {
   })
 }
 
-// Any other mark: a symbol that is read, or the mark as written.
+// Any other mark: one the reading table gives a word for. A mark it gives none for is left unsaid, and the run that
+// holds it cannot be said whole.
 fn mark(rest: &[char], _: &RunPlace) -> Option<Piece> {
-  let mark = rest.first()?.to_string();
+  let mark = rest.first()?;
 
-  Some(Piece {
-    said: words().symbols.get(&mark).cloned().unwrap_or(mark),
+  words().symbols.get(&mark.to_string()).map(|word| Piece {
+    said: word.clone(),
     length: 1,
   })
 }
@@ -593,29 +641,125 @@ fn mark(rest: &[char], _: &RunPlace) -> Option<Piece> {
 const PIECES: [PieceReader; 11] =
   [sign, date, clock, ratio, item, fraction, currency, decimal, whole, range, mark];
 
-/// A run of figures and the marks it is written with, said the way these rules read it before `after`.
-pub(crate) fn said_run(run: &str, after: &str) -> String {
-  read_run(&run.chars().collect::<Vec<_>>(), after)
+/// What the figure rules make of one word of a line.
+pub enum Settled {
+  /// One reading, and the whole of the word said.
+  Said(String),
+  /// More than one reading is right where the word stands, so none of it is written.
+  Several,
+  /// Nothing here says the word: a letter or a mark the rules do not say, a figure belonging to a name, or no figure
+  /// at all.
+  Unsayable,
 }
 
-// One run of figures and the marks it is written with, said, given what follows the run.
-fn read_run(run: &[char], after: &str) -> String {
+/// A word of a Korean line said by the figure rules: its run of figures and the marks they are written with said as
+/// the rules read it, whatever stands on it in the line's own letters kept as written, and a particle written onto it
+/// fitted to the reading. None of the word is written where its reading is not settled by the shape of it, or where a
+/// part of it would be left unsaid (`docs/voice-plan.md`, 「How figures are said」).
+///
+/// `before` is the word that stands before this one with nothing but spaces between them, empty where none does, and
+/// `after` the words that follow it.
+pub fn said_word(word: &str, before: &str, after: &str) -> Settled {
+  let Some((lead, run, tail)) = figures_of(word) else {
+    return Settled::Unsayable;
+  };
+
+  let counted = format!("{tail}{after}");
+
+  // A run that is no word, a commit hash among them, is said by the names of its first four characters. The figures
+  // of a name are the name's: whatever roman letters stand in the word, or only spaces away from it, and a figure
+  // beside a name is read with it.
+  let said = match said_identifier(&run) {
+    Some(four) => four,
+    None if is_roman(word) || (beside_a_name(before, after) && counter_reading(&counted).is_none()) => {
+      return Settled::Unsayable;
+    }
+    None if !decided(&run, &counted) => return Settled::Several,
+    None => match read_run(&run.chars().collect::<Vec<_>>(), &counted) {
+      Some(said) => said,
+      None => return Settled::Unsayable,
+    },
+  };
+
+  // A particle written onto the figure follows how the figure is now said.
+  let rest = standing_particle(&tail).map_or(tail.clone(), |particle| {
+    format!("{}{}", fitted_particle(&said, particle), &tail[particle.len()..])
+  });
+
+  Settled::Said(format!("{lead}{said}{rest}"))
+}
+
+// Where a word's figures stand: what leads them, the run of figures with the marks they are written with, and what
+// follows them. The run reaches over every mark a figure is written with and every letter beside the figures, since a
+// currency sign and a minus belong to what they stand on and the letters make the run a name's. None where the word
+// holds no figure.
+fn figures_of(word: &str) -> Option<(String, String, String)> {
+  let figures = |character: char| character.is_ascii_alphanumeric() || DECIDING.contains(&character);
+  let characters = js::chars(word);
+  let first = characters.iter().position(char::is_ascii_digit)?;
+
+  let mut begins = first;
+
+  while begins > 0 && figures(characters[begins - 1]) {
+    begins -= 1;
+  }
+
+  let mut ends = first + 1;
+
+  while ends < characters.len() && figures(characters[ends]) {
+    ends += 1;
+  }
+
+  Some((
+    js::text(&characters[..begins]),
+    js::text(&characters[begins..ends]),
+    js::text(&characters[ends..]),
+  ))
+}
+
+// Whether a run of figures stands beside a word of roman letters, which makes it that word's own figures: a roman
+// word before it, or one after it with nothing but spaces between.
+fn beside_a_name(before: &str, after: &str) -> bool {
+  is_roman(before) || after.split_whitespace().next().is_some_and(is_roman)
+}
+
+// Whether the shape of a run and what follows it leaves one reading: a counter or a unit after it, a mark that gives
+// it a reading of its own, or enough figures that no native count and no hour is right for it.
+fn decided(run: &str, after: &str) -> bool {
+  counter_reading(after).is_some()
+    || run.chars().any(|character| DECIDING.contains(&character))
+    || run.chars().filter(|character| character.is_ascii_digit()).count() >= THREE_FIGURES
+}
+
+// How many figures a number must hold before only its whole reading is right for it.
+const THREE_FIGURES: usize = 3;
+
+// The marks about a figure that give it a reading of their own.
+const DECIDING: &[char] = &[
+  '.', ':', '~', '\u{223C}', '%', '°', '℃', '#', '$', '\u{20A9}', ',', '+', '-', '/', '\u{2212}',
+];
+
+/// A run of figures and the marks they are written with, said the way these rules read it before `after`: the whole
+/// of the run, or the run as written where a mark in it is left unsaid, which is how the check names a reading.
+pub(crate) fn said_run(run: &str, after: &str) -> String {
+  read_run(&run.chars().collect::<Vec<_>>(), after).unwrap_or_else(|| run.to_owned())
+}
+
+// One run of figures and the marks they are written with, said, given what follows the run. None where a piece of it
+// has no word: the rules never echo a mark they cannot say.
+fn read_run(run: &[char], after: &str) -> Option<String> {
   let mut out = String::new();
   let mut at = 0;
 
   while at < run.len() {
     let place = RunPlace { run, at, after };
-    let rest = &run[at..];
-    let piece = PIECES.iter().find_map(|reader| reader(rest, &place)).unwrap_or(Piece {
-      said: rest.iter().collect(),
-      length: rest.len(),
-    });
+    let piece = PIECES.iter().find_map(|reader| reader(&run[at..], &place))?;
 
     out.push_str(&piece.said);
     at += piece.length;
   }
 
-  out
+  Some(out)
 }
 
 // A run of the stretch that is neither Hangul nor white space nor a title's particle — the same cut the
@@ -662,7 +806,9 @@ fn say_figures_in(text: &str) -> String {
       continue;
     }
 
-    let said = read_run(&run.as_str().chars().collect::<Vec<_>>(), after);
+    let Some(said) = read_run(&run.as_str().chars().collect::<Vec<_>>(), after) else {
+      continue;
+    };
 
     out.push_str(&text[from..run.start()]);
     out.push_str(&said);

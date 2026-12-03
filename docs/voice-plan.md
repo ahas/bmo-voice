@@ -175,9 +175,11 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 ## How figures are said
 
-- **No line is spoken by these rules.** A line's figures are said as its spoken words say them, which a model
-  writes with judgement, and the check refuses spoken words that still hold a digit (`docs/boundary-api.md`, 「The
-  spoken words」). The rules are the reading table's, kept with it.
+- **These rules say a word of figures whole, or not at all.** The mechanical conversion puts what they say into a
+  line's words where they settle one reading (`「The mechanical conversion」`); a word they cannot say whole is left
+  for the review, and never half-said. Until a road runs the conversion a line's figures are still said as its
+  spoken words say them, which a model writes with judgement, and the check refuses spoken words that still hold a
+  digit (`docs/boundary-api.md`, 「The spoken words」). The rules are the reading table's, kept with it.
 - **The check reads the figures with the same words.** Every number of the written words is looked for in the
   spoken words in each reading the language's words give it: Sino-Korean; figure by figure, zero said either way,
   or as a name's figures are said in English; native, as a count alone; an hour on a twelve-hour clock; a decimal
@@ -197,6 +199,34 @@ the voice nodes. What a caller does with the sound is the caller's.
   a fraction; a date year first; an hour native from 1 to 12 and Sino-Korean otherwise; a clock time; a ratio; a
   range; percent, degrees, currency and a leading minus. A counter is a word of its own, and the particle after a
   figure follows its reading.
+- **What is said in one breath is written as one word,** because a voice pauses at every space. A figure with its
+  counter or its unit is one run, the counter written onto it with no space before it (`여섯건`, `육십일퍼센트`,
+  `오천원`). A decimal and a version of two or three parts is one run, its point tensed and the final consonant of
+  the tensed point carried onto the figure after it (`구십구쩌모`). Letter names of a run that is no word run
+  together the same way, a final consonant carried onto the name after it (`브이에레렘`).
+- **A number too long for one breath is broken,** and broken in one place only: a whole number of four digits or
+  more stands as two runs with one space between them, its hundreds with what stands before them and its tens and
+  ones after, the counter or unit written onto the last of them (`사천사백 이십구번`, `만이천삼백 사십오개`). A
+  number of one group of four or fewer digits is one run. The parts of a date and of a clock time are each a run of
+  their own with a space between them, as the reading table's templates write them, and are broken no further.
+- **Every mark a figure is written with is said or left out, and never echoed.** A mark the reading table gives a
+  word for is said in that word; a mark it gives none for makes the whole run one the rules cannot say, and the run
+  is then left as written rather than said with the mark standing in it. `#` before a number is a mark with a
+  reading of its own, as `%` is: its counter word is said once, and where the line already writes that counter
+  after the number, or the word before it makes a second one wrong, it is not said twice. Nothing else is added by
+  the mark.
+- **The letter names a run that is no word is said by are the reading table's** (`data/ko/voice-script.yaml`), one
+  for each roman letter; a figure in such a run is said by its own word. The table also shows the model the runs it
+  is to write as they sound.
+- **An identifier that is no word is said by its first four characters alone** — a run of hexadecimal characters as
+  long as an abbreviated commit hash and holding a figure, which names one commit or one digest. The four are said
+  as one run, each by its letter name or its figure word, and the rest of the run is left out; the word beside it
+  that says what it is stays. In an English line an identifier is left for the review, as its figures are.
+- **Where several readings are right the rules say none of them.** A figure with nothing about it to decide its
+  reading — one or two digits with no counter, no unit and no mark that gives one — may be a native count, an hour
+  or a number read whole, and is left rather than guessed. A figure of three digits or more, or one a counter, a
+  unit, a point, a colon, a slash, a tilde, a sign, a thousands comma or `#` decides, has one reading. A figure
+  written onto a name, or only spaces away from a run of roman letters, belongs to that name and is the review's.
 
 ## The mechanical conversion
 
@@ -221,6 +251,11 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **The particle after a name follows the reading put in,** not the spelling it replaced: the form that fits the
   reading's last syllable stands in place of the one the line wrote, of each pair the reading table gives
   (`data/ko/voice-script.yaml`). It is a change of its own, told by its own rule.
+- **A word of figures the engine's rules settle is said by them,** in the runs one breath asks, and an identifier
+  that is no word is said by its first four characters (`「How figures are said」`). What they do not settle they leave
+  as written: a figure with nothing about it to decide its reading is one of several readings that are all right,
+  and a figure written onto a name belongs to that name. In an English line the table's English readings are put in
+  and its figures are left for the review, which reads them in English.
 - **Where more than one reading is right, the word is left and none is guessed.** Two rows keyed to one spelling with
   different readings give more than one reading at that place, and the conversion takes neither: which is right is
   the line's to say, and a row is read the same way in every line.

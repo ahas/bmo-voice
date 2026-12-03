@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use bmo_text::js;
 
+use super::figures::{Settled, said_word};
 use super::reading::{Found, Language, VoiceName, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
@@ -19,6 +20,9 @@ pub enum Rule {
   Name,
   /// The form of a particle written onto a name, fitted to the reading put in.
   Particle,
+  /// A word of figures said by the engine's figure rules, an identifier among them
+  /// (`docs/voice-plan.md`, 「How figures are said」).
+  Figure,
 }
 
 /// Why the conversion left a word as the line wrote it.
@@ -234,15 +238,51 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Converted
   let mut changed = vec![];
   let mut left = vec![];
   let mut at = 0;
+  let mut previous = String::new();
 
   for word in words(&characters, &found) {
     out.extend(characters[at..word.start].iter());
     at = word.end;
 
+    let written = js::text(&characters[word.start..word.end]);
     let held: Vec<&Found> = found
       .iter()
       .filter(|found| found.at >= word.start && found.at + found.len <= word.end)
       .collect();
+
+    // Where the table has no row for a word, the figure rules say it: a Korean line's, since an English line's
+    // figures are read in English by the review.
+    if held.is_empty() && language == Language::Ko {
+      let said = said_word(&written, &previous, &js::text(&characters[word.end..]));
+
+      match said {
+        Settled::Said(said) => {
+          if said != written {
+            changed.push(Change {
+              written: written.clone(),
+              said: said.clone(),
+              rule: Rule::Figure,
+            });
+          }
+
+          previous = written;
+          out.push_str(&said);
+          continue;
+        }
+        Settled::Several => {
+          previous = written.clone();
+          out.push_str(&written);
+          left.push(Left {
+            written,
+            reason: Reason::Several,
+          });
+          continue;
+        }
+        Settled::Unsayable => {}
+      }
+    }
+
+    previous = written;
 
     match reason(&characters, &word, &held, &agreed, language) {
       None => said(&characters, &word, &held, &agreed, &mut changed, &mut out),

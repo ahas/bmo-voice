@@ -28,6 +28,9 @@ request gives, and nothing else.
   wrong place. Write it as two runs with one space between them, broken where a speaker breaks it: the thousands
   and the hundreds together, then the tens and the ones. A counter or a unit that follows the number is written
   onto the last run, with no space before it.
+- A mark a figure is written with may carry a word of its own: `%` is said as the percent's word and `#` before a
+  number as its counter. That word is said once: where the line already writes the counter after the number, or the
+  word before the number makes a second one wrong, write it once and add nothing else for the mark.
 - Every foreign name, acronym, product name and model name stands in the language's own letters, as a speaker of
   the language reads it aloud. Judge each reading from its context: the same letters may be read one way as a word
   and another letter by letter.

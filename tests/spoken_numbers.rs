@@ -81,7 +81,7 @@ fn a_number_said_in_no_reading_it_has_is_refused_naming_it_and_its_reading() {
 
   assert!(matches!(refused, Finding::Misread(_)), "{refused:?}");
   assert!(refused.to_string().contains("\"12%\""), "{refused}");
-  assert!(refused.to_string().contains("십이 퍼센트"), "the rules' reading is named: {refused}");
+  assert!(refused.to_string().contains("십이퍼센트"), "the rules' reading is named: {refused}");
 
   let english = misread("CPU at 12%", "CPU at twenty percent", Language::En).expect("12 misread");
 
