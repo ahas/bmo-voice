@@ -84,9 +84,12 @@ A studio for checking the provided source material and recording the line spans 
   list of the screen decides its own search.
 - **Mobile:** an episode menu and a vertical editing screen; the line list opens as a closable panel.
 - **Desktop, three panels:** episodes on the left, video and editing in the middle, the line list on the right. The
-  splitters show as a 1px line with a wide grabbable area around it; width is changed by dragging and by the arrow
-  keys and remembered by the browser. A widened panel is reached by scrolling the work area sideways. The video stays
-  fixed at the top of its area.
+  splitters are bmo-ui's shared handle ("Parting two regions" in its components document): one 1px line in the
+  border colour on the boundary, with an 8px grab room over it, which takes the accent only while it is dragged.
+  Width is changed by dragging, which follows the pointer over the whole page and ends wherever it is released, and
+  by the arrow keys, each press moving the line 16px the way the arrow points; the side panels are at least 180px
+  wide and the video at least 300px, and the widths are remembered by the browser. A widened panel is reached by
+  scrolling the work area sideways. The video stays fixed at the top of its area.
 - **The middle splits in two:** video and its information on one side, line editing on the other, with its own
   remembered splitter; each scrolls on its own. On mobile they follow one another vertically.
 

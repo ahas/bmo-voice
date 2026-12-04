@@ -23,7 +23,7 @@
       <div class="studio-workspace min-h-0 flex-1 overflow-x-auto">
         <div class="studio-grid h-full" :style="{gridTemplateColumns:`${leftWidth}px 1px minmax(620px,1fr) 1px ${rightWidth}px`}">
 <aside class="studio-side studio-left p-3" :aria-label="$t('script.aria.episode_panel')"><h2 class="font-semibold">{{ $t("script.title.episodes") }} <span class="text-sm font-normal text-muted">{{ countText(shown.length) }}</span></h2><UInput v-model="search" icon="i-material-symbols-search" :placeholder="$t('script.placeholder.title_search')" :aria-label="$t('script.aria.episode_search')"/><ChoiceSelect value-key="value" v-model="group" :items="groups" :aria-label="$t('script.aria.season')"/><ChoiceSelect value-key="value" v-model="filter" :items="filters" :aria-label="$t('script.aria.check_state')"/><div class="min-h-0 space-y-1 overflow-y-auto"><button v-for="e in shown" :key="e.id" class="w-full rounded-lg border p-3 text-left transition-colors" :class="selected?.id===e.id?'border-primary/50 bg-primary/10 hover:bg-primary/15 active:bg-primary/20':'border-transparent hover:bg-elevated active:bg-accented'" :disabled="saving" @click="choose(e.id)"><span class="line-clamp-2 text-sm font-medium">{{ e.title }}</span><span class="mt-1 block text-sm text-muted">{{ e.group }} · {{ labels[e.status] }} · {{ $t("script.label.line_count", { n: countText(e.lineCount) }) }}</span></button></div></aside>
-          <div class="studio-divider" role="separator" aria-orientation="vertical" :aria-label="$t('script.aria.episode_panel_width')" :aria-valuenow="leftWidth" :aria-valuemin="180" tabindex="0" @pointerdown="resizeStart('left',$event)" @pointermove="resizeMove" @pointerup="resizeEnd" @pointercancel="resizeEnd" @lostpointercapture="resizeEnd" @keydown.left.prevent="resizeBy('left',-16)" @keydown.right.prevent="resizeBy('left',16)"/>
+          <SplitHandle v-model:size="leftWidth" class="studio-divider" :label="$t('script.aria.episode_panel_width')" :min="PANEL_MIN" @dragging="$event||persistPanels()" @nudge="persistPanels"/>
           <section class="studio-center min-w-0" :style="{'--studio-player-height':`${playerHeight}px`}" :aria-label="$t('script.aria.video_and_edit')">
             <ContentSkeleton v-if="episodeLoading && !selected" class="p-4" :label="$t('script.status.episodes_loading')">
               <div class="flex flex-col gap-3">
@@ -48,7 +48,7 @@
 <UCard ><div class="grid grid-cols-2 gap-3"><UFormField :label="$t('script.label.agent_appears')"><ChoiceSelect value-key="value" v-model="review.appearance" :items="choices" class="w-full" @update:model-value="mark"/></UFormField><UFormField :label="$t('script.label.agent_speaks')"><ChoiceSelect value-key="value" v-model="review.speech" :items="choices" class="w-full" @update:model-value="mark"/></UFormField><UFormField :label="$t('script.label.review_note')" class="col-span-2"><UTextarea v-model="review.evidence" :rows="2" :placeholder="$t('script.placeholder.review_note')" @update:model-value="mark"/></UFormField></div></UCard>
                 </div>
               </section>
-              <div class="studio-divider" role="separator" aria-orientation="vertical" :aria-label="$t('script.aria.video_width')" :aria-valuenow="panelWidth('video')" :aria-valuemin="300" tabindex="0" @pointerdown="resizeStart('video',$event)" @pointermove="resizeMove" @pointerup="resizeEnd" @pointercancel="resizeEnd" @lostpointercapture="resizeEnd" @keydown.left.prevent="resizeBy('video',-16)" @keydown.right.prevent="resizeBy('video',16)"/>
+              <SplitHandle v-model:size="videoSize" class="studio-divider" :label="$t('script.aria.video_width')" :min="VIDEO_MIN" @dragging="$event||persistPanels()" @nudge="persistPanels"/>
               <section class="studio-editor-pane p-3" :aria-label="$t('script.aria.edit_panel')">
             <UCard class="min-w-0"><template #header><div class="flex items-center justify-between"><h3 class="font-semibold">{{ $t("script.title.edit_line") }}</h3><UTooltip v-if="active" :text="$t('script.action.delete')"><UButton icon="i-material-symbols-delete-outline" color="error" variant="ghost" :aria-label="$t('script.action.delete')" @click="remove"/></UTooltip></div></template>
               <fieldset v-if="active" :key="active.id" :disabled="saving" class="space-y-5">
@@ -59,7 +59,7 @@
               </section>
             </div>
           </section>
-          <div class="studio-divider" role="separator" aria-orientation="vertical" :aria-label="$t('script.aria.lines_panel_width')" :aria-valuenow="rightWidth" :aria-valuemin="180" tabindex="0" @pointerdown="resizeStart('right',$event)" @pointermove="resizeMove" @pointerup="resizeEnd" @pointercancel="resizeEnd" @lostpointercapture="resizeEnd" @keydown.left.prevent="resizeBy('right',16)" @keydown.right.prevent="resizeBy('right',-16)"/>
+          <SplitHandle v-model:size="rightWidth" class="studio-divider" :label="$t('script.aria.lines_panel_width')" :min="PANEL_MIN" sized="after" @dragging="$event||persistPanels()" @nudge="persistPanels"/>
           <aside class="studio-side studio-right" :aria-label="$t('script.aria.lines_panel')"><ScriptDialogueList v-if="review" :lines="review.lines" :active-id="activeId" :duration="duration" @select="selectLine" @play="playId" @add="add"/><p v-else class="p-4 text-sm text-muted">{{ $t("script.message.lines_after_pick") }}</p></aside>
         </div>
       </div>
@@ -72,6 +72,7 @@
 import { useIsland } from "bmo-ui/app/domain/island";
 import { askQuestion } from "bmo-ui/app/domain/question";
 import { countText, progressText } from "bmo-ui/app/domain/numbers";
+import SplitHandle from "bmo-ui/app/components/SplitHandle.vue";
 // The tags a line is stored and exported with, and a new line's: data, read as the language material it is.
 import tags from "../../../../data/ko/studio-tags.json";
 definePageMeta({ layout: false });
@@ -92,15 +93,13 @@ interface Episode { id:string; title:string; group:string; path:string; status:s
 const playerFrame=ref<HTMLElement|null>(null),playerHeight=ref(0);
 watch(playerFrame,(element,_previous,onCleanup)=>{if(!element){playerHeight.value=0;return;}const observer=new ResizeObserver(()=>playerHeight.value=element.getBoundingClientRect().height);observer.observe(element);playerHeight.value=element.getBoundingClientRect().height;onCleanup(()=>observer.disconnect());},{flush:'post'});
 const mobileLines=ref(false),leftWidth=ref(240),rightWidth=ref(340),videoWidth=ref<number|null>(null),videoPane=ref<HTMLElement|null>(null);
-type PanelSide='left'|'right'|'video';
-let resizeHeld:{side:PanelSide;x:number;width:number;pointer:number;handle:HTMLElement}|null=null;
-function panelWidth(side:PanelSide){return side==='left'?leftWidth.value:side==='right'?rightWidth.value:videoWidth.value??videoPane.value?.getBoundingClientRect().width??320;}
+// The narrowest a side panel and the video may be dragged to.
+const PANEL_MIN=180,VIDEO_MIN=300;
+// The video's width: the one it was given, else the one its half of the middle takes by itself, followed as it changes.
+const videoPaneWidth=ref<number|null>(null);
+watch(videoPane,(element,_previous,onCleanup)=>{if(!element){videoPaneWidth.value=null;return;}const observer=new ResizeObserver(()=>videoPaneWidth.value=element.getBoundingClientRect().width);observer.observe(element);videoPaneWidth.value=element.getBoundingClientRect().width;onCleanup(()=>observer.disconnect());},{flush:'post'});
+const videoSize=computed<number>({get:()=>Math.round(videoWidth.value??videoPaneWidth.value??320),set:(width)=>{videoWidth.value=width;}});
 function persistPanels(){try{localStorage.setItem('voice-studio-panels',JSON.stringify([leftWidth.value,rightWidth.value,videoWidth.value]));}catch{}}
-function setPanelWidth(side:PanelSide,value:number){const width=Math.max(side==='video'?300:180,value);if(side==='left')leftWidth.value=width;else if(side==='right')rightWidth.value=width;else videoWidth.value=width;}
-function resizeBy(side:PanelSide,delta:number){setPanelWidth(side,panelWidth(side)+delta);persistPanels();}
-function resizeStart(side:PanelSide,event:PointerEvent){if(event.button!==0)return;event.preventDefault();const handle=event.currentTarget as HTMLElement;resizeHeld={side,x:event.clientX,width:panelWidth(side),pointer:event.pointerId,handle};handle.setPointerCapture(event.pointerId);}
-function resizeMove(event:PointerEvent){if(!resizeHeld||event.pointerId!==resizeHeld.pointer)return;const h=resizeHeld;setPanelWidth(h.side,h.width+(event.clientX-h.x)*(h.side==='right'?-1:1));}
-function resizeEnd(){const h=resizeHeld;resizeHeld=null;if(h?.handle.hasPointerCapture(h.pointer))h.handle.releasePointerCapture(h.pointer);persistPanels();}
 function selectLine(id:string){activeId.value=id;mobileLines.value=false;}
 async function playId(id:string){const line=review.value?.lines.find(l=>l.id===id);if(line){mobileLines.value=false;await nextTick();await playLine(line);}}
 // The studio's own address, with no trailing slash: the API, media and subtitles stand under it.
@@ -157,7 +156,7 @@ async function logout(){if(dirty.value&&!await askQuestion({title:t("script.mess
 function beforeUnload(e:BeforeUnloadEvent){if(dirty.value){e.preventDefault();e.returnValue='';}}
 async function loadInitial(){loading.value=true;try{await refresh();if(location.hash)await choose(location.hash.slice(1));}catch(e){notice.value=said(e,t("script.error.load_failed"));}finally{loading.value=false;}}
 onMounted(async()=>{try{const sizes=JSON.parse(localStorage.getItem('voice-studio-panels')??'null');if(Array.isArray(sizes)&&sizes.length>=2&&sizes.slice(0,2).every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=180)){leftWidth.value=sizes[0];rightWidth.value=sizes[1];if(typeof sizes[2]==='number'&&Number.isFinite(sizes[2])&&sizes[2]>=300)videoWidth.value=sizes[2];}}catch{}await loadInitial();if(disposed)return;interval=setInterval(()=>{if(logged.value)refresh().catch((e:unknown)=>failed(e,t("script.error.reload_failed")));},10000);window.addEventListener('beforeunload',beforeUnload);});
-onBeforeUnmount(()=>{disposed=true;selection++;resizeEnd();clearInterval(interval);window.removeEventListener('beforeunload',beforeUnload);});
+onBeforeUnmount(()=>{disposed=true;selection++;clearInterval(interval);window.removeEventListener('beforeunload',beforeUnload);});
 // The question is holding the navigation that asked it, so it takes no history entry of its own.
 onBeforeRouteLeave(async()=>!dirty.value||await askQuestion({title:t("script.message.discard_confirm"),confirm:t("script.action.discard"),leaving:true}));
 </script>
@@ -169,9 +168,6 @@ onBeforeRouteLeave(async()=>!dirty.value||await askQuestion({title:t("script.mes
 .studio-media-pane,.studio-editor-pane { min-width:0; min-height:0; overflow-y:auto; }
 .studio-media-pane { scroll-padding-top:calc(var(--studio-player-height) + 12px); }
 .studio-side { display:flex; flex-direction:column; min-height:0; overflow:hidden; gap:.75rem; }
-.studio-divider { position:relative; z-index:15; width:9px; margin-inline-start:-4px; touch-action:none; cursor:col-resize; outline:none; }
-.studio-divider::after { content:""; position:absolute; inset-block:0; inset-inline-start:4px; width:1px; background:var(--ui-border); pointer-events:none; }
-.studio-divider:hover::after,.studio-divider:focus-visible::after { background:var(--ui-primary); }
 @media (max-width:1023px) {
  .studio-grid { display:block; grid-template-columns:none !important; }
  .studio-side,.studio-divider { display:none; }

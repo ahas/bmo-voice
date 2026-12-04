@@ -208,6 +208,7 @@ common:
     increase: Increase
     member_permission: "Permission of {name}"
     more_notices: "{n} more notices"
+    move_named: "Move {name}"
     others_count: "{n} others"
     pinned_named: "{name}, pinned"
     play_named: "Play {name}"
@@ -288,6 +289,10 @@ common:
   status:
     brightness: "Brightness {n}%"
     copied: Copied
+    item_moved: "{name}, place {place} of {count}"
+    item_picked: "{name} picked up"
+    item_put_back: "{name} put back"
+    item_set_down: "{name} set down at place {place}"
     loading: Loading…
     members_loading: Loading the members…
     muted: Muted

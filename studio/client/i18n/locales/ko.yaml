@@ -208,6 +208,7 @@ common:
     increase: 늘리기
     member_permission: "{name} 권한"
     more_notices: "알림 {n}개 더"
+    move_named: "{name} 옮기기"
     others_count: "외 {n}명"
     pinned_named: "{name}, 고정됨"
     play_named: "{name} 재생"
@@ -288,6 +289,10 @@ common:
   status:
     brightness: "밝기 {n}%"
     copied: 복사함
+    item_moved: "{name}, {count}개 중 {place}번째"
+    item_picked: "{name} 들어 올림"
+    item_put_back: "{name} 제자리로 돌려놓음"
+    item_set_down: "{name} {place}번째에 놓음"
     loading: 불러오는 중…
     members_loading: 공유 대상 불러오는 중…
     muted: 음소거됨
