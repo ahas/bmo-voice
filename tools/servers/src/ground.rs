@@ -29,8 +29,8 @@ const AGENT_VARIABLE: &str = "BMO_TURN_AGENT";
 const JOB_VARIABLE: &str = "BMO_TASK_LOCKED";
 
 /// Where a placed tool finds the receiver: its address and the token it takes, named by the environment the
-/// call is handed or by this file under the data root (the receiver's `docs/chat-mcp.md`, 「Where each unit
-/// is found」).
+/// call is handed or by this file under the data root (the receiver's `docs/chat-mcp.md`, 「How a call
+/// runs」).
 const RECEIVER_FILE: &str = "env/receiver.env";
 const RECEIVER_ADDRESS: &str = "RECEIVER_ADDRESS";
 const RECEIVER_TOKEN: &str = "RECEIVER_TOKEN";
