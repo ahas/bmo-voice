@@ -21,13 +21,8 @@ is spoken, and what it says, is its caller's to decide.
 
 ## The documents come first
 
-- `docs/` is the canonical statement of what the voice does; the code is one realisation of it. Before changing
-  code, read the document covering that area, `docs/layout.md` first. `docs/boundary-api.md` is every route,
-  event and command the voice serves and every one it calls; `docs/inventory.md` is what came from the old
-  repository.
-- A change that would make a document wrong or incomplete repairs the document first, stating what is true now,
-  and the code is written to match. A change to the boundary moves no version: the version is the set's, read
-  off the git tags at build time, as `docs/boundary-api.md` 「Versions」 says.
+- **A document is optional.** Where one is written, it states concise structural facts and goals only, as
+  "feature A works through B"; an existing one that says far more may be cut down to that.
 - A document states what is true now: no change history, no rationale told through an earlier design, no pasted
   source, signature or config fragment, and no file-and-line pins.
 
