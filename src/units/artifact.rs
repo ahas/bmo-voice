@@ -1,5 +1,6 @@
-//! bmo-artifact, the archive, as its `docs/api.md` states it (「Attachments」): a file attached to a document, for
-//! the account or the organisation unit the calling program acts for.
+//! bmo-artifact, the archive, as its `docs/api.md` states it (「Attachments」): a file attached to a document, or put
+//! in place of the one it keeps under the same name, for the account or the organisation unit the calling program
+//! acts for.
 
 use base64::Engine;
 use reqwest::Method;
@@ -24,6 +25,30 @@ pub struct NewAttachment<'a> {
 pub struct Attachment {
   pub id: i64,
   pub name: String,
+}
+
+// One page of a document's attachments, as the archive answers it.
+#[derive(Deserialize)]
+struct Page {
+  items: Vec<Attachment>,
+  more: bool,
+}
+
+/// What became of a file handed to [`Artifact::keep`]: attached anew, or put in place of the one of its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+  Attached,
+  Replaced,
+}
+
+impl Kept {
+  /// The word a person is told what became of the file in.
+  pub fn word(self) -> &'static str {
+    match self {
+      Self::Attached => "attached",
+      Self::Replaced => "replaced",
+    }
+  }
 }
 
 /// The variable of a program's environment naming the account it acts for.
@@ -94,6 +119,74 @@ impl Artifact {
       .header(header, owner)
       .json(&json!({
         "name": file.name,
+        "mediaType": file.media_type,
+        "role": file.role,
+        "content": base64::engine::general_purpose::STANDARD.encode(file.content),
+      }));
+
+    self.caller.json(request).await
+  }
+
+  /// The file kept by the document under its name: put in place of the file the document already keeps under that
+  /// name, which keeps its number, else attached anew.
+  pub async fn keep(
+    &self,
+    document_id: i64,
+    file: &NewAttachment<'_>,
+  ) -> Result<(Attachment, Kept), UnitError> {
+    match self.named(document_id, file.name).await? {
+      Some(held) => Ok((self.replace(document_id, held.id, file).await?, Kept::Replaced)),
+      None => Ok((self.attach(document_id, file).await?, Kept::Attached)),
+    }
+  }
+
+  /// `GET /documents/{documentId}/attachments`, page after page: the attachment the document keeps under `name`.
+  pub async fn named(&self, document_id: i64, name: &str) -> Result<Option<Attachment>, UnitError> {
+    let (header, owner) = self.owner.header();
+    let mut after: Option<i64> = None;
+
+    loop {
+      let mut request = self
+        .caller
+        .request(Method::GET, &["documents", &document_id.to_string(), "attachments"])
+        .header(header, owner.clone())
+        .query(&[("limit", "200")]);
+
+      if let Some(after) = after {
+        request = request.query(&[("after", after.to_string())]);
+      }
+
+      let page: Page = self.caller.json(request).await?;
+      let last = page.items.last().map(|attachment| attachment.id);
+
+      if let Some(found) = page.items.into_iter().find(|attachment| attachment.name == name) {
+        return Ok(Some(found));
+      }
+
+      match (page.more, last) {
+        (true, Some(last)) => after = Some(last),
+        _ => return Ok(None),
+      }
+    }
+  }
+
+  /// `PUT /documents/{documentId}/attachments/{attachmentId}`: the kept file's bytes replaced under its number and
+  /// name, sent in base64.
+  pub async fn replace(
+    &self,
+    document_id: i64,
+    attachment_id: i64,
+    file: &NewAttachment<'_>,
+  ) -> Result<Attachment, UnitError> {
+    let (header, owner) = self.owner.header();
+    let request = self
+      .caller
+      .request(
+        Method::PUT,
+        &["documents", &document_id.to_string(), "attachments", &attachment_id.to_string()],
+      )
+      .header(header, owner)
+      .json(&json!({
         "mediaType": file.media_type,
         "role": file.role,
         "content": base64::engine::general_purpose::STANDARD.encode(file.content),

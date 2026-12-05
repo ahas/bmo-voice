@@ -1,18 +1,20 @@
 //! Whom a narration's attachment acts for (`docs/boundary-api.md`, 「Narrating a document」, 「bmo-artifact」): the
 //! account or unit of the calling program's environment, named to a stand-in archive by its own header, and a
-//! program that names neither refused before anything is asked.
+//! program that names neither refused before anything is asked; and a narration the document already keeps under
+//! its name put anew in place of that one.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axum::extract::Path;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use axum::routing::post;
+use axum::routing::{post, put};
 use axum::{Json, Router};
 use bmo_voice::settings::Settings;
 use bmo_voice::units::Caller;
-use bmo_voice::units::artifact::{Artifact, NewAttachment, OWNER_ACCOUNT, OWNER_UNIT, Owner};
+use bmo_voice::units::artifact::{Artifact, Kept, NewAttachment, OWNER_ACCOUNT, OWNER_UNIT, Owner};
 use serde_json::{Value, json};
 
 static MADE: AtomicU32 = AtomicU32::new(0);
@@ -27,6 +29,24 @@ async fn attach(State(heard): State<Heard>, headers: HeaderMap) -> Json<Value> {
   Json(json!({ "id": 1, "name": "narration-en.ogg" }))
 }
 
+/// The stand-in archive keeps attachment 5 as `narration-ko.ogg`, on the second page of its list.
+async fn listed(
+  axum::extract::Query(page): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Json<Value> {
+  match page.get("after").map(String::as_str) {
+    None => Json(json!({ "items": [{ "id": 3, "name": "plan.png" }], "more": true })),
+    Some("3") => Json(json!({ "items": [{ "id": 5, "name": "narration-ko.ogg" }], "more": false })),
+    Some(other) => panic!("no page after {other}"),
+  }
+}
+
+async fn replaced(Path((document, attachment)): Path<(i64, i64)>, Json(body): Json<Value>) -> Json<Value> {
+  assert_eq!((document, attachment), (41, 5));
+  assert_eq!(body["role"], "head");
+  assert!(body.get("name").is_none(), "{body}");
+  Json(json!({ "id": attachment, "name": "narration-ko.ogg" }))
+}
+
 /// A data root of this test's own, with settings naming the stand-in archive.
 struct DataRoot(std::path::PathBuf);
 
@@ -39,7 +59,8 @@ impl Drop for DataRoot {
 async fn archive() -> (DataRoot, Settings, Heard) {
   let heard = Heard::default();
   let router = Router::new()
-    .route("/documents/{id}/attachments", post(attach))
+    .route("/documents/{id}/attachments", post(attach).get(listed))
+    .route("/documents/{id}/attachments/{attachment}", put(replaced))
     .with_state(heard.clone());
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
   let at: SocketAddr = listener.local_addr().expect("its address");
@@ -112,6 +133,28 @@ async fn each_owner_is_named_to_the_archive_by_its_own_header_alone() {
     *heard.lock().expect("the ledger"),
     vec![(Some("7".to_owned()), None), (None, Some("12".to_owned()))]
   );
+}
+
+#[tokio::test]
+async fn a_narration_the_document_keeps_under_its_name_is_replaced_and_another_attached() {
+  let (_root, settings, heard) = archive().await;
+  let unit = settings.units.artifact.clone().expect("the archive is named");
+  let caller = Caller::new("artifact", &settings, &unit, reqwest::Client::new()).expect("a caller");
+  let archive = Artifact::new(caller, Owner::Account(7));
+  let file = |name| NewAttachment {
+    name,
+    media_type: "audio/ogg",
+    role: Some("head"),
+    content: b"sound",
+  };
+
+  let (kept, how) = archive.keep(41, &file("narration-ko.ogg")).await.expect("the archive takes it");
+  assert_eq!((kept.id, how), (5, Kept::Replaced));
+  assert!(heard.lock().expect("the ledger").is_empty());
+
+  let (_, how) = archive.keep(41, &file("narration-en.ogg")).await.expect("the archive takes it");
+  assert_eq!(how, Kept::Attached);
+  assert_eq!(heard.lock().expect("the ledger").len(), 1);
 }
 
 #[test]

@@ -225,7 +225,8 @@ struct Narrated {
 }
 
 // `bmo brief-attach`: a text spoken as a document's narration, its synthesis waited on within the bound, and its sound
-// attached to the document as its head sound, for the account or unit the calling program acts for.
+// attached to the document as its head sound, in place of the narration of that language it already keeps, for the
+// account or unit the calling program acts for.
 async fn brief_attach(
   settings: &Settings,
   narrated: Narrated,
@@ -271,8 +272,8 @@ async fn brief_attach(
     .map_err(|why| why.to_string())?;
   let sound = client.synthesis_sound(done.id, None).await.map_err(|why| why.to_string())?;
   let name = format!("narration-{language}.ogg");
-  let kept = archive
-    .attach(
+  let (kept, how) = archive
+    .keep(
       narrated.document,
       &NewAttachment {
         name: &name,
@@ -285,7 +286,8 @@ async fn brief_attach(
     .map_err(|why| why.to_string())?;
 
   println!(
-    "attached {} ({} bytes, {} ms) to document {} as attachment {}",
+    "{} {} ({} bytes, {} ms) to document {} as attachment {}",
+    how.word(),
     kept.name,
     sound.len(),
     done.duration_ms.unwrap_or_default(),

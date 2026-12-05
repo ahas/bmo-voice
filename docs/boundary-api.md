@@ -678,7 +678,9 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 
 | Call | Route | Used for |
 |---|---|---|
+| the attachments | `GET /documents/{documentId}/attachments` with `limit` and `after`, page after page | finding the narration a document already keeps under its name |
 | an attachment | `POST /documents/{documentId}/attachments` with `name`, `mediaType`, `role` and `content` in base64 | a document's narration, kept as its head sound (「Narrating a document」) |
+| a replacement | `PUT /documents/{documentId}/attachments/{attachmentId}` with `mediaType`, `role` and `content` in base64 | a narration put anew in place of the one the document keeps under its name |
 
 ## The harness plugin
 
@@ -808,13 +810,15 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 - **Where it stands while it waits:** on standard error, a line naming the synthesis, its state, the time waited
   and what it waits on, `waitingOn` as the engine says it: once as it is taken in, each time the state or what it
   waits on changes, and again every five minutes while neither changes.
-- **What it attaches:** once the synthesis is `done`, its sound, through the archive's
-  `POST /documents/{documentId}/attachments` (「bmo-artifact」), named `narration-<language>.ogg` for the language of
+- **What it attaches:** once the synthesis is `done`, its sound, named `narration-<language>.ogg` for the language of
   the voice, typed `audio/ogg`, with the role `head`, the archive's word for a sound a reader plays at the
-  document's head. It prints the attachment's id and name, the sound's bytes and length and the document's number.
+  document's head (「bmo-artifact」). Where the document already keeps a file of that name, the sound replaces it
+  under its number through `PUT /documents/{documentId}/attachments/{attachmentId}`; otherwise it is attached
+  through `POST /documents/{documentId}/attachments`. It prints whether it attached or replaced, the attachment's
+  id and name, the sound's bytes and length and the document's number.
 - **How it ends:** 0 once the sound is attached; 1 with the reason on standard error where the program acts for no
-  account or unit, the synthesis failed or was stopped, the wait ran out, or the archive refused, a name the document
-  already keeps or a document its owner does not reach among its refusals.
+  account or unit, the synthesis failed or was stopped, the wait ran out, or the archive refused, a document its owner
+  does not reach or may not rewrite among its refusals.
 
 ## The policy
 
