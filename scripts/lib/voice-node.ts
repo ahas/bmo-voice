@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
 import { nodeTarget, reservedAgainst } from "./node";
 import { NodeShellError, nodeShell, shellWord } from "./node-shell";
-import { locksFolder, nodePlace, voicesFolder } from "./settings";
+import { locksFolder, nodePlace, readTokenFile, voicesFolder } from "./settings";
 import { store } from "./store";
-import { encodeWav, readyVoiceLock, voiceQueueExit } from "./voice";
+import { encodeWav, readyVoiceLock, tokenPrefix, voiceQueueExit } from "./voice";
 
 import type { NodeShell } from "./node-shell";
 import type { VoiceRow } from "./store";
@@ -63,6 +63,28 @@ export const VOICE_PORT = 7432;
 export const ENGINE_PYTHON = "fish-speech/.venv/bin/python";
 export const BASE_PLACE = "s2-pro";
 export const VOICE_TOKEN = `.config/${VOICE_PLACE}/token`;
+
+// The token every voice node is asked with, kept at `path`: read where a usable token file stands, made once where
+// none does, the policy's prefix and 32 random bytes as hex, `0600`. A token made before without the prefix is read
+// as it stands. A file that stands but is not usable is said, never written over.
+export function keptNodeToken(path: string): { token: string; made: boolean } | string {
+  const kept = readTokenFile(path);
+
+  if (kept !== null) {
+    return { token: kept, made: false };
+  }
+
+  if (existsSync(path)) {
+    return `${path} is there but not a usable token file (it must be 0600 and not empty)`;
+  }
+
+  const made = tokenPrefix + randomBytes(32).toString("hex");
+
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${made}\n`, { mode: 0o600, flag: "wx" });
+
+  return { token: made, made: true };
+}
 
 // The stamp a push leaves on the node, relative to its home: one digest of everything that push brought. The node
 // is what a sync compares against, so a push by hand counts and a node that was out of reach at one deployment is

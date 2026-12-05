@@ -13,6 +13,8 @@ pub struct VoicePolicy {
   pub emotions: Vec<String>,
   /// The engine every served voice belongs to.
   pub engine: String,
+  /// What every token the voice makes as a credential opens with.
+  pub token_prefix: String,
   /// The spans of the clocks that end a synthesis.
   pub clocks: ClockSpans,
 }

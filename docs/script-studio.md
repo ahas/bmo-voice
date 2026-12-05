@@ -71,7 +71,8 @@ A studio for checking the provided source material and recording the line spans 
   password (`docs/boundary-api.md`, 「bmo-web」); a sign-in it takes is a login, and the server lets the session it
   was given go at once. It never writes an account; an account is made or changed on the web unit's side.
 - **Session:** the studio's own, kept in its review database for seven days and carried by the `voice_studio` cookie
-  on `Path=/voice-studio` (HttpOnly, SameSite=Strict, Secure behind https).
+  on `Path=/voice-studio` (HttpOnly, SameSite=Strict, Secure behind https). Its token is `sk-bmo-` followed by random
+  hex, and the database keeps only its hash; a session opened before with a bare token keeps working until it ends.
 - **Throttle:** twenty logins per address in a five-minute window. Every login drops the counts whose window has
   passed.
 - **Origin:** any request other than GET or HEAD must carry an `Origin` whose host is the request's own host.

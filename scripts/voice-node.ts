@@ -19,18 +19,19 @@
 // directory laid out the same and holding nothing else, which is what lets a request name a voice by its place under
 // that directory. The unit and the token file are the node's own, beside them.
 
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { NodeShellError, nodeHome } from "./lib/node-shell";
-import { dataFile, nodeTokenPath, readTokenFile, releaseRoot, voicesFolder } from "./lib/settings";
+import { dataFile, nodeTokenPath, releaseRoot, voicesFolder } from "./lib/settings";
 import { nowSeconds, store } from "./lib/store";
 import {
   anyNodeShell,
   BASE_PLACE,
   ENGINE_PYTHON,
+  keptNodeToken,
   speakOnNode,
   takeVoiceNode,
   VOICE_PLACE,
@@ -149,23 +150,17 @@ async function onNode(node: VoiceNode, command: string, input?: string): Promise
 // The token every voice node is asked with, made the first time it is wanted and kept 0600 under the voice's folder.
 function token(): string {
   const path = nodeTokenPath();
-  const kept = readTokenFile(path);
+  const kept = keptNodeToken(path);
 
-  if (kept !== null) {
-    return kept;
+  if (typeof kept === "string") {
+    fail(kept);
   }
 
-  if (existsSync(path)) {
-    fail(`${path} is there but not a usable token file (it must be 0600 and not empty)`);
+  if (kept.made) {
+    console.log(`voice-node: made a token at ${path}`);
   }
 
-  const made = randomBytes(32).toString("hex");
-
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${made}\n`, { mode: 0o600 });
-  console.log(`voice-node: made a token at ${path}`);
-
-  return made;
+  return kept.token;
 }
 
 // The engine the voice servers speak with (`synth/engine.toml`): the code checkout their environment is built from and

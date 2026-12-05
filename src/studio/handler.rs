@@ -23,6 +23,7 @@ use super::export::studio_csv;
 use super::records::{RecordError, Records};
 use super::review::{Fault, validate_review};
 use super::subtitles::{Speech, align_review, subtitle_file, subtitle_tracks};
+use crate::policy::POLICY;
 use crate::units::web::Web;
 
 pub const PREFIX: &str = "/voice-studio";
@@ -287,7 +288,8 @@ async fn login(script: &Script, address: &str, headers: &HeaderMap, body: &[u8])
 
   rand::rng().fill_bytes(&mut bytes);
 
-  let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+  let random: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+  let token = format!("{}{random}", POLICY.token_prefix);
   let now = (script.now)();
 
   if let Err(why) = script.records.open_session(&hashed(&token), name, now, now + SESSION_MS).await {

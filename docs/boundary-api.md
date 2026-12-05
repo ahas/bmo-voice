@@ -823,7 +823,8 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 ## The policy
 
 `policy/voice.toml` holds the engine's own policy values, read once at start: `emotions`, the emotions a voice may be
-asked to speak with; `engine`, the engine every served voice belongs to (`fish-s2-pro`); and `clocks`, the spans of
+asked to speak with; `engine`, the engine every served voice belongs to (`fish-s2-pro`); `token_prefix`, what every
+token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the spans of
 the four clocks that end a synthesis (「Syntheses」, 「The clocks」): `caller_gone_seconds`, `node_answer_seconds`,
 `node_still_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
 `spoken_tries` and `spoken_same_cause_tries`. No route serves them; the voices list the emotions, and a synthesis
@@ -855,6 +856,21 @@ tool」).
 
 Every token stands in its own file under the data root's `env/`, never in the settings, a log, a command
 line or an environment variable.
+
+### Tokens
+
+Every token the voice's side makes as a credential is the policy's `token_prefix`, `sk-bmo-`, followed by random hex,
+so a secret-shape sweep finds it by its prefix alone. One made before as bare hex keeps working: every reader
+compares the whole value or checks only that the file is private and not empty.
+
+- **The bearer callers present,** the installer's token `voice.service` (`env/voice.token`), is rotated to the new
+  form by `bmo install --rotate voice.service`, which makes it anew, carries it into the settings files holding the
+  old value (the console's among them) and restarts the services reading it.
+- **The voice nodes' token,** `voice/voice.token` under the data root (`docs/voice-plan.md`, 「What it answers」), is
+  rotated by removing that file and running `bun scripts/voice-node.ts push` from the deployment's tree: the push
+  makes it anew and carries it to every voice node, restarting each server.
+- **A studio session's token** (`docs/script-studio.md`, 「Sign-in and sessions」) needs nothing: one opened before
+  keeps working until it ends.
 
 ## The script studio
 

@@ -16,7 +16,11 @@ import type { VoiceRow } from "./store";
 const policy = Bun.TOML.parse(readFileSync(join(releaseRoot, "policy/voice.toml"), "utf8")) as {
   emotions: string[];
   engine: string;
+  token_prefix: string;
 };
+
+// What every token the voice makes as a credential opens with (`policy/voice.toml`).
+export const tokenPrefix = policy.token_prefix;
 
 // The engine every served voice belongs to (`policy/voice.toml`, docs/voice-plan.md 「The synthesiser」).
 export const servedEngine = policy.engine;

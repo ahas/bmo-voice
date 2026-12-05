@@ -1,6 +1,7 @@
 //! The script studio's sign-in (`docs/script-studio.md`, 「Sign-in and sessions」), asked of a stand-in account
 //! service that reads its sign-in body as bmo-web does (`docs/boundary-api.md`, 「bmo-web」): a name and a password
-//! it takes open the studio's own session and let the account service's go, and a wrong one is refused.
+//! it takes open the studio's own session, whose token opens with the prefix a secret-shape sweep finds, and let the
+//! account service's go, and a wrong one is refused.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -17,6 +18,7 @@ use bmo_voice::studio::records::{Records, Root};
 use bmo_voice::studio::subtitles::Speech;
 use bmo_voice::units::Caller;
 use bmo_voice::units::web::Web;
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -157,6 +159,15 @@ async fn a_sign_in_the_account_service_takes_opens_a_studio_session_and_a_wrong_
     .unwrap_or_default()
     .to_owned();
   assert!(session.starts_with("voice_studio="), "{session}");
+  let token = session["voice_studio=".len()..].split(';').next().unwrap_or_default();
+  assert!(
+    Regex::new(r"^sk-bmo-[0-9a-f]{64}$").expect("a pattern").is_match(token),
+    "the session token opens with the prefix: {token}"
+  );
+  assert!(
+    Regex::new(r"(?-u:\b)sk-[A-Za-z0-9_-]{20,}").expect("a pattern").is_match(token),
+    "the session token has the sk-key shape: {token}"
+  );
   assert_eq!(taken.json::<Value>().await.expect("a body"), json!({ "name": NAME }));
   assert_eq!(
     *accounts.ended.lock().expect("the ledger"),

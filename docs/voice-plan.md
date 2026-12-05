@@ -561,8 +561,9 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 ### What it answers
 
-- **Every call carries the bearer token,** `voice/voice.token` under the data root, made by the first `push` and
-  copied to every node; it never goes into a database, a log, a command line or an environment variable.
+- **Every call carries the bearer token,** `voice/voice.token` under the data root, made by the first `push` as
+  `sk-bmo-` followed by random hex (a bare one made before keeps working) and copied to every node; its rotation is
+  `docs/boundary-api.md`, 「Tokens」; it never goes into a database, a log, a command line or an environment variable.
 - **`POST /speak`:** a line and the voice as a name under the voices root, with `seed`, `style`, `sentences` and
   `language`, the language the line is said in, which picks its delivery clip (「The voices」). The
   answer is the spoken line as a 48 kHz 16-bit wav, peak-matched, with its length, load time, speaking time and
