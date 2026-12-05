@@ -1,7 +1,8 @@
 //! The script studio's sign-in (`docs/script-studio.md`, 「Sign-in and sessions」), asked of a stand-in account
 //! service that reads its sign-in body as bmo-web does (`docs/boundary-api.md`, 「bmo-web」): a name and a password
 //! it takes open the studio's own session, whose token opens with the prefix a secret-shape sweep finds, and let the
-//! account service's go, and a wrong one is refused.
+//! account service's go, and a wrong one is refused; a session's token is taken bare, as made before the prefix,
+//! and with it.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -21,6 +22,7 @@ use bmo_voice::units::web::Web;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 static MADE: AtomicU32 = AtomicU32::new(0);
 
@@ -84,7 +86,8 @@ impl Drop for DataRoot {
   }
 }
 
-async fn studio(web_at: SocketAddr) -> (DataRoot, SocketAddr) {
+/// The studio, its sessions opened beforehand for each of `sessions`, a token as the browser holds it.
+async fn studio(web_at: SocketAddr, sessions: &[&str]) -> (DataRoot, SocketAddr) {
   let made = MADE.fetch_add(1, Ordering::SeqCst);
   let root = std::env::temp_dir().join(format!("bmo_voice_sign_in_test_{}_{made}", std::process::id()));
 
@@ -122,6 +125,10 @@ address = "http://{web_at}"
   let records = Records::open(Root::new(&root.join("studio"), None))
     .await
     .expect("the review database opens");
+  for token in sessions {
+    let hashed = format!("{:x}", Sha256::digest(token.as_bytes()));
+    records.open_session(&hashed, NAME, 0, i64::MAX).await.expect("the session opens");
+  }
   let script = Script::new(records, Web::new(caller), root.join("screen"), Speech::new(&[]), None, || 0);
   let at = listen(router(Arc::new(script))).await;
 
@@ -147,7 +154,7 @@ async fn a_sign_in_the_account_service_takes_opens_a_studio_session_and_a_wrong_
       .with_state(Arc::clone(&accounts)),
   )
   .await;
-  let (_root, at) = studio(web_at).await;
+  let (_root, at) = studio(web_at, &[]).await;
 
   let taken = log_in(at, PASSWORD).await;
 
@@ -179,4 +186,25 @@ async fn a_sign_in_the_account_service_takes_opens_a_studio_session_and_a_wrong_
 
   assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
   assert_eq!(refused.json::<Value>().await.expect("a body")["code"], "wrong_sign_in");
+}
+
+#[tokio::test]
+async fn a_session_is_taken_bare_as_made_before_the_prefix_and_with_it() {
+  // A bare token as sessions were minted before `sk-bmo-`, and one as they are minted now; the account service is
+  // never asked.
+  let bare = "ab".repeat(32);
+  let prefixed = format!("sk-bmo-{bare}");
+  let (_root, at) = studio("127.0.0.1:9".parse().expect("an address"), &[&bare, &prefixed]).await;
+
+  for token in [&bare, &prefixed] {
+    let listed = reqwest::Client::new()
+      .get(format!("http://{at}{PREFIX}/api/assets"))
+      .header(header::COOKIE, format!("voice_studio={token}"))
+      .send()
+      .await
+      .expect("the studio answers");
+
+    assert_eq!(listed.status(), StatusCode::OK, "{token}");
+    assert_eq!(listed.json::<Value>().await.expect("a body")["name"], NAME);
+  }
 }

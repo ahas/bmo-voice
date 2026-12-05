@@ -16,6 +16,7 @@ mod road;
 mod scratch;
 mod script_convert;
 mod script_figures;
+mod service_token;
 mod spoken_kept_words;
 mod spoken_numbers;
 mod spoken_words;
