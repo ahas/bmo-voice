@@ -745,11 +745,10 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   folder. Whom a call acts for is read from the session record the tool host hands it, and whose folders those
   are the receiver answers (`GET /acting-account`, under `RECEIVER_ADDRESS` and `RECEIVER_TOKEN` from the call's
   environment or `env/receiver.env` under the data root, as bmo-receiver's `docs/chat-mcp.md` states where a
-  placed tool finds it). A record acting for no account is the deployment's own hand and keeps the machine whole,
-  and so does an answer naming the administrator's account; a job's run is that hand too, whatever account the
-  seat it sits in names, and it asks nothing. Every other caller reaches the folders of its own ground and
-  nothing else: the home its isolation node runs as, the work folder of every agent its account owns, and the
-  kept files, the pictures and the outbox of every room it stands in. A path beyond that ground is refused with
+  placed tool finds it). A record acting for no account is the deployment's own hand and keeps the machine whole; a job's run
+  is that hand too, whatever account the seat it sits in names, and it asks nothing. Every other caller reaches the folders
+  of its own ground and nothing else: the home its isolation node runs as, the work folder of every agent its account owns,
+  and the kept files, the pictures and the outbox of every room it stands in. A path beyond that ground is refused with
   one sentence that says nothing of the file (`path-outside`), the same sentence answering a path that stands,
   one that does not and one that runs out through a link. Where the ground cannot be read the call is refused
   (`ground-unknown`) before the engine is asked for anything, and the whole machine is never handed over in its

@@ -278,7 +278,6 @@ async fn an_unnamed_sound_stands_in_the_outbox_of_the_room_the_turn_answers() {
   let (seen, at) = receiver(json!({
     "supervisor": "agent-a",
     "account": 7,
-    "administrator": false,
     "folders": [scratch.path().join("home"), scratch.outbox(-5), scratch.work_folder("agent-a")]
   }))
   .await;
@@ -314,7 +313,6 @@ async fn an_unnamed_sound_of_a_turn_with_no_room_stands_in_the_work_folder() {
   let (_seen, at) = receiver(json!({
     "supervisor": "agent-a",
     "account": 7,
-    "administrator": false,
     "folders": [scratch.path().join("home"), scratch.work_folder("agent-a")]
   }))
   .await;
@@ -334,14 +332,19 @@ async fn an_unnamed_sound_of_a_turn_with_no_room_stands_in_the_work_folder() {
   );
 }
 
-/// The administrator's account keeps the machine whole: its unnamed sound stands under the machine's
-/// temporary folder as it always did, and a path it names opens where it stands.
+/// No answer sets an account apart for the machine whole: an answer naming the administrator's account
+/// reaches only the folders it answers, and a path beyond them is refused as any other path is.
 #[tokio::test]
-async fn the_administrators_account_writes_as_it_always_did() {
+async fn no_answer_sets_an_account_apart_for_the_machine_whole() {
   let scratch = Scratch::new("administrator");
-  let (_seen, at) = receiver(json!({ "supervisor": "agent-a", "account": 1, "administrator": true })).await;
+  let (_seen, at) = receiver(json!({
+    "supervisor": "agent-a",
+    "account": 1,
+    "administrator": true,
+    "folders": [scratch.path().join("home"), scratch.outbox(-5)]
+  }))
+  .await;
   scratch.keeps_receiver(&at, "stand-in-token");
-  let outside = scratch.path().join("held.ogg");
 
   let ground = read_of(&record(Some("1"), Some("agent-a"), Some(-5), false), &scratch)
     .await
@@ -349,12 +352,19 @@ async fn the_administrators_account_writes_as_it_always_did() {
 
   assert_eq!(
     ground.target(None, "generated-7.ogg"),
-    std::env::temp_dir().join("bmo-voice").join("generated-7.ogg")
+    scratch.outbox(-5).join("generated-7.ogg"),
+    "the unnamed sound stands in the room's outbox, not under the machine's temporary folder"
   );
-  ground
-    .write(&outside, SOUND)
-    .expect("a call keeping the machine whole writes where it names");
-  assert_eq!(std::fs::read(&outside).expect("the sound"), SOUND);
+
+  let outside = scratch.path().join("held.ogg");
+  assert_eq!(
+    ground
+      .write(&outside, SOUND)
+      .expect_err("a path beyond the answered folders is refused"),
+    OUTSIDE,
+    "an account named an administrator writes nowhere it was not answered"
+  );
+  assert!(!outside.exists(), "a refused path leaves nothing behind");
 }
 
 /// A record acting for no account, and a job's run whatever account its seat names, are the deployment's own
@@ -398,16 +408,13 @@ async fn a_ground_that_cannot_be_read_refuses_the_call() {
   };
   let no_folders = {
     let scratch = Scratch::new("unreadable-folders");
-    let (_seen, at) =
-      receiver(json!({ "supervisor": "agent-a", "account": 7, "administrator": false })).await;
+    let (_seen, at) = receiver(json!({ "supervisor": "agent-a", "account": 7 })).await;
     scratch.keeps_receiver(&at, "stand-in-token");
     read_of(&agent_turn, &scratch).await
   };
   let no_agent = {
     let scratch = Scratch::new("unreadable-agent");
-    let (_seen, at) =
-      receiver(json!({ "supervisor": "agent-a", "account": 7, "administrator": false, "folders": [] }))
-        .await;
+    let (_seen, at) = receiver(json!({ "supervisor": "agent-a", "account": 7, "folders": [] })).await;
     scratch.keeps_receiver(&at, "stand-in-token");
     read_of(&record(Some("7"), None, Some(-5), false), &scratch).await
   };

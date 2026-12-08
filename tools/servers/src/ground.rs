@@ -4,8 +4,8 @@
 //! else: every path it names is opened beneath one of the folders the receiver answers for it, following
 //! nothing outward, and where it names no path the sound stands in the outbox of the room the turn answers,
 //! which is where a room's files wait to be sent. A call that keeps the machine whole — a run acting for no
-//! account, a job's run, or the receiver answering the administrator's account — writes where it names, as
-//! it always did, and takes an unnamed sound under the machine's temporary folder.
+//! account, or a job's run — writes where it names, as it always did, and takes an unnamed sound under the
+//! machine's temporary folder.
 //!
 //! The opening itself is the base library's, the one every unit taking a caller's path stands on. Held here
 //! is only the reading of whom a call acts as, the ask of whose folders those are, and the choice of where
@@ -98,9 +98,9 @@ impl Ground {
   ///
   /// A record acting for no account is the deployment's own hand and keeps the machine whole, and so is a
   /// job's run, whatever account the seat it sits in names. Every other record's caller is answered by the
-  /// receiver, which keeps whose account a turn acts as and which folders are that account's own; its answer
-  /// naming the administrator's account is the machine whole too. Nothing is opened and nothing is written
-  /// before that answer has been read.
+  /// receiver, which keeps whose account a turn acts as and which folders are that account's own, and those
+  /// folders are the whole of what the call reaches. Nothing is opened and nothing is written before that
+  /// answer has been read.
   pub async fn of(session: &Value, settings: &Path) -> Result<Self, String> {
     let data_root = data_root_of(settings)?;
 
@@ -122,10 +122,6 @@ impl Ground {
     })?;
 
     let answered = acting_account(&address, &token, &agent).await?;
-
-    if answered.get("administrator").and_then(Value::as_bool) == Some(true) {
-      return Ok(Self::whole_machine());
-    }
 
     let folders: Vec<PathBuf> = answered
       .get("folders")
