@@ -561,15 +561,21 @@ async fn answer(
     let body = if head {
       Body::empty()
     } else {
-      Body::from(tokio::fs::read(&file).await.unwrap_or_default())
+      match tokio::fs::read(&file).await {
+        Ok(bytes) => Body::from(bytes),
+        Err(why) => return failed(format!("{}: {why}", file.display())),
+      }
     };
 
     return ([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], body).into_response();
   }
 
-  if root.download_of(&asset).and_then(|download| download.get("status").cloned())
-    != Some(json!("complete"))
-  {
+  let download = match root.download_of(&asset) {
+    Ok(download) => download,
+    Err(why) => return failed(why),
+  };
+
+  if download.and_then(|download| download.get("status").cloned()) != Some(json!("complete")) {
     return refusal(StatusCode::CONFLICT, "not_downloaded", "The file's download has not finished.");
   }
 
@@ -582,7 +588,10 @@ async fn answer(
     let body = if head {
       Body::empty()
     } else {
-      file_body(&file, 0, size).await.unwrap_or_else(|_| Body::empty())
+      match file_body(&file, 0, size).await {
+        Ok(body) => body,
+        Err(why) => return failed(format!("{}: {why}", file.display())),
+      }
     };
 
     return (
@@ -633,7 +642,10 @@ async fn answer(
   let body = if head {
     Body::empty()
   } else {
-    file_body(&file, start, length).await.unwrap_or_else(|_| Body::empty())
+    match file_body(&file, start, length).await {
+      Ok(body) => body,
+      Err(why) => return failed(format!("{}: {why}", file.display())),
+    }
   };
   let mut response = Response::new(body);
 

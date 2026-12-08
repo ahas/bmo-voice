@@ -66,8 +66,17 @@ fn store(fault: impl std::fmt::Display) -> RecordError {
   RecordError::Store(fault.to_string())
 }
 
-fn read_json(path: &Path) -> Option<Value> {
-  serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+/// The JSON a record file holds: none where the file does not stand, and why where it stands but does not read.
+fn read_json(path: &Path) -> Result<Option<Value>, String> {
+  let text = match std::fs::read_to_string(path) {
+    Ok(text) => text,
+    Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    Err(why) => return Err(format!("{}: {why}", path.display())),
+  };
+
+  serde_json::from_str(&text)
+    .map(Some)
+    .map_err(|why| format!("{}: {why}", path.display()))
 }
 
 /// The data root and the folder the source manifest's paths stand under.
@@ -130,9 +139,13 @@ impl Root {
       .collect()
   }
 
-  /// The download record of one asset, if any.
-  pub fn download_of(&self, asset: &Asset) -> Option<Value> {
-    read_json(&self.path.join("downloads.json"))?.get(self.key(asset)).cloned()
+  /// The download record of one asset, none where the downloads record holds none, and why where that record does
+  /// not read.
+  pub fn download_of(&self, asset: &Asset) -> Result<Option<Value>, String> {
+    Ok(
+      read_json(&self.path.join("downloads.json"))?
+        .and_then(|downloads| downloads.get(self.key(asset)).cloned()),
+    )
   }
 }
 
@@ -231,8 +244,11 @@ impl Records {
 
   /// Every asset with where its download stands and what its review holds, as the screen lists them.
   pub async fn list(&self) -> Result<Vec<Value>, RecordError> {
-    let downloads = read_json(&self.root.path.join("downloads.json")).unwrap_or_else(|| json!({}));
+    let downloads = read_json(&self.root.path.join("downloads.json"))
+      .map_err(RecordError::Store)?
+      .unwrap_or_else(|| json!({}));
     let sources = read_json(&self.root.path.join("research-index.json"))
+      .map_err(RecordError::Store)?
       .and_then(|index| index.get("sources").cloned())
       .and_then(|sources| sources.as_array().cloned())
       .unwrap_or_default();

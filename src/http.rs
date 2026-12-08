@@ -1199,7 +1199,7 @@ async fn create_briefing(
 
 /// Every line a stopped process left unspoken taken up (docs/boundary-api.md, 「Syntheses」): each synthesis still
 /// `waiting` or `speaking` spoken again from its words in the language it was taken in with, a briefing's ended as
-/// its synthesis ends, and one whose voice is gone or not served failed. Answers how many were taken up.
+/// its synthesis ends, and one whose voice is gone or not served, or that recorded no language, failed. Answers how many were taken up.
 pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, StoreError> {
   let db = &context.db;
   let mut taken = 0;
@@ -1208,9 +1208,14 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
     let id = row.id;
     let voice = voices::voice(db, &row.voice_name).await?.filter(|voice| served_voice(voice).is_ok());
     let language = row.language.as_deref().and_then(Language::parse);
-    let language = language.or_else(|| voice.as_ref().and_then(|voice| Language::parse(&voice.language)));
     let (Some(voice), Some(language)) = (voice, language) else {
-      let why = format!("its voice {} is gone or not served", row.voice_name);
+      let why = match row.language.as_deref() {
+        None => "no language was recorded for it when it was taken in".to_owned(),
+        Some(named) if Language::parse(named).is_none() => {
+          format!("the language {named} it was taken in with is none the spoken words know")
+        }
+        Some(_) => format!("its voice {} is gone or not served", row.voice_name),
+      };
 
       failed(&context, events.clone(), id, None, &why).await;
 

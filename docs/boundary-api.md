@@ -206,7 +206,7 @@ Four clocks end a synthesis that nothing else would end. Their spans are the pol
 - **A line a stopped process left is taken up by the next.** As the service starts, every synthesis still
   `waiting` or `speaking` is spoken again from its words, in the language it was taken in with, its spoken
   words derived where none stand, and a briefing spoken by it is ended and told as its synthesis ends. One whose
-  voice no list holds any more, or whose voice is not served, fails. Nothing a caller took in is left `waiting`
+  voice no list holds any more, whose voice is not served, or that recorded no language it was taken in with, fails. Nothing a caller took in is left `waiting`
   with no process to speak it.
 - **A key makes a line once.** `key` is the caller's own name for a line, of at most 200 characters and not blank,
   in whatever shape the caller keys its work by. A `POST` naming a key that a synthesis `waiting`, `speaking`,
