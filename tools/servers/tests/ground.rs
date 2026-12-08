@@ -367,32 +367,64 @@ async fn no_answer_sets_an_account_apart_for_the_machine_whole() {
   assert!(!outside.exists(), "a refused path leaves nothing behind");
 }
 
-/// A record acting for no account, and a job's run whatever account its seat names, are the deployment's own
-/// hand: nothing is asked of the receiver, and the sound stands where it always did.
+/// A job's run and a hand naming no account are answered by the receiver like any other hand: the job's run is
+/// asked for the agent its seat names, with no word of the job mark, and both reach only the folders the
+/// answer holds.
 #[tokio::test]
-async fn the_deployments_own_hand_asks_the_receiver_nothing() {
-  for held in [
-    record(None, Some("agent-a"), Some(-5), false),
-    record(Some("7"), Some("worker-01"), Some(-5), true),
+async fn a_jobs_run_and_a_hand_naming_no_account_are_answered_like_any_other() {
+  for (held, asked_for) in [
+    (record(None, Some("agent-a"), Some(-5), false), "agent-a"),
+    (record(Some("7"), Some("worker-01"), Some(-5), true), "worker-01"),
   ] {
-    let scratch = Scratch::new("own-hand");
-    scratch.keeps_receiver(&unanswered(), "stand-in-token");
+    let scratch = Scratch::new("answered-hand");
+    let (seen, at) = receiver(json!({
+      "supervisor": "agent-a",
+      "account": 7,
+      "folders": [scratch.path().join("home"), scratch.outbox(-5)]
+    }))
+    .await;
+    scratch.keeps_receiver(&at, "stand-in-token");
 
-    let ground = read_of(&held, &scratch).await.expect("the whole machine needs no reading");
+    let ground = read_of(&held, &scratch).await.expect("the ground reads");
 
     assert_eq!(
       ground.target(None, "generated-7.ogg"),
-      std::env::temp_dir().join("bmo-voice").join("generated-7.ogg")
+      scratch.outbox(-5).join("generated-7.ogg"),
+      "the unnamed sound stands in the room's outbox, not under the machine's temporary folder"
     );
-    assert!(
-      !scratch.data().join("outbox").exists(),
-      "a job's own check is made of a sound no room's folder holds"
+    assert_eq!(
+      seen.lock().unwrap().clone(),
+      vec![(format!("/acting-account?supervisor={asked_for}"), "Bearer stand-in-token".to_owned())],
+      "the receiver is asked for the agent the record names"
     );
   }
 }
 
-/// Where the caller's ground cannot be read, nothing is spoken and written, and the whole machine is never
-/// handed over in its place.
+/// A hand naming no agent's turn is asked of the receiver for no supervisor, and reaches only the folders the
+/// answer holds.
+#[tokio::test]
+async fn a_hand_naming_no_agent_asks_for_no_supervisor() {
+  let scratch = Scratch::new("no-supervisor");
+  let (seen, at) = receiver(json!({
+    "supervisor": null,
+    "account": 1,
+    "folders": [scratch.path().join("home"), scratch.outbox(-5)]
+  }))
+  .await;
+  scratch.keeps_receiver(&at, "stand-in-token");
+
+  let ground = read_of(&record(None, None, Some(-5), false), &scratch).await.expect("the ground reads");
+
+  assert_eq!(
+    seen.lock().unwrap().clone(),
+    vec![("/acting-account".to_owned(), "Bearer stand-in-token".to_owned())],
+    "the receiver is asked for no supervisor"
+  );
+  assert_eq!(ground.target(None, "generated-7.ogg"), scratch.outbox(-5).join("generated-7.ogg"));
+}
+
+/// Where the caller's ground cannot be read, nothing is spoken and written, and no path is opened in its
+/// place.
 #[tokio::test]
 async fn a_ground_that_cannot_be_read_refuses_the_call() {
   let agent_turn = record(Some("7"), Some("agent-a"), Some(-5), false);
@@ -418,8 +450,15 @@ async fn a_ground_that_cannot_be_read_refuses_the_call() {
     scratch.keeps_receiver(&at, "stand-in-token");
     read_of(&record(Some("7"), None, Some(-5), false), &scratch).await
   };
+  let no_place = {
+    let scratch = Scratch::new("unreadable-place");
+    let (_seen, at) =
+      receiver(json!({ "supervisor": null, "account": 1, "folders": [scratch.path().join("home")] })).await;
+    scratch.keeps_receiver(&at, "stand-in-token");
+    read_of(&record(None, None, None, false), &scratch).await
+  };
 
-  for outcome in [named_nowhere, receiver_silent, no_folders, no_agent] {
+  for outcome in [named_nowhere, receiver_silent, no_folders, no_agent, no_place] {
     let why = match outcome {
       Ok(_) => panic!("a ground that cannot be read is no ground to write on"),
       Err(why) => why,

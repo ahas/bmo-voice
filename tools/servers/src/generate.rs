@@ -161,8 +161,7 @@ async fn ended(client: &VoiceClient, taken: Synthesis, pace: Pace) -> Result<Syn
 }
 
 /// A sound of the words asked, written where the caller names inside its own ground or, where it names no
-/// path, in a folder of that ground (or under the machine's temporary folder for a call keeping the machine
-/// whole), as the call's answer.
+/// path, in a folder of that ground, as the call's answer.
 pub async fn generate(ground: &Ground, settings: &Path, asked: &Asked) -> Answer {
   generate_at(ground, settings, asked, Pace::default()).await
 }

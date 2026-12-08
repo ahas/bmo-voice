@@ -89,8 +89,9 @@ fn the_sound_is_written_whole() {
   let path = root.join("lines").join("one.ogg");
 
   let _ = std::fs::remove_dir_all(&root);
+  std::fs::create_dir_all(&root).unwrap();
 
-  let ground = Ground::whole_machine();
+  let ground = Ground::own(vec![root.clone()], root.clone()).expect("a ground of one folder");
 
   ground.write(&path, b"first").unwrap();
   assert_eq!(std::fs::read(&path).unwrap(), b"first");

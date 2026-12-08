@@ -745,22 +745,20 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   folder. Whom a call acts for is read from the session record the tool host hands it, and whose folders those
   are the receiver answers (`GET /acting-account`, under `RECEIVER_ADDRESS` and `RECEIVER_TOKEN` from the call's
   environment or `env/receiver.env` under the data root, as bmo-receiver's `docs/chat-mcp.md` states where a
-  placed tool finds it). A record acting for no account is the deployment's own hand and keeps the machine whole; a job's run
-  is that hand too, whatever account the seat it sits in names, and it asks nothing. Every other caller reaches the folders
-  of its own ground and nothing else: the home its isolation node runs as, the work folder of every agent its account owns,
-  and the kept files, the pictures and the outbox of every room it stands in. A path beyond that ground is refused with
-  one sentence that says nothing of the file (`path-outside`), the same sentence answering a path that stands,
-  one that does not and one that runs out through a link. Where the ground cannot be read the call is refused
-  (`ground-unknown`) before the engine is asked for anything, and the whole machine is never handed over in its
-  place.
-- **Where a sound of a call's own stands:** a caller reaching its own ground alone is given no temporary folder,
-  for its room's photo and file tools would refuse a file outside it; where it names no path the sound is laid as
+  placed tool finds it). No hand keeps the machine whole by an identity or a marker of its own: a hand naming a turn's agent
+  is answered for that agent, a hand naming none is answered for no supervisor, the account the receiver stands the
+  deployment's own hand under, and a job's run is asked for the agent its seat names with no word of the job mark. Every
+  caller reaches the folders of its own ground and nothing else: the home its isolation node runs as, the work folder of
+  every agent its account owns, and the kept files, the pictures and the outbox of every room it stands in. A path beyond
+  that ground is refused with one sentence that says nothing of the file (`path-outside`), the same sentence answering a
+  path that stands, one that does not and one that runs out through a link. Where the ground cannot be read the call is
+  refused (`ground-unknown`) before the engine is asked for anything, and no path is opened in its place.
+- **Where a sound of a call's own stands:** where a call names no path the sound is laid as
   `generated-<synthesisId>.ogg` in the outbox of the room its turn answers, which is where that room's files wait
-  to be sent, or, where the turn answers no room, in the agent's own work folder. A folder the receiver answered
+  to be sent, or, where the turn answers no room, in the agent's own work folder. A hand naming neither a room nor
+  an agent's turn has no folder of its own to take one, and the call is refused. A folder the receiver answered
   is made where it does not stand, for the answer says where that caller's work may stand and not that a folder
-  already does, and every file below it is opened beneath it. A call keeping the machine whole still takes
-  `bmo-voice/generated-<synthesisId>.ogg` under the machine's temporary folder, so its own check is made of a
-  sound standing outside every room's folder (bmo-receiver's `docs/room-files.md`, 「A job's sends」).
+  already does, and every file below it is opened beneath it.
 - **Its settings** are the file `BMO_VOICE_SETTINGS` names, else `settings.toml` under the link of the voice's
   deploy tree, `~/.local/share/bmo-voice/deploy`: the tool host runs the registry's copy of the placed folder,
   which stands in no release. Every entry calls the settings' address with the settings' token, and its entries
