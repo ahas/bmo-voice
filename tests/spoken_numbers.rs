@@ -64,33 +64,44 @@ fn spoken_words_that_say_each_number_in_a_reading_it_has_pass() {
   for (written, spoken) in SAID {
     let language = Language::of_line(written).unwrap_or(Language::Ko);
 
-    assert_eq!(found(written, spoken, language), None, "{written} said as {spoken}");
+    assert_eq!(
+      found(written, spoken, language).expect("the figure templates fill"),
+      None,
+      "{written} said as {spoken}"
+    );
   }
 }
 
 #[test]
 fn a_number_said_in_no_reading_it_has_is_refused_naming_it_and_its_reading() {
   for (written, spoken, number, language) in MISREAD {
-    let misread =
-      misread(written, spoken, language).unwrap_or_else(|| panic!("{spoken} passed for {written}"));
+    let misread = misread(written, spoken, language)
+      .expect("the figure templates fill")
+      .unwrap_or_else(|| panic!("{spoken} passed for {written}"));
 
     assert_eq!(misread.written, number, "{written} said as {spoken}");
   }
 
-  let refused = found("CPU 12% 사용 중", "시피유 시비퍼센트 사용 중", Language::Ko).expect("12 misread");
+  let refused = found("CPU 12% 사용 중", "시피유 시비퍼센트 사용 중", Language::Ko)
+    .expect("the figure templates fill")
+    .expect("12 misread");
 
   assert!(matches!(refused, Finding::Misread(_)), "{refused:?}");
   assert!(refused.to_string().contains("\"12%\""), "{refused}");
   assert!(refused.to_string().contains("십이퍼센트"), "the rules' reading is named: {refused}");
 
-  let english = misread("CPU at 12%", "CPU at twenty percent", Language::En).expect("12 misread");
+  let english = misread("CPU at 12%", "CPU at twenty percent", Language::En)
+    .expect("the figure templates fill")
+    .expect("12 misread");
 
   assert_eq!(english.said, "twelve percent");
 }
 
 #[test]
 fn a_word_left_unconverted_is_found_before_a_number() {
-  let refused = found("CPU 12%", "CPU 시비퍼센트", Language::Ko).expect("a Latin word");
+  let refused = found("CPU 12%", "CPU 시비퍼센트", Language::Ko)
+    .expect("the figure templates fill")
+    .expect("a Latin word");
 
   assert!(matches!(refused, Finding::Unconverted(_)), "{refused:?}");
 }

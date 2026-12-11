@@ -93,15 +93,35 @@ pub static VOICE_SCRIPT: LazyLock<VoiceScript> = LazyLock::new(|| {
     .unwrap_or_else(|why| panic!("data/{LANGUAGE}/voice-script.yaml does not read: {why}"))
 });
 
+/// A template of the language's data file that does not fill: the template, and why it did not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unfilled {
+  pub template: String,
+  pub why: String,
+}
+
+impl std::fmt::Display for Unfilled {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(
+      f,
+      "the template {:?} of data/{LANGUAGE}/voice-script.yaml does not fill: {}",
+      self.template, self.why
+    )
+  }
+}
+
+impl std::error::Error for Unfilled {}
+
 /// A template with each `{name}` mark filled in with the value of that name; a template that does not fill, one
-/// that names a mark no value is given for, is a failure naming it.
-pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
+/// that names a mark no value is given for, is an error naming it and its data file.
+pub fn fill(template: &str, values: &[(&str, &str)]) -> Result<String, Unfilled> {
   let values = values
     .iter()
     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
     .collect::<HashMap<_, _>>();
 
-  strfmt::strfmt(template, &values).unwrap_or_else(|why| {
-    panic!("the template {template:?} of data/{LANGUAGE}/voice-script.yaml does not fill: {why}")
+  strfmt::strfmt(template, &values).map_err(|why| Unfilled {
+    template: template.to_owned(),
+    why: why.to_string(),
   })
 }

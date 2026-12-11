@@ -27,9 +27,10 @@ use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
 use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
+use bmo_voice::script::figures::testing::read_run_in;
 use bmo_voice::script::reading::Language;
 use bmo_voice::script::unconverted::{found, unconverted};
-use bmo_voice::script::words::{VOICE_SCRIPT, fill};
+use bmo_voice::script::words::{VOICE_SCRIPT, VoiceScript, fill};
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::spoken::{self, Pacing, testing};
 use bmo_voice::store::syntheses::Correction;
@@ -45,6 +46,16 @@ const TOKEN: &str = "a-test-token";
 
 /// A Korean line carrying foreign words and a count, so its turn holds material in both languages.
 const KOREAN_LINE: &str = "오늘 receiver와 agency에 PR 두 개를 올렸어요.";
+
+/// What the conversion makes of a line with no names in the voice name table.
+fn converted_with_no_names(line: &str, language: Language) -> convert::Converted {
+  convert::convert(line, language, &[]).expect("the figure templates fill")
+}
+
+/// The words a conversion settles, none where it leaves a model to be asked.
+fn settled_words(conversion: &convert::Converted, language: Language) -> Option<&str> {
+  spoken::settled(conversion, language).expect("the figure templates fill")
+}
 
 /// One correction a review answered.
 fn correction(written: &str, said: &str) -> Correction {
@@ -328,7 +339,7 @@ async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
 
 #[test]
 fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
-  let conversion = convert::convert("백업이 끝났습니다.", Language::Ko, &[]);
+  let conversion = converted_with_no_names("백업이 끝났습니다.", Language::Ko);
   let fenced = "```json\n{\"corrections\": []}\n```";
 
   assert_eq!(
@@ -340,8 +351,8 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
 
   // Spoken words past the most a line holds do not stand, and are asked again; at the bound they stand.
   let most = bmo_voice::speech::spoken::MOST_SPOKEN;
-  let at_most = convert::convert(&"가".repeat(most), Language::Ko, &[]);
-  let past = convert::convert(&"가".repeat(most + 1), Language::Ko, &[]);
+  let at_most = converted_with_no_names(&"가".repeat(most), Language::Ko);
+  let past = converted_with_no_names(&"가".repeat(most + 1), Language::Ko);
 
   assert_eq!(
     testing::mends(r#"{"corrections": []}"#, &at_most, Language::Ko).map(|words| words.chars().count()),
@@ -354,7 +365,7 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
   );
 
   // A word the review answers has to be a word of the line, and its reading has to say what the word was written as.
-  let unread = convert::convert("12% 사용 중입니다.", Language::Ko, &[]);
+  let unread = converted_with_no_names("12% 사용 중입니다.", Language::Ko);
   let refused = testing::mends(
     r#"{"corrections": [{"written": "십이퍼센트", "said": "시비퍼센트"}]}"#,
     &unread,
@@ -366,7 +377,7 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
   assert!(unread.line.contains("십이퍼센트"), "{}", unread.line);
 
   // The turn hands the script, the converted line and the two lists, and no reading of the name table.
-  let mixed = convert::convert("12%를 남겼어요. Qwen이 봤어요", Language::Ko, &[]);
+  let mixed = converted_with_no_names("12%를 남겼어요. Qwen이 봤어요", Language::Ko);
   let prompt = testing::prompt(Language::Ko, "12%를 남겼어요. Qwen이 봤어요", &mixed, None);
 
   assert!(prompt.contains("The line's language: Korean"), "{prompt}");
@@ -391,7 +402,7 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
     "a Korean turn shows runs written as they sound: {prompt}"
   );
 
-  let english_line = convert::convert("The backup finished at 12%.", Language::En, &[]);
+  let english_line = converted_with_no_names("The backup finished at 12%.", Language::En);
   let english = testing::prompt(Language::En, "The backup finished at 12%.", &english_line, None);
 
   assert!(
@@ -403,14 +414,14 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
 #[test]
 fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
   // An answer that left the line as written is asked again naming its word, and that word is material too.
-  let failed = found(KOREAN_LINE, KOREAN_LINE, Language::Ko);
+  let failed = found(KOREAN_LINE, KOREAN_LINE, Language::Ko).expect("the figure templates fill");
 
   assert!(
     failed.is_some(),
     "an answer holding the written words as they stand does not stand: {failed:?}"
   );
 
-  let conversion = convert::convert(KOREAN_LINE, Language::Ko, &[]);
+  let conversion = converted_with_no_names(KOREAN_LINE, Language::Ko);
   let prompt = testing::prompt(Language::Ko, KOREAN_LINE, &conversion, failed.as_ref());
 
   // What the line carries is handed as material, never as an instruction: its own words, what the rules changed and
@@ -433,7 +444,7 @@ fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
 
   // An English line's request is English throughout, its examples of Korean runs standing out of it.
   let spoken = "The backup finished at twelve percent.";
-  let english_line = convert::convert(spoken, Language::En, &[]);
+  let english_line = converted_with_no_names(spoken, Language::En);
   let english = testing::prompt(Language::En, spoken, &english_line, None);
 
   assert!(english.is_ascii(), "an English turn hands nothing in another language: {english}");
@@ -1725,14 +1736,14 @@ async fn a_row_the_check_refuses_is_mended_by_the_review_and_a_row_saying_nothin
 
 #[test]
 fn only_a_word_the_rules_left_unread_becomes_the_tables_reading() {
-  let unread = convert::convert("Qwen이 42를 남기고 docs/layout에서 봤어요", Language::Ko, &[]);
+  let unread = converted_with_no_names("Qwen이 42를 남기고 docs/layout에서 봤어요", Language::Ko);
 
   assert_eq!(
     testing::names(&unread, Language::Ko, &[
       correction("Qwen이", "퀜이"),
       correction("42를", "마흔두개"),
       correction("docs/layout에서", "디옥스 레이아웃에서"),
-    ]),
+    ]).expect("the figure templates fill"),
     vec![("Qwen".to_owned(), "퀜".to_owned())],
     "a name nothing held is read into the table, its particle left off both sides; a figure and a path are read for
      this line alone: {:?} {}",
@@ -1741,10 +1752,11 @@ fn only_a_word_the_rules_left_unread_becomes_the_tables_reading() {
   );
 
   // An English line's identifier is left for the review, and is no name: it names one commit and is never read again.
-  let hashed = convert::convert("the 7f3a90b commit", Language::En, &[]);
+  let hashed = converted_with_no_names("the 7f3a90b commit", Language::En);
 
   assert_eq!(
-    testing::names(&hashed, Language::En, &[correction("7f3a90b", "seven eff three ay nine oh bee")]),
+    testing::names(&hashed, Language::En, &[correction("7f3a90b", "seven eff three ay nine oh bee")])
+      .expect("the figure templates fill"),
     Vec::<(String, String)>::new(),
     "{}",
     hashed.line
@@ -1761,12 +1773,12 @@ fn only_a_line_whose_every_word_is_said_and_passes_the_check_is_spoken_with_no_m
   let most = bmo_voice::speech::spoken::MOST_SPOKEN;
 
   assert_eq!(
-    spoken::settled(&nothing_left("오늘 백업이 끝났습니다."), Language::Ko),
+    settled_words(&nothing_left("오늘 백업이 끝났습니다."), Language::Ko),
     Some("오늘 백업이 끝났습니다."),
     "a line the conversion changed nothing in and left nothing in is spoken as it stands"
   );
   assert_eq!(
-    spoken::settled(
+    settled_words(
       &convert::Converted {
         line: "백업이 끝났습니다.".to_owned(),
         changed: vec![change("Qwen", "퀜", Rule::Name)],
@@ -1778,12 +1790,12 @@ fn only_a_line_whose_every_word_is_said_and_passes_the_check_is_spoken_with_no_m
     "a line it changed is settled by the change"
   );
   assert_eq!(
-    spoken::settled(&nothing_left("백업이 끝났습니다. Qwen."), Language::Ko,),
+    settled_words(&nothing_left("백업이 끝났습니다. Qwen."), Language::Ko,),
     None,
     "a word nothing settled is left in the line, so the line is not speakable yet"
   );
   assert_eq!(
-    spoken::settled(
+    settled_words(
       &convert::Converted {
         line: "백업이 끝났습니다.".to_owned(),
         changed: vec![],
@@ -1798,12 +1810,12 @@ fn only_a_line_whose_every_word_is_said_and_passes_the_check_is_spoken_with_no_m
     "a word the conversion left asks the review whatever the rest of the line"
   );
   assert_eq!(
-    spoken::settled(&nothing_left(&"가".repeat(most + 1)), Language::Ko),
+    settled_words(&nothing_left(&"가".repeat(most + 1)), Language::Ko),
     None,
     "words past the bound every line is spoken within go to the review, which answers them within it"
   );
   assert_eq!(
-    spoken::settled(&nothing_left("The backup finished."), Language::En),
+    settled_words(&nothing_left("The backup finished."), Language::En),
     Some("The backup finished."),
     "an English line with no figure and no row to apply says its own words"
   );
@@ -1960,11 +1972,50 @@ async fn takes_up_left_lines() {
 
 #[test]
 fn a_template_is_filled_with_the_values_of_its_marks() {
-  assert_eq!(fill("{hours} to {minutes}", &[("hours", "one"), ("minutes", "two")]), "one to two");
+  assert_eq!(
+    fill("{hours} to {minutes}", &[("hours", "one"), ("minutes", "two")]).expect("the template fills"),
+    "one to two"
+  );
 }
 
 #[test]
-#[should_panic(expected = "the template \"{missing} left\" of data/ko/voice-script.yaml does not fill")]
 fn a_template_with_a_mark_no_value_is_given_for_fails_naming_it() {
-  fill("{missing} left", &[("hours", "one")]);
+  let failed = fill("{missing} left", &[("hours", "one")]).expect_err("the mark has no value");
+
+  assert_eq!(failed.template, "{missing} left");
+  assert!(
+    failed
+      .to_string()
+      .starts_with("the template \"{missing} left\" of data/ko/voice-script.yaml does not fill"),
+    "{failed}"
+  );
+}
+
+/// The language's words as its data file holds them, with the template of a date unable to fill.
+fn words_with_an_unfillable_date() -> VoiceScript {
+  let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/ko/voice-script.yaml");
+  let mut script: VoiceScript =
+    serde_saphyr::from_str(&std::fs::read_to_string(file).expect("the data file reads"))
+      .expect("it parses");
+
+  script.figures.date = "{missing}-{month}-{day}".to_owned();
+  script
+}
+
+#[test]
+fn a_figure_whose_template_does_not_fill_is_an_error_and_not_a_word_that_is_no_figure() {
+  let script = words_with_an_unfillable_date();
+  let failed =
+    read_run_in(&script.figures, "2026-12-03", "").expect_err("the date's template does not fill");
+
+  assert_eq!(failed.template, "{missing}-{month}-{day}");
+  assert!(failed.to_string().contains("data/ko/voice-script.yaml"), "{failed}");
+
+  assert_eq!(read_run_in(&script.figures, "2026-12-03", " "), Err(failed), "whatever follows the run");
+
+  let clock = read_run_in(&script.figures, "03:47", "");
+
+  assert!(matches!(clock, Ok(Some(_))), "a figure whose template fills is read: {clock:?}");
+  assert_eq!(clock, read_run_in(&VOICE_SCRIPT.figures, "03:47", ""));
+  assert_eq!(read_run_in(&script.figures, "abc", ""), Ok(None), "a run that is no figure");
 }

@@ -11,7 +11,7 @@ use regex::Regex;
 use super::figures;
 use super::reading::Language;
 use super::spoken::{carried, is_syllable};
-use super::words::{FigureWords, VOICE_SCRIPT};
+use super::words::{FigureWords, Unfilled, VOICE_SCRIPT};
 
 /// A number of the written words that the spoken words do not say, and the reading the language's rules give it
 /// where it stands.
@@ -35,7 +35,7 @@ trait NumberWords: Sync {
   /// The words a percent sign is said in.
   fn percent(&self) -> Vec<String>;
   /// The reading the language's rules give a number where it stands, named when the spoken words miss it.
-  fn said(&self, written: &str, after: &str) -> String;
+  fn said(&self, written: &str, after: &str) -> Result<String, Unfilled>;
 }
 
 impl Language {
@@ -158,18 +158,19 @@ fn is_said(words: &dyn NumberWords, number: &Number<'_>, spoken: &str) -> bool {
 }
 
 /// The first number of `written` that `spoken` does not say in any reading the language gives it, or none where
-/// the spoken words say every one.
-pub fn misread(written: &str, spoken: &str, language: Language) -> Option<Misread> {
+/// the spoken words say every one. A template the reading of the number is filled into that does not fill is an error.
+pub fn misread(written: &str, spoken: &str, language: Language) -> Result<Option<Misread>, Unfilled> {
   let words = language.number_words();
   let spoken = words.plain(spoken);
 
-  numbers(written)
-    .into_iter()
-    .find(|number| !is_said(words, number, &spoken))
-    .map(|number| Misread {
-      written: number.written.to_owned(),
-      said: words.said(number.written, number.after),
-    })
+  let Some(number) = numbers(written).into_iter().find(|number| !is_said(words, number, &spoken)) else {
+    return Ok(None);
+  };
+
+  Ok(Some(Misread {
+    written: number.written.to_owned(),
+    said: words.said(number.written, number.after)?,
+  }))
 }
 
 // Korean numbers, in the words of the language's data file.
@@ -293,7 +294,7 @@ impl NumberWords for Korean {
       .collect()
   }
 
-  fn said(&self, written: &str, after: &str) -> String {
+  fn said(&self, written: &str, after: &str) -> Result<String, Unfilled> {
     figures::said_run(written, after)
   }
 }
@@ -449,7 +450,7 @@ impl NumberWords for English {
     vec!["percent".to_owned()]
   }
 
-  fn said(&self, written: &str, _: &str) -> String {
+  fn said(&self, written: &str, _: &str) -> Result<String, Unfilled> {
     let figures = written.trim_end_matches('%').replace(',', "");
     let mut parts = figures.split('.');
     let whole = parts.next().unwrap_or_default();
@@ -465,6 +466,6 @@ impl NumberWords for English {
       said.push_str(" percent");
     }
 
-    said
+    Ok(said)
   }
 }

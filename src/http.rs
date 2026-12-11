@@ -523,11 +523,11 @@ fn checked_spoken(
   language: Language,
 ) -> Result<String, Refused> {
   let basis = conversion.map_or(written, |held| held.line.as_str());
-  let failed = match unconverted::found(basis, given, language) {
+  let failed = match unconverted::found(basis, given, language).map_err(Refused::failed)? {
     None => return Ok(given.trim().to_owned()),
     Some(found) => found,
   };
-  let found = unconverted::found(written, given, language).unwrap_or(failed);
+  let found = unconverted::found(written, given, language).map_err(Refused::failed)?.unwrap_or(failed);
 
   Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unconverted-run", found.to_string()))
 }
@@ -546,8 +546,15 @@ async fn words_of(
   language: Language,
   asked_by: Option<String>,
 ) -> Result<Words, Refused> {
-  let conversion = crate::speech::spoken::converted(context, language, &text).await.ok();
-  let settled = conversion.as_ref().and_then(|held| crate::speech::spoken::settled(held, language));
+  let conversion = match crate::speech::spoken::converted(context, language, &text).await {
+    Ok(made) => Some(made),
+    Err(crate::speech::spoken::NotConverted::Table(_)) => None,
+    Err(crate::speech::spoken::NotConverted::Unfilled(why)) => return Err(Refused::failed(why)),
+  };
+  let settled = match &conversion {
+    Some(held) => crate::speech::spoken::settled(held, language).map_err(Refused::failed)?,
+    None => None,
+  };
   let (spoken, from) = match (given, settled) {
     (Some(given), _) => (
       Some(checked_spoken(&text, conversion.as_ref(), given, language)?),

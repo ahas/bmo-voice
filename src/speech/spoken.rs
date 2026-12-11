@@ -19,6 +19,7 @@ use crate::context::{Clocks, Context};
 use crate::script::convert::{self, Converted, Reason};
 use crate::script::reading::{Language, VoiceName, is_identifier};
 use crate::script::unconverted::{Finding, found, found_in_reading};
+use crate::script::words::Unfilled;
 use crate::store::syntheses::{Correction, SpokenFrom};
 use crate::store::voices;
 use crate::units::UnitError;
@@ -58,26 +59,41 @@ struct Mended {
 
 /// What the mechanical conversion gave for a line, its rows read from the table for it
 /// (`docs/voice-plan.md`, 「The mechanical conversion」). The one place a road asks what a line's words are said as. A
-/// table that will not answer is answered so, and the line is asked again as every other wait is.
-pub async fn converted(context: &Context, language: Language, text: &str) -> Result<Converted, String> {
+/// table that will not answer is answered so, and the line is asked again as every other wait is; a template of the
+/// language's data file that does not fill is answered as its own failure, which no asking again mends.
+pub async fn converted(
+  context: &Context,
+  language: Language,
+  text: &str,
+) -> Result<Converted, NotConverted> {
   let names = voices::said_names(&context.db)
     .await
-    .map_err(|why| format!("the voice name table was not read: {why}"))?;
+    .map_err(|why| NotConverted::Table(format!("the voice name table was not read: {why}")))?;
 
-  Ok(convert::convert(text, language, &names))
+  convert::convert(text, language, &names).map_err(NotConverted::Unfilled)
+}
+
+/// Why a line was not converted.
+pub enum NotConverted {
+  /// The voice name table did not answer.
+  Table(String),
+  /// A template of the language's data file does not fill.
+  Unfilled(Unfilled),
 }
 
 /// The words a line is spoken with where the conversion settled it whole (`docs/boundary-api.md`, 「The spoken
 /// words」): its converted words, where it left no word, they pass the same check a review's answer stands to, and
 /// they stand within the bound every line's spoken words are held to. None where a model must be asked: a word the
-/// rules could not settle is left in them, or they hold something no voice says.
-pub fn settled(conversion: &Converted, language: Language) -> Option<&str> {
+/// rules could not settle is left in them, or they hold something no voice says. A template the check names a reading
+/// with that does not fill is an error.
+pub fn settled(conversion: &Converted, language: Language) -> Result<Option<&str>, Unfilled> {
   let words = conversion.line.trim();
 
-  (conversion.left.is_empty()
-    && words.chars().count() <= MOST_SPOKEN
-    && found(&conversion.line, words, language).is_none())
-  .then_some(words)
+  if !conversion.left.is_empty() || words.chars().count() > MOST_SPOKEN {
+    return Ok(None);
+  }
+
+  Ok(found(&conversion.line, words, language)?.is_none().then_some(words))
 }
 
 /// A line's spoken words as its derivation ended: what the conversion gave, the words the voice is handed, what the
@@ -213,20 +229,28 @@ pub async fn derived(
     // to that same line. A store that would not answer is read again by the next try, which waits as a try that met
     // agency silent does.
     if conversion.is_err() {
-      conversion = converted(context, language, text).await;
+      match converted(context, language, text).await {
+        Ok(made) => conversion = Ok(made),
+        Err(NotConverted::Table(why)) => conversion = Err(why),
+        Err(NotConverted::Unfilled(why)) => return Err(unfilled(None, &why)),
+      }
     }
 
     // Where the conversion settled every word of the line, its words are the spoken words, and the line never reaches
     // a model or the pool at all.
-    if let Ok(held) = &conversion
-      && let Some(words) = settled(held, language)
-    {
-      return Ok(Derived {
-        conversion: held.clone(),
-        words: words.to_owned(),
-        corrected: vec![],
-        from: SpokenFrom::Code,
-      });
+    if let Ok(held) = &conversion {
+      match settled(held, language) {
+        Ok(Some(words)) => {
+          return Ok(Derived {
+            conversion: held.clone(),
+            words: words.to_owned(),
+            corrected: vec![],
+            from: SpokenFrom::Code,
+          });
+        }
+        Ok(None) => {}
+        Err(why) => return Err(unfilled(Some(held.clone()), &why)),
+      }
     }
 
     told(DERIVING);
@@ -267,6 +291,11 @@ pub async fn derived(
                   corrected: mended.corrections,
                   from: SpokenFrom::Review,
                 });
+              }
+              Came::Unfilled(why) => {
+                give_the_line_up(context, held.take()).await;
+
+                return Err(unfilled(Some(basis.clone()), &why));
               }
               Came::Missed(missed, kept, unconverted) => {
                 held = kept;
@@ -314,6 +343,16 @@ pub async fn derived(
 
     told(&format!("{why}; try {tried} of {}, asked again in {} s", pacing.tries, wait.as_secs()));
     context.clocks.until(context.clocks.now() + wait).await;
+  }
+}
+
+// A derivation that stops at once because a template of the language's data file does not fill, which asking again
+// does not mend.
+fn unfilled(conversion: Option<Converted>, why: &Unfilled) -> GivenUp {
+  GivenUp {
+    conversion,
+    why: format!("the spoken words could not be derived: {why}"),
+    found: None,
   }
 }
 
@@ -369,6 +408,7 @@ struct Try<'a> {
 enum Came {
   Spoken(Mended),
   Missed(Missed, Option<Held>, Option<Finding>),
+  Unfilled(Unfilled),
 }
 
 // One try on a session that stands: the words kept and the session given back once they stand, a session agency no
@@ -385,9 +425,16 @@ async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &T
     Ok(Tried::Answered(answer)) => match answer {
       Ok(mended) => {
         release(agency, standing, "answered").await;
-        keep_names(context, turn.language, turn.conversion, &mended.corrections).await;
 
-        Came::Spoken(mended)
+        match keep_names(context, turn.language, turn.conversion, &mended.corrections).await {
+          Ok(()) => Came::Spoken(mended),
+          Err(why) => Came::Unfilled(why),
+        }
+      }
+      Err(Refusal::Unfilled(why)) => {
+        release(agency, standing, "failed").await;
+
+        Came::Unfilled(why)
       }
       Err(Refusal::Unread(why)) => Came::Missed(Missed::Answer(why), Some(standing), None),
       Err(Refusal::Unconverted(found)) => {
@@ -444,6 +491,24 @@ enum Tried {
 enum Refusal {
   Unread(String),
   Unconverted(Finding),
+  Unfilled(Unfilled),
+}
+
+impl From<Unfilled> for Refusal {
+  fn from(why: Unfilled) -> Self {
+    Self::Unfilled(why)
+  }
+}
+
+impl Refusal {
+  // The sentence a refusal is told in.
+  fn told(self) -> String {
+    match self {
+      Self::Unread(why) => why,
+      Self::Unconverted(found) => found.to_string(),
+      Self::Unfilled(why) => why.to_string(),
+    }
+  }
 }
 
 // The line a review's answer gives: every correction put in place of each word of the converted line that stands as
@@ -471,7 +536,7 @@ fn mended(
     // What the word was written as in the script is what the reading must say: for a word the conversion wrote, its
     // own spelling or figure, and for a word it left, the word itself.
     if !said.is_empty()
-      && let Some(found) = found_in_reading(answered_as(conversion, written), said, language)
+      && let Some(found) = found_in_reading(answered_as(conversion, written), said, language)?
     {
       return Err(Refusal::Unconverted(found));
     }
@@ -547,7 +612,7 @@ fn speakable(line: &str, language: Language) -> Result<(), Refusal> {
     return Err(Refusal::Unread(format!("the spoken words run past {MOST_SPOKEN} characters")));
   }
 
-  match found(line, line, language) {
+  match found(line, line, language)? {
     Some(found) => Err(Refusal::Unconverted(found)),
     None => Ok(()),
   }
@@ -654,11 +719,13 @@ fn kept_name<'a>(
   conversion: &'a Converted,
   language: Language,
   correction: &'a Correction,
-) -> Option<(&'a str, &'a str)> {
+) -> Result<Option<(&'a str, &'a str)>, Unfilled> {
   let written = correction.written.trim();
   let said = correction.said.trim();
 
-  let reason = left_as(conversion, written)?;
+  let Some(reason) = left_as(conversion, written) else {
+    return Ok(None);
+  };
 
   // A reading of a word nothing could say is taken for the spelling only where the word is a name. A figure the
   // review reads is read for this line alone: the rules are a number's, and one they left unread has more than one
@@ -666,43 +733,56 @@ fn kept_name<'a>(
   let new_name = reason == Reason::NoRule && !written.chars().any(|character| character.is_numeric());
 
   if said.is_empty() || !(new_name || reason == Reason::Refused) {
-    return None;
+    return Ok(None);
   }
 
-  let (spelling, read) = name_of(written, said)?;
+  let Some((spelling, read)) = name_of(written, said) else {
+    return Ok(None);
+  };
 
-  if is_identifier(spelling) || found_in_reading(spelling, read, language).is_some() {
-    return None;
+  if is_identifier(spelling) || found_in_reading(spelling, read, language)?.is_some() {
+    return Ok(None);
   }
 
-  Some((spelling, read))
+  Ok(Some((spelling, read)))
 }
 
 // Each name the review read kept in the voice name table, so the next line says it by the conversion with no model
 // asked: as a new row where the spelling stands in none, and over a row whose own reading the check refuses. The
 // spelling is the word with the Korean written onto its end taken off, and the reading is what was answered for it
-// with the same taken off, so a row is never keyed to a word wearing its particle nor read as one.
+// with the same taken off, so a row is never keyed to a word wearing its particle nor read as one. A template the check
+// names a reading with that does not fill is an error.
 async fn keep_names(
   context: &Context,
   language: Language,
   conversion: &Converted,
   corrections: &[Correction],
-) {
+) -> Result<(), Unfilled> {
   for correction in corrections {
-    let Some((spelling, read)) = kept_name(conversion, language, correction) else {
+    let Some((spelling, read)) = kept_name(conversion, language, correction)? else {
       continue;
     };
 
     let kept = match voices::keep_reading(&context.db, spelling, language, read, crate::now_ms()).await {
       Ok(true) => Ok(()),
       Ok(false) => mend_refused(context, language, spelling, read).await,
-      Err(why) => Err(why.to_string()),
+      Err(why) => Err(NotKept::Store(why.to_string())),
     };
 
-    if let Err(why) = kept {
-      eprintln!("voice: the reading of {spelling} was not kept: {why}");
+    match kept {
+      Ok(()) => {}
+      Err(NotKept::Store(why)) => eprintln!("voice: the reading of {spelling} was not kept: {why}"),
+      Err(NotKept::Unfilled(why)) => return Err(why),
     }
   }
+
+  Ok(())
+}
+
+// Why a reading was not kept in the table.
+enum NotKept {
+  Store(String),
+  Unfilled(Unfilled),
 }
 
 // The spelling a corrected word is written with, and the reading answered for it: each with whatever Korean stands on
@@ -755,20 +835,22 @@ async fn mend_refused(
   language: Language,
   written: &str,
   said: &str,
-) -> Result<(), String> {
-  let held = voices::said_name(&context.db, written).await.map_err(|why| why.to_string())?;
+) -> Result<(), NotKept> {
+  let held = voices::said_name(&context.db, written)
+    .await
+    .map_err(|why| NotKept::Store(why.to_string()))?;
   let Some((spelling, refused)) = held.and_then(|row| reading_of(row, language)) else {
     return Ok(());
   };
 
-  if found_in_reading(&spelling, &refused, language).is_none() {
+  if found_in_reading(&spelling, &refused, language).map_err(NotKept::Unfilled)?.is_none() {
     return Ok(());
   }
 
   voices::mend_reading(&context.db, &spelling, language, &refused, said, crate::now_ms())
     .await
     .map(|_| ())
-    .map_err(|why| why.to_string())
+    .map_err(|why| NotKept::Store(why.to_string()))
 }
 
 // A slot asked under the synthesis's owner and a key drawn for it, for the line's asker, let in within the `pacing`'s
@@ -1020,20 +1102,10 @@ pub mod testing {
   /// The line an answer the review wrote for `conversion` gives: its corrections read, put in place, and held to the
   /// rule a reading stands to and to the check, or why the answer does not stand.
   pub fn mends(answer: &str, conversion: &Converted, language: Language) -> Result<String, String> {
-    let answer = read_answer(answer).map_err(|why| match why {
-      Refusal::Unread(why) => why,
-      Refusal::Unconverted(found) => found.to_string(),
-    })?;
+    let answer = read_answer(answer).map_err(Refusal::told)?;
+    let words = mended(conversion, &answer.corrections, language).map_err(Refusal::told)?;
 
-    let words = mended(conversion, &answer.corrections, language).map_err(|why| match why {
-      Refusal::Unread(why) => why,
-      Refusal::Unconverted(found) => found.to_string(),
-    })?;
-
-    speakable(&words, language).map(|()| words).map_err(|why| match why {
-      Refusal::Unread(why) => why,
-      Refusal::Unconverted(found) => found.to_string(),
-    })
+    speakable(&words, language).map(|()| words).map_err(Refusal::told)
   }
 
   /// The names a correction set is written into the table for: each spelling and the reading kept for it.
@@ -1041,11 +1113,15 @@ pub mod testing {
     conversion: &Converted,
     language: Language,
     corrections: &[Correction],
-  ) -> Vec<(String, String)> {
-    corrections
-      .iter()
-      .filter_map(|correction| kept_name(conversion, language, correction))
-      .map(|(spelling, read)| (spelling.to_owned(), read.to_owned()))
-      .collect()
+  ) -> Result<Vec<(String, String)>, Unfilled> {
+    let mut names = vec![];
+
+    for correction in corrections {
+      if let Some((spelling, read)) = kept_name(conversion, language, correction)? {
+        names.push((spelling.to_owned(), read.to_owned()));
+      }
+    }
+
+    Ok(names)
   }
 }

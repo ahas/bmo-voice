@@ -21,19 +21,23 @@ const SETTLED: [(&str, &str); 9] = [
   ("21일", "이십일일"),
 ];
 
+fn said_as(written: &str) -> String {
+  say_figures(written).expect("the figure templates fill")
+}
+
 #[test]
 fn the_month_and_day_readings_hold_their_neighbours() {
   for (written, said) in SETTLED {
-    assert_eq!(say_figures(written), said, "{written}");
+    assert_eq!(said_as(written), said, "{written}");
   }
 }
 
 #[test]
 fn a_month_followed_by_a_day_is_two_words_across_a_space() {
-  assert_eq!(say_figures("11월 5일"), "십일월 오일");
-  assert_eq!(say_figures("10월 1일부터 11월 11일까지"), "시월 일일부터 십일월 십일일까지");
-  assert_eq!(say_figures("12월 12일과 1월 21일"), "십이월 십이일과 일월 이십일일");
-  assert_eq!(say_figures("2026-11-05"), "이천이십육년 십일월 오일");
+  assert_eq!(said_as("11월 5일"), "십일월 오일");
+  assert_eq!(said_as("10월 1일부터 11월 11일까지"), "시월 일일부터 십일월 십일일까지");
+  assert_eq!(said_as("12월 12일과 1월 21일"), "십이월 십이일과 일월 이십일일");
+  assert_eq!(said_as("2026-11-05"), "이천이십육년 십일월 오일");
 }
 
 #[test]
@@ -59,7 +63,7 @@ fn the_ledger_settles_the_reading_the_rule_gives() {
       .unwrap_or_else(|| panic!("the name table does not seed {written}"));
 
     assert_eq!(row.ko, said, "{written}");
-    assert_eq!(row.ko, say_figures(written), "the ledger and the reading rule agree on {written}");
+    assert_eq!(row.ko, said_as(written), "the ledger and the reading rule agree on {written}");
     assert!(row.en.is_empty(), "{written} is left as written in English");
   }
 }
@@ -77,6 +81,6 @@ fn a_briefing_line_keeps_every_word_the_reading_does_not_touch() {
   assert!(line.chars().count() > 200, "a briefing-length line");
 
   // Nothing outside the date is touched: the same words stand where they stood, none added, dropped or moved.
-  assert_eq!(say_figures(&line), format!("{before}십일월 오일{after}"));
+  assert_eq!(said_as(&line), format!("{before}십일월 오일{after}"));
   assert_eq!(spoken_script(&line), line, "the written line reaches the derivation whole");
 }

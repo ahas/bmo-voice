@@ -7,6 +7,7 @@ use super::dropped::{Dropped, dropped};
 use super::numbers::{Misread, misread};
 use super::reading::Language;
 use super::spoken::holds_korean;
+use super::words::Unfilled;
 
 /// The marks an address, a path, code or markup is written with, which no spoken word holds.
 const MARKS: &[char] = &[
@@ -119,8 +120,8 @@ impl std::fmt::Display for Finding {
 
 /// The first thing the check finds in `spoken`, the spoken words of the written words `written`: a word left
 /// unconverted first, then a number they do not say, then a word they leave out or move; none where the line can be
-/// said as it stands.
-pub fn found(written: &str, spoken: &str, language: Language) -> Option<Finding> {
+/// said as it stands. A template the check names a reading with that does not fill is an error, which is no finding.
+pub fn found(written: &str, spoken: &str, language: Language) -> Result<Option<Finding>, Unfilled> {
   found_agreed(written, spoken, language, &[])
 }
 
@@ -131,15 +132,24 @@ pub fn found_agreed(
   spoken: &str,
   language: Language,
   agreed: &[(String, String)],
-) -> Option<Finding> {
-  found_in_reading(written, spoken, language)
-    .or_else(|| dropped(written, spoken, language, agreed).map(Finding::Dropped))
+) -> Result<Option<Finding>, Unfilled> {
+  if let Some(found) = found_in_reading(written, spoken, language)? {
+    return Ok(Some(found));
+  }
+
+  Ok(dropped(written, spoken, language, agreed).map(Finding::Dropped))
 }
 
 /// What the check finds in a name's reading as the spoken words of its spelling: a word left unconverted, then a
 /// number it does not say. A reading may say the letters of its spelling otherwise, so no word is looked for.
-pub fn found_in_reading(spelling: &str, said: &str, language: Language) -> Option<Finding> {
-  unconverted(said, language)
-    .map(Finding::Unconverted)
-    .or_else(|| misread(spelling, said, language).map(Finding::Misread))
+pub fn found_in_reading(
+  spelling: &str,
+  said: &str,
+  language: Language,
+) -> Result<Option<Finding>, Unfilled> {
+  if let Some(found) = unconverted(said, language) {
+    return Ok(Some(Finding::Unconverted(found)));
+  }
+
+  Ok(misread(spelling, said, language)?.map(Finding::Misread))
 }

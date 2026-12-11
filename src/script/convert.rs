@@ -13,6 +13,7 @@ use super::figures::{Settled, is_figure_mark, said_word};
 use super::reading::{Found, Language, VoiceName, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
+use super::words::Unfilled;
 
 /// Which of the conversion's rules said a word of the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,13 +219,13 @@ fn reason(
   held: &[&Found],
   agreed: &BTreeMap<String, Reading>,
   language: Language,
-) -> Option<Reason> {
+) -> Result<Option<Reason>, Unfilled> {
   for found in held {
     match agreed.get(found.spelling) {
-      Some(Reading::Several) => return Some(Reason::Several),
-      Some(Reading::None) => return Some(Reason::NoReading),
-      Some(Reading::One(said)) if found_in_reading(found.spelling, said, language).is_some() => {
-        return Some(Reason::Refused);
+      Some(Reading::Several) => return Ok(Some(Reason::Several)),
+      Some(Reading::None) => return Ok(Some(Reason::NoReading)),
+      Some(Reading::One(said)) if found_in_reading(found.spelling, said, language)?.is_some() => {
+        return Ok(Some(Reason::Refused));
       }
       _ => {}
     }
@@ -233,7 +234,7 @@ fn reason(
   let written = js::text(&characters[word.start..word.end]);
 
   if held.is_empty() {
-    return unconverted(&written, language).map(|_| {
+    return Ok(unconverted(&written, language).map(|_| {
       // A word of figures the line's language does not say for itself is the review's, and a mark a figure is written
       // with is no mark of an address, a path or code: an English line's figures reach here, where its rules do not
       // run, and so does a Korean word whose figure the rules would not settle
@@ -243,13 +244,13 @@ fn reason(
       } else {
         Reason::Mark
       }
-    });
+    }));
   }
 
   let stops = unsaid(characters, word, held, language);
 
   if stops.is_empty() {
-    return None;
+    return Ok(None);
   }
 
   // A mark of an address, a path, code or markup first, since that is said for what it names and never letter by
@@ -258,14 +259,15 @@ fn reason(
   let address = stops.iter().any(|character| is_mark(*character));
   let letters = stops.iter().any(|character| character.is_alphabetic());
 
-  Some(if address || !letters { Reason::Mark } else { Reason::Partial })
+  Ok(Some(if address || !letters { Reason::Mark } else { Reason::Partial }))
 }
 
 /// A line's written words with every reading the table agrees put in where it says a whole word, the particle after
 /// each name fitted to the reading it now stands on, and every word the code cannot say whole left as the line wrote
 /// it (`docs/voice-plan.md`, 「The mechanical conversion」). A word that is left is left whole and named once: no
-/// reading is ever written into part of a word, and nothing left is echoed with a part of itself.
-pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Converted {
+/// reading is ever written into part of a word, and nothing left is echoed with a part of itself. A template a
+/// figure's reading is filled into that does not fill is an error, and no line is converted.
+pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Converted, Unfilled> {
   let agreed = readings(names, language);
   let characters = js::chars(line);
   let found = places(line, agreed.keys().map(String::as_str));
@@ -289,7 +291,7 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Converted
     // Where the table has no row for a word, the figure rules say it: a Korean line's, since an English line's
     // figures are read in English by the review.
     if held.is_empty() && language == Language::Ko {
-      let said = said_word(&written, &previous, &js::text(&characters[word.end..]));
+      let said = said_word(&written, &previous, &js::text(&characters[word.end..]))?;
 
       match said {
         Settled::Said(said) => {
@@ -320,7 +322,7 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Converted
 
     previous = written;
 
-    match reason(&characters, &word, &held, &agreed, language) {
+    match reason(&characters, &word, &held, &agreed, language)? {
       None => said(&characters, &word, &held, &agreed, &mut changed, &mut out),
       Some(reason) => {
         let written = js::text(&characters[word.start..word.end]);
@@ -333,11 +335,11 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Converted
 
   out.extend(characters[at..].iter());
 
-  Converted {
+  Ok(Converted {
     line: out,
     changed,
     left,
-  }
+  })
 }
 
 // One word the conversion says whole: every reading put in its place, the particle written onto a name fitted to the

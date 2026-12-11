@@ -13,7 +13,7 @@ use regex::Regex;
 
 use super::reading::is_identifier;
 use super::spoken::{HANGUL, carried, fitted_particle, is_syllable, standing_particle};
-use super::words::{FigureWords, VOICE_SCRIPT, fill};
+use super::words::{FigureWords, Unfilled, VOICE_SCRIPT, fill};
 
 fn words() -> &'static FigureWords {
   &VOICE_SCRIPT.figures
@@ -307,14 +307,16 @@ struct Piece {
   length: usize,
 }
 
-// Where in its run a piece is read, and what follows the run.
+// Where in its run a piece is read, what follows the run, and the words whose templates a piece is filled into.
 struct RunPlace<'a> {
   run: &'a [char],
   at: usize,
   after: &'a str,
+  templates: &'a FigureWords,
 }
 
-type PieceReader = fn(&[char], &RunPlace) -> Option<Piece>;
+// A piece read, none where the run holds no such piece there, or the template its words are filled into failing.
+type PieceReader = fn(&[char], &RunPlace) -> Result<Option<Piece>, Unfilled>;
 
 fn is_figure(rest: &[char], at: usize) -> bool {
   rest.get(at).is_some_and(char::is_ascii_digit)
@@ -372,27 +374,31 @@ fn decimals_end(rest: &[char], at: usize) -> usize {
   end
 }
 
-fn sign(rest: &[char], place: &RunPlace) -> Option<Piece> {
-  let mark = *rest.first()?;
+fn sign(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
+  let Some(&mark) = rest.first() else {
+    return Ok(None);
+  };
 
   if !matches!(mark, '-' | '\u{2212}' | '+') || !is_figure(rest, 1) || place.at > 0 {
-    return None;
+    return Ok(None);
   }
 
   let word = if mark == '+' { &words().plus } else { &words().minus };
 
-  Some(Piece {
+  Ok(Some(Piece {
     said: format!("{word} "),
     length: 1,
-  })
+  }))
 }
 
 // A date, year first, its parts apart by one mark.
-fn date(rest: &[char], _: &RunPlace) -> Option<Piece> {
-  let mark = *rest.get(4)?;
+fn date(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
+  let Some(&mark) = rest.get(4) else {
+    return Ok(None);
+  };
 
   if figures_at(rest, 0) != 4 || !matches!(mark, '-' | '.' | '/') {
-    return None;
+    return Ok(None);
   }
 
   let month_length = figures_at(rest, 5);
@@ -403,43 +409,45 @@ fn date(rest: &[char], _: &RunPlace) -> Option<Piece> {
     || rest.get(5 + month_length) != Some(&mark)
     || !(1..=2).contains(&day_length)
   {
-    return None;
+    return Ok(None);
   }
 
   let (mm, dd) = (text(rest, 5, 5 + month_length), text(rest, day_at, day_at + day_length));
-  let (month_number, day_number) = (mm.parse::<u64>().ok()?, dd.parse::<u64>().ok()?);
+  let (Ok(month_number), Ok(day_number)) = (mm.parse::<u64>(), dd.parse::<u64>()) else {
+    return Ok(None);
+  };
 
   if !(1..=12).contains(&month_number) || !(1..=31).contains(&day_number) {
-    return None;
+    return Ok(None);
   }
 
   let said = fill(
-    &words().date,
+    &place.templates.date,
     &[
       ("year", &sino_korean(&text(rest, 0, 4))),
       ("month", &month(&trimmed(&mm))),
       ("day", &sino_korean(&trimmed(&dd))),
     ],
-  );
+  )?;
 
-  Some(Piece {
+  Ok(Some(Piece {
     said,
     length: day_at + day_length,
-  })
+  }))
 }
 
 // A clock time: the hour as an hour is read, minutes and seconds in Sino-Korean.
-fn clock(rest: &[char], _: &RunPlace) -> Option<Piece> {
+fn clock(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
   let hour_length = figures_at(rest, 0);
 
   if !(1..=2).contains(&hour_length) || rest.get(hour_length) != Some(&':') {
-    return None;
+    return Ok(None);
   }
 
   let minutes_at = hour_length + 1;
 
   if !is_figure(rest, minutes_at) || !is_figure(rest, minutes_at + 1) {
-    return None;
+    return Ok(None);
   }
 
   let after_minutes = minutes_at + 2;
@@ -450,7 +458,7 @@ fn clock(rest: &[char], _: &RunPlace) -> Option<Piece> {
     && closes(after_minutes + 3);
 
   if !with_seconds && !closes(after_minutes) {
-    return None;
+    return Ok(None);
   }
 
   let hh = text(rest, 0, hour_length);
@@ -463,94 +471,97 @@ fn clock(rest: &[char], _: &RunPlace) -> Option<Piece> {
   let [hours, minutes, seconds] = [&hh, &mm, &ss].map(|part| part.parse::<u64>().unwrap_or(0));
 
   if hours > 24 || minutes > 59 || seconds > 59 {
-    return None;
+    return Ok(None);
   }
 
-  let figures = words();
-  let mut said = vec![fill(&figures.hours, &[("hours", &hour(&hh))])];
+  let figures = place.templates;
+  let mut said = vec![fill(&figures.hours, &[("hours", &hour(&hh))])?];
 
   if minutes > 0 {
-    said.push(fill(&figures.minutes, &[("minutes", &sino_korean(&trimmed(&mm)))]));
+    said.push(fill(&figures.minutes, &[("minutes", &sino_korean(&trimmed(&mm)))])?);
   }
 
   if seconds > 0 {
-    said.push(fill(&figures.seconds, &[("seconds", &sino_korean(&trimmed(&ss)))]));
+    said.push(fill(&figures.seconds, &[("seconds", &sino_korean(&trimmed(&ss)))])?);
   }
 
-  Some(Piece {
+  Ok(Some(Piece {
     said: said.join(" "),
     length: if with_seconds { after_minutes + 3 } else { after_minutes },
-  })
+  }))
 }
 
 // Two figures a colon apart that make no time.
-fn ratio(rest: &[char], _: &RunPlace) -> Option<Piece> {
+fn ratio(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
   let left = figures_at(rest, 0);
   let right = figures_at(rest, left + 1);
 
   if left == 0 || rest.get(left) != Some(&':') || right == 0 {
-    return None;
+    return Ok(None);
   }
 
   let said = fill(
-    &words().ratio,
+    &place.templates.ratio,
     &[
       ("left", &sino_korean(&text(rest, 0, left))),
       ("right", &sino_korean(&text(rest, left + 1, left + 1 + right))),
     ],
-  );
+  )?;
 
-  Some(Piece {
+  Ok(Some(Piece {
     said,
     length: left + 1 + right,
-  })
+  }))
 }
 
 // An item number with its counter word, unless it is written with one already.
-fn item(rest: &[char], place: &RunPlace) -> Option<Piece> {
+fn item(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
   let figures = figures_at(rest, 1);
 
   if rest.first() != Some(&'#') || figures == 0 {
-    return None;
+    return Ok(None);
   }
 
   let word = &words().item;
   let length = 1 + figures;
   let written = place.at + length == place.run.len() && place.after.starts_with(word.as_str());
 
-  Some(Piece {
+  Ok(Some(Piece {
     said: format!("{}{}", broken(&text(rest, 1, length), sino_korean), if written { "" } else { word }),
     length,
-  })
+  }))
 }
 
-fn fraction(rest: &[char], _: &RunPlace) -> Option<Piece> {
+fn fraction(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
   let top = figures_at(rest, 0);
   let bottom = figures_at(rest, top + 1);
   let end = top + 1 + bottom;
 
   if top == 0 || rest.get(top) != Some(&'/') || bottom == 0 || rest.get(end) == Some(&'/') {
-    return None;
+    return Ok(None);
   }
 
   let said = fill(
-    &words().fraction,
+    &place.templates.fraction,
     &[
       ("top", &sino_korean(&text(rest, 0, top))),
       ("bottom", &sino_korean(&text(rest, top + 1, end))),
     ],
-  );
+  )?;
 
-  Some(Piece { said, length: end })
+  Ok(Some(Piece { said, length: end }))
 }
 
-fn currency(rest: &[char], _: &RunPlace) -> Option<Piece> {
-  let template = match rest.first()? {
-    '$' => &words().dollars,
-    '\u{20A9}' => &words().won,
-    _ => return None,
+fn currency(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
+  let template = match rest.first() {
+    Some('$') => &place.templates.dollars,
+    Some('\u{20A9}') => &place.templates.won,
+    _ => return Ok(None),
   };
-  let amount_end = 1 + whole_length(&rest[1..])?;
+  let Some(whole) = whole_length(&rest[1..]) else {
+    return Ok(None);
+  };
+  let amount_end = 1 + whole;
   let decimals_end = if rest.get(amount_end) == Some(&'.') && is_figure(rest, amount_end + 1) {
     amount_end + 1 + figures_at(rest, amount_end + 1)
   } else {
@@ -563,25 +574,28 @@ fn currency(rest: &[char], _: &RunPlace) -> Option<Piece> {
     dotted_reading(&figures, &text(rest, amount_end, decimals_end))
   };
 
-  Some(Piece {
-    said: fill(template, &[("amount", &amount)]),
+  Ok(Some(Piece {
+    said: fill(template, &[("amount", &amount)])?,
     length: decimals_end,
-  })
+  }))
 }
 
 // A decimal, or a version of three parts or more.
-fn decimal(rest: &[char], _: &RunPlace) -> Option<Piece> {
+fn decimal(rest: &[char], _: &RunPlace) -> Result<Option<Piece>, Unfilled> {
   let opens_decimals = |end: usize| rest.get(end) == Some(&'.') && is_figure(rest, end + 1);
-  let head_end = grouped_ends(rest)
+  let Some(head_end) = grouped_ends(rest)
     .into_iter()
     .find(|&end| opens_decimals(end))
-    .or_else(|| Some(figures_at(rest, 0)).filter(|&length| length > 0 && opens_decimals(length)))?;
+    .or_else(|| Some(figures_at(rest, 0)).filter(|&length| length > 0 && opens_decimals(length)))
+  else {
+    return Ok(None);
+  };
   let end = decimals_end(rest, head_end);
 
-  Some(Piece {
+  Ok(Some(Piece {
     said: dotted_reading(&text(rest, 0, head_end).replace(',', ""), &text(rest, head_end, end)),
     length: end,
-  })
+  }))
 }
 
 // What stays of a run after a figure that is the last one of it, or of a range closing it.
@@ -604,37 +618,41 @@ fn only_range_after(rest: &[char]) -> bool {
 }
 
 // A whole number, counted the way the counter after the run asks where it is the run's last.
-fn whole(rest: &[char], place: &RunPlace) -> Option<Piece> {
-  let length = whole_length(rest)?;
+fn whole(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
+  let Some(length) = whole_length(rest) else {
+    return Ok(None);
+  };
   let figures = text(rest, 0, length).replace(',', "");
   let last = only_range_after(&place.run[place.at + length..]);
   let reading = last.then(|| counter_reading(place.after)).flatten().unwrap_or(sino_korean);
 
-  Some(Piece {
+  Ok(Some(Piece {
     said: broken(&figures, reading),
     length,
-  })
+  }))
 }
 
 // A tilde between two figures is a range.
-fn range(rest: &[char], place: &RunPlace) -> Option<Piece> {
+fn range(rest: &[char], place: &RunPlace) -> Result<Option<Piece>, Unfilled> {
   let between = matches!(rest.first(), Some('~' | '\u{223C}')) && is_figure(rest, 1) && place.at > 0;
 
-  between.then(|| Piece {
+  Ok(between.then(|| Piece {
     said: format!("{} ", words().range),
     length: 1,
-  })
+  }))
 }
 
 // Any other mark: one the reading table gives a word for. A mark it gives none for is left unsaid, and the run that
 // holds it cannot be said whole.
-fn mark(rest: &[char], _: &RunPlace) -> Option<Piece> {
-  let mark = rest.first()?;
+fn mark(rest: &[char], _: &RunPlace) -> Result<Option<Piece>, Unfilled> {
+  let Some(mark) = rest.first() else {
+    return Ok(None);
+  };
 
-  words().symbols.get(&mark.to_string()).map(|word| Piece {
+  Ok(words().symbols.get(&mark.to_string()).map(|word| Piece {
     said: word.clone(),
     length: 1,
-  })
+  }))
 }
 
 // The pieces a run is read out of, tried in this order at each place in it.
@@ -655,13 +673,14 @@ pub enum Settled {
 /// A word of a Korean line said by the figure rules: its run of figures and the marks they are written with said as
 /// the rules read it, whatever stands on it in the line's own letters kept as written, and a particle written onto it
 /// fitted to the reading. None of the word is written where its reading is not settled by the shape of it, or where a
-/// part of it would be left unsaid (`docs/voice-plan.md`, 「How figures are said」).
+/// part of it would be left unsaid (`docs/voice-plan.md`, 「How figures are said」). A template its reading is filled
+/// into that does not fill is an error, which is no word left unsaid.
 ///
 /// `before` is the word that stands before this one with nothing but spaces between them, empty where none does, and
 /// `after` the words that follow it.
-pub fn said_word(word: &str, before: &str, after: &str) -> Settled {
+pub fn said_word(word: &str, before: &str, after: &str) -> Result<Settled, Unfilled> {
   let Some((lead, run, tail)) = figures_of(word) else {
-    return Settled::Unsayable;
+    return Ok(Settled::Unsayable);
   };
 
   let counted = format!("{tail}{after}");
@@ -672,12 +691,12 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Settled {
   let said = match said_identifier(&run) {
     Some(four) => four,
     None if is_roman(word) || (beside_a_name(before, after) && counter_reading(&counted).is_none()) => {
-      return Settled::Unsayable;
+      return Ok(Settled::Unsayable);
     }
-    None if !decided(&run, &counted) => return Settled::Several,
-    None => match read_run(&run.chars().collect::<Vec<_>>(), &counted) {
+    None if !decided(&run, &counted) => return Ok(Settled::Several),
+    None => match read_run(&run.chars().collect::<Vec<_>>(), &counted)? {
       Some(said) => said,
-      None => return Settled::Unsayable,
+      None => return Ok(Settled::Unsayable),
     },
   };
 
@@ -686,7 +705,7 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Settled {
     format!("{}{}", fitted_particle(&said, particle), &tail[particle.len()..])
   });
 
-  Settled::Said(format!("{lead}{said}{rest}"))
+  Ok(Settled::Said(format!("{lead}{said}{rest}")))
 }
 
 // Where a word's figures stand: what leads them, the run of figures with the marks they are written with, and what
@@ -748,25 +767,47 @@ pub(super) fn is_figure_mark(character: char) -> bool {
 
 /// A run of figures and the marks they are written with, said the way these rules read it before `after`: the whole
 /// of the run, or the run as written where a mark in it is left unsaid, which is how the check names a reading.
-pub(crate) fn said_run(run: &str, after: &str) -> String {
-  read_run(&run.chars().collect::<Vec<_>>(), after).unwrap_or_else(|| run.to_owned())
+pub(crate) fn said_run(run: &str, after: &str) -> Result<String, Unfilled> {
+  Ok(read_run(&run.chars().collect::<Vec<_>>(), after)?.unwrap_or_else(|| run.to_owned()))
 }
 
 // One run of figures and the marks they are written with, said, given what follows the run. None where a piece of it
-// has no word: the rules never echo a mark they cannot say.
-fn read_run(run: &[char], after: &str) -> Option<String> {
+// has no word: the rules never echo a mark they cannot say. A template a piece is filled into that does not fill is an
+// error, which is no piece left unsaid.
+fn read_run(run: &[char], after: &str) -> Result<Option<String>, Unfilled> {
+  read_run_in(words(), run, after)
+}
+
+fn read_run_in(templates: &FigureWords, run: &[char], after: &str) -> Result<Option<String>, Unfilled> {
   let mut out = String::new();
   let mut at = 0;
 
   while at < run.len() {
-    let place = RunPlace { run, at, after };
-    let piece = PIECES.iter().find_map(|reader| reader(&run[at..], &place))?;
+    let place = RunPlace {
+      run,
+      at,
+      after,
+      templates,
+    };
+    let mut read = None;
+
+    for reader in PIECES {
+      read = reader(&run[at..], &place)?;
+
+      if read.is_some() {
+        break;
+      }
+    }
+
+    let Some(piece) = read else {
+      return Ok(None);
+    };
 
     out.push_str(&piece.said);
     at += piece.length;
   }
 
-  Some(out)
+  Ok(Some(out))
 }
 
 // A run of the stretch that is neither Hangul nor white space nor a title's particle — the same cut the
@@ -785,7 +826,7 @@ fn spaces_only(text: &str) -> bool {
 }
 
 // A piece of the stretch outside code, with every figure standing on its own said.
-fn say_figures_in(text: &str) -> String {
+fn say_figures_in(text: &str) -> Result<String, Unfilled> {
   let runs = RUN.find_iter(text).collect::<Vec<_>>();
   let mut out = String::new();
   let mut from = 0;
@@ -813,7 +854,7 @@ fn say_figures_in(text: &str) -> String {
       continue;
     }
 
-    let Some(said) = read_run(&run.as_str().chars().collect::<Vec<_>>(), after) else {
+    let Some(said) = read_run(&run.as_str().chars().collect::<Vec<_>>(), after)? else {
       continue;
     };
 
@@ -828,21 +869,33 @@ fn say_figures_in(text: &str) -> String {
   }
 
   out.push_str(&text[from..]);
-  out
+  Ok(out)
 }
 
 /// A Korean stretch with every figure that stands on its own said the way it is read, and every other
 /// character as written. Code is left whole for the gate, which reads it for what it names.
-pub fn say_figures(text: &str) -> String {
+pub fn say_figures(text: &str) -> Result<String, Unfilled> {
   let mut out = String::new();
   let mut from = 0;
 
   for code in CODE.find_iter(text) {
-    out.push_str(&say_figures_in(&text[from..code.start()]));
+    out.push_str(&say_figures_in(&text[from..code.start()])?);
     out.push_str(code.as_str());
     from = code.end();
   }
 
-  out.push_str(&say_figures_in(&text[from..]));
-  out
+  out.push_str(&say_figures_in(&text[from..])?);
+  Ok(out)
+}
+
+#[doc(hidden)]
+pub mod testing {
+  //! A run read with templates the test gives, for the tests.
+
+  use super::*;
+
+  /// A run read as `read_run` does, its pieces filled into the templates of `templates`.
+  pub fn read_run_in(templates: &FigureWords, run: &str, after: &str) -> Result<Option<String>, Unfilled> {
+    super::read_run_in(templates, &run.chars().collect::<Vec<_>>(), after)
+  }
 }

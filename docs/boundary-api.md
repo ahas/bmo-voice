@@ -371,6 +371,9 @@ server any other way.
   said. A name table that will not answer is a try that failed and is asked again, as every other wait is. Where a line
   stands with no conversion kept, one an earlier process left among them, its speaking runs the conversion then, and
   what it gave is kept as the line's record and handed on as the words the next stage works on.
+- **A template of `data/<language>/voice-script.yaml` that does not fill fails the line, naming the template and the
+  file,** where the line is taken in (answered 500 `failed`) and where its derivation runs (the synthesis fails at
+  once, with no try asked again); it is never read as a word that is no figure.
 - **What each stage gave is kept with the synthesis's row** (`docs/store.md`, `voice_syntheses`): the converted line,
   what the conversion changed and what it left, what the review answered for a left word, what the check last refused,
   and which stage's words the voice says. It is the engine's own record and none of it is answered to a caller.
