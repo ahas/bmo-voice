@@ -94,6 +94,7 @@ A studio for checking the provided source material and recording the line spans 
 ## Media and downloads
 
 - **A video plays only after a finished download,** its size and SHA-256 recorded. An unfinished file does not play.
+- **A file's download status,** where the download records hold no entry for it, is `queued`, and its bytes received are 0.
 - **Full collection:** every file under the source tree is collected recursively, with the subtitles its player
   points at.
 - **HTML sizes:** a remote server may inject code into HTML, so list size and response size are told apart.
@@ -123,8 +124,8 @@ A studio for checking the provided source material and recording the line spans 
 
 ## Emotion and delivery
 
-- **Defaults:** the data's default emotion and default delivery, for new lines, automatic imports and empty values;
-  a value already entered is kept.
+- **Defaults:** the emotion and delivery of a line that names none are the data's default emotion and default
+  delivery, for new lines, automatic imports and empty values; a value already entered is kept.
 - **Menus:** emotion, delivery, non-verbal sounds, background music and overlap with another speaker are chosen from
   menus; free-text values already recorded stay among the choices, so saving does not lose them.
 

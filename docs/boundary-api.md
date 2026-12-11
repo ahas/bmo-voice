@@ -82,7 +82,7 @@ asking `Accept: application/json`.
 
 - **A voice:** `name` (its key), `language` (the language data's code for the language it speaks),
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
-  folder that names none), `served` (true where that engine is the one the voice speaks, the policy's `engine`),
+  folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is the one the voice speaks, the policy's `engine`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
 - **The cursor is the last voice's `name`.** A name no voice holds is answered 404 `not-found`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
@@ -103,7 +103,8 @@ asking `Accept: application/json`.
   `durationMs` (null until done) and `createdAt`.
 - **A synthesis is answered at once;** the speaking runs apart on the voice server of the card the arbiter's
   master grants it (「The voice servers and the card」), and the caller reads the member again until its
-  state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages.
+  state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages; a sound whose length cannot be read fails
+  the synthesis, naming its file.
 
 ### Its states
 
@@ -595,6 +596,9 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
 - **The master is the truth at start.** Before any line of the new process asks, every demand the ledger holds
   is given back, and so is every demand the master holds whose work key is `voice:synthesis:<synthesisId>`, since
   no line of the new process holds one yet: what a process left behind, in the ledger or not.
+- **A node's answer to a line names the sound's `seconds`;** one that names none fails the synthesis. The node's other
+  measurements, the voice's load time, the speaking time, the load's parts and the checkpoint, are carried as absent
+  where its answer names none.
 - **A node out of reach is never quietly replaced by this machine's card:** the synthesis fails, naming the node
   and what it met.
 - **A line on its node is followed by its stage.** The voice server writes where each line it holds stands, beside

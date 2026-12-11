@@ -642,12 +642,12 @@ async fn ask_after(
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spoken {
   pub seconds: f64,
-  pub load_seconds: f64,
-  pub speak_seconds: f64,
-  /// What the load and the line's first capture took part by part, in the node's own words; empty where it says
-  /// none.
-  pub load_parts: String,
-  pub checkpoint: String,
+  /// What the node measured besides `seconds`; none where its answer does not carry it.
+  pub load_seconds: Option<f64>,
+  pub speak_seconds: Option<f64>,
+  /// What the load and the line's first capture took part by part, in the node's own words.
+  pub load_parts: Option<String>,
+  pub checkpoint: Option<String>,
 }
 
 // One call on a node, ended there however its speaking ends: where it is let go of before its asker ended, dropped by
@@ -761,16 +761,34 @@ async fn carried(
     ));
   }
 
-  Ok((
-    wav,
-    Spoken {
-      seconds: asked.seconds.unwrap_or_default(),
-      load_seconds: asked.load_seconds.unwrap_or_default(),
-      speak_seconds: asked.speak_seconds.unwrap_or_default(),
-      load_parts: asked.load_parts.clone().unwrap_or_default(),
-      checkpoint: asked.checkpoint.clone().unwrap_or_default(),
-    },
-  ))
+  Ok((wav, spoken_from(asked)?))
+}
+
+fn spoken_from(asked: &Asked) -> Result<Spoken, NodeError> {
+  let seconds = asked.seconds.ok_or_else(|| {
+    NodeError::new(
+      Failure::BadAnswer,
+      asked.status,
+      Some("the answer names no `seconds` the sound runs".to_owned()),
+    )
+  })?;
+
+  Ok(Spoken {
+    seconds,
+    load_seconds: asked.load_seconds,
+    speak_seconds: asked.speak_seconds,
+    load_parts: asked.load_parts.clone(),
+    checkpoint: asked.checkpoint.clone(),
+  })
+}
+
+/// What a node's answer to a line says of its speaking: refused where it names no `seconds`.
+pub fn spoken_of(answer: &str) -> Result<Spoken, NodeError> {
+  let asked = serde_json::from_str::<Asked>(answer).map_err(|why| {
+    NodeError::new(Failure::BadAnswer, None, Some(format!("the answer does not read: {why}")))
+  })?;
+
+  spoken_from(&asked)
 }
 
 /// What a node's server says of itself: the checkpoint it holds loaded, whether it is speaking this moment,

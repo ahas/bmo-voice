@@ -221,7 +221,10 @@ impl Records {
       }
 
       let mut next = review.clone();
-      let version = review["version"].as_i64().unwrap_or(0) + 1;
+      let version = review["version"]
+        .as_i64()
+        .ok_or_else(|| store(format!("review {id} keeps no whole-number `version`")))?
+        + 1;
 
       next["version"] = json!(version);
       sqlx::query("INSERT INTO reviews VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,body=excluded.body,updated_at=excluded.updated_at")

@@ -129,13 +129,18 @@ pub async fn encode(wav: &Path, out: &Path, settings: &Settings) -> Result<(), S
   answered(call_entry(settings, "voice/encoder", json!({ "from_wav": wav, "out": out })).await)
 }
 
-// An answer's text, a piece a line.
-fn said(answer: &Value) -> Vec<String> {
+// An answer's text, a piece a line; a piece that carries no text is refused, naming it.
+fn said(answer: &Value) -> Result<Vec<String>, String> {
   answer["content"]
     .as_array()
     .into_iter()
     .flatten()
-    .map(|piece| piece["text"].as_str().map_or_else(|| piece.to_string(), str::to_owned))
+    .map(|piece| {
+      piece["text"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("a piece of the entry's answer carries no `text`: {piece}"))
+    })
     .collect()
 }
 
@@ -147,7 +152,17 @@ fn answered(called: Result<Value, String>) -> Result<(), String> {
     return Ok(());
   }
 
-  Err(said(&answer).join("\n").trim_start_matches("ERROR: ").to_owned())
+  Err(said(&answer)?.join("\n").trim_start_matches("ERROR: ").to_owned())
+}
+
+/// How long the Ogg/Opus sound at `path` runs, or why its file does not say.
+pub async fn sound_seconds(path: &Path) -> Result<f64, String> {
+  let bytes = tokio::fs::read(path)
+    .await
+    .map_err(|why| format!("{} cannot be read for its length: {why}", path.display()))?;
+
+  ogg_opus_seconds(&bytes)
+    .ok_or_else(|| format!("{} is no Ogg/Opus sound whose length reads", path.display()))
 }
 
 /// How long an Ogg/Opus sound runs, its pages read by the ogg crate: the last packet's granule position counts 48 kHz
@@ -180,7 +195,7 @@ pub async fn transcribe(language: &str, files: &[String], settings: &Settings) -
     call_entry(settings, "voice/transcriber", json!({ "language": language, "files": files })).await?;
 
   if answer["isError"] == true {
-    return Err(said(&answer).join("\n").trim_start_matches("ERROR: ").to_owned());
+    return Err(said(&answer)?.join("\n").trim_start_matches("ERROR: ").to_owned());
   }
 
   let heard = answer["structuredContent"]["heard"]

@@ -93,13 +93,15 @@ pub static VOICE_SCRIPT: LazyLock<VoiceScript> = LazyLock::new(|| {
     .unwrap_or_else(|why| panic!("data/{LANGUAGE}/voice-script.yaml does not read: {why}"))
 });
 
-/// A template with each `{name}` mark filled in with the value of that name; a template that does not read is
-/// handed back as it stands.
+/// A template with each `{name}` mark filled in with the value of that name; a template that does not fill, one
+/// that names a mark no value is given for, is a failure naming it.
 pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
   let values = values
     .iter()
     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
     .collect::<HashMap<_, _>>();
 
-  strfmt::strfmt(template, &values).unwrap_or_else(|_| template.to_owned())
+  strfmt::strfmt(template, &values).unwrap_or_else(|why| {
+    panic!("the template {template:?} of data/{LANGUAGE}/voice-script.yaml does not fill: {why}")
+  })
 }

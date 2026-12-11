@@ -1130,3 +1130,76 @@ async fn a_briefing_whose_voice_is_gone_as_it_is_taken_up_ends_failed_and_is_tol
     "{page}"
   );
 }
+
+#[tokio::test]
+async fn a_voice_whose_engine_file_does_not_read_is_refused_naming_it_and_no_engine_is_guessed() {
+  let scratch = Scratch::new().await;
+  let served = served(&scratch, None, None).await;
+  let file = served.context.settings.voices_folder().join("voice-b/voice.toml");
+
+  std::fs::write(&file, "engine = [").expect("the file is spoiled");
+
+  let engine = router(served);
+
+  for path in ["/voices/voice-b", "/voices"] {
+    let (status, refused) = call(&engine, "GET", path, None).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {refused}");
+    assert_eq!(refused["code"], "failed", "{path}: {refused}");
+    assert!(
+      refused["error"].as_str().is_some_and(|why| why.contains(&file.display().to_string())),
+      "{path}: {refused}"
+    );
+  }
+}
+
+// A line a stopped process left with no language recorded, or one the spoken words do not know, fails naming that,
+// and is never spoken in its voice's language.
+#[tokio::test]
+async fn a_line_taken_up_with_no_language_or_an_unknown_one_fails_naming_it() {
+  use bmo_voice::store::{self, syntheses::Taken};
+
+  let scratch = Scratch::new().await;
+  let served = served(&scratch, None, None).await;
+  let context = Arc::clone(&served.context);
+  let db = &context.db;
+  let mut left = Vec::new();
+
+  for (language, expected) in [
+    (None, "no language was recorded"),
+    (Some("xx"), "the language xx it was taken in with is none the spoken words know"),
+  ] {
+    let Taken::New(id) = store::syntheses::insert(db, &left_line("voice-b", "Left.", "ko"))
+      .await
+      .expect("the store answers")
+    else {
+      panic!("a new synthesis is taken in");
+    };
+
+    db.execute_unprepared(&match language {
+      Some(language) => {
+        format!(r#"UPDATE "voice_syntheses" SET "language" = '{language}' WHERE "id" = {id}"#)
+      }
+      None => format!(r#"UPDATE "voice_syntheses" SET "language" = NULL WHERE "id" = {id}"#),
+    })
+    .await
+    .expect("the language is changed");
+    left.push((id, expected));
+  }
+
+  let taken = bmo_voice::http::take_up(Arc::clone(&context), served.events.clone())
+    .await
+    .expect("the left lines are read");
+
+  assert_eq!(taken, 0, "a line with no language to speak in is not spoken");
+
+  for (id, expected) in left {
+    let row = store::syntheses::get(db, id)
+      .await
+      .expect("the store answers")
+      .expect("the line stands");
+
+    assert_eq!(row.state, bmo_voice::wire::SynthesisState::Failed, "synthesis {id}");
+    assert!(row.failure.as_deref().is_some_and(|why| why.contains(expected)), "{:?}", row.failure);
+  }
+}

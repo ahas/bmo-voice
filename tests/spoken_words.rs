@@ -29,7 +29,7 @@ use bmo_voice::http::{Served, router};
 use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
 use bmo_voice::script::reading::Language;
 use bmo_voice::script::unconverted::{found, unconverted};
-use bmo_voice::script::words::VOICE_SCRIPT;
+use bmo_voice::script::words::{VOICE_SCRIPT, fill};
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::spoken::{self, Pacing, testing};
 use bmo_voice::store::syntheses::Correction;
@@ -1956,4 +1956,15 @@ async fn takes_up_left_lines() {
   assert_eq!(kept.from.as_deref(), Some("code"), "the record says which stage said the words");
 
   store.close().await.expect("the store connection closes");
+}
+
+#[test]
+fn a_template_is_filled_with_the_values_of_its_marks() {
+  assert_eq!(fill("{hours} to {minutes}", &[("hours", "one"), ("minutes", "two")]), "one to two");
+}
+
+#[test]
+#[should_panic(expected = "the template \"{missing} left\" of data/ko/voice-script.yaml does not fill")]
+fn a_template_with_a_mark_no_value_is_given_for_fails_naming_it() {
+  fill("{missing} left", &[("hours", "one")]);
 }

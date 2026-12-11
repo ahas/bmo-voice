@@ -36,7 +36,7 @@ export default defineNuxtConfig({
   },
   appConfig: {
     // The library's words, and the zone and date words every time it shows is read in. The deployment names
-    // the zone in BMO_VOICE_STUDIO_ZONE; the runtime's own zone stands where it names none.
+    // the zone in BMO_VOICE_STUDIO_ZONE; Asia/Seoul stands where it names none.
     bmoUi: {
       locale: language,
       zone: process.env.BMO_VOICE_STUDIO_ZONE ?? "Asia/Seoul",

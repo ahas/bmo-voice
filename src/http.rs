@@ -295,10 +295,10 @@ async fn events(
   Ok(response)
 }
 
-fn voice_of(row: &voices::VoiceRow) -> Voice {
-  let engine = row.engine().unwrap_or_default();
+fn voice_of(row: &voices::VoiceRow) -> Result<Voice, Refused> {
+  let engine = row.engine().map_err(|why| Refused::failed(format!("voice {}: {why}", row.name)))?;
 
-  Voice {
+  Ok(Voice {
     name: row.name.clone(),
     language: row.language.clone(),
     checkpoint: row.checkpoint.clone(),
@@ -306,7 +306,7 @@ fn voice_of(row: &voices::VoiceRow) -> Voice {
     engine,
     emotions: POLICY.emotions.clone(),
     changed_at: row.set_at.saturating_mul(1_000),
-  }
+  })
 }
 
 /// `GET /voices`.
@@ -321,7 +321,7 @@ async fn list_voices(
     .iter()
     .filter(|row| query.after.as_ref().is_none_or(|after| row.name > *after))
     .map(voice_of)
-    .collect();
+    .collect::<Result<_, _>>()?;
   let more = items.len() > limit;
 
   items.truncate(limit);
@@ -338,7 +338,7 @@ async fn read_voice(
     .await?
     .ok_or_else(|| Refused::not_found(format!("there is no voice {voice_name}")))?;
 
-  Ok(Json(voice_of(&row)))
+  Ok(Json(voice_of(&row)?))
 }
 
 /// `POST /syntheses`.
@@ -974,15 +974,10 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
   context.waits.clear(id);
 
   let (heard, duration_ms) = match ended {
-    Ok(heard) => {
-      let seconds = tokio::fs::read(&out)
-        .await
-        .ok()
-        .and_then(|bytes| synth::ogg_opus_seconds(&bytes))
-        .unwrap_or(heard.spoken.seconds);
-
-      (heard, Some((seconds * 1_000.0).round().max(0.0) as i64))
-    }
+    Ok(heard) => match synth::sound_seconds(&out).await {
+      Ok(seconds) => (heard, Some((seconds * 1_000.0).round().max(0.0) as i64)),
+      Err(why) => return failed(context, events, id, None, &why).await,
+    },
     Err(why) => {
       // A node's failure names its node in its reason; any other is told with where the line stood.
       let stood = stood.as_deref().filter(|_| !matches!(why, node::NotSpoken::OnNode(..)));
@@ -996,19 +991,24 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
   match store::syntheses::set_state(&context.db, id, SynthesisState::Done, duration_ms).await {
     Ok(true) => {
       eprintln!(
-        "voice: synthesis {id} done on {}: {} ms of sound, {} ms waited for its card, the node loaded the voice in {:.1} s and spoke in {:.1} s ({})",
+        "voice: synthesis {id} done on {}: {} ms of sound, {} ms waited for its card, the node loaded the voice in {} and spoke in {} ({})",
         heard.node,
         duration_ms.unwrap_or_default(),
         heard.waited_ms,
-        heard.spoken.load_seconds,
-        heard.spoken.speak_seconds,
-        heard.spoken.load_parts
+        measured(heard.spoken.load_seconds),
+        measured(heard.spoken.speak_seconds),
+        heard.spoken.load_parts.as_deref().unwrap_or("no parts reported")
       );
       let _ = ended_synthesis(&writing, &context.db, id).await;
     }
     Ok(false) => {}
     Err(why) => eprintln!("voice: synthesis {id} was spoken but its state was not written: {why}"),
   }
+}
+
+// A time the node measured, in seconds, or that it reported none.
+fn measured(seconds: Option<f64>) -> String {
+  seconds.map_or_else(|| "no time reported".to_owned(), |seconds| format!("{seconds:.1} s"))
 }
 
 // A synthesis's end told as `synthesis.ended`, within the hold its end was written under.
