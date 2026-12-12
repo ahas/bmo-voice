@@ -129,15 +129,6 @@ pub async fn voice_names(db: &DatabaseConnection) -> Result<Vec<String>, StoreEr
     .collect()
 }
 
-/// The voice marked current, which speaks for the chat agent where its registration names none.
-pub async fn current_voice(db: &DatabaseConnection) -> Result<Option<String>, StoreError> {
-  one(db, r#"SELECT "name" FROM "voices" WHERE "current" = 1 LIMIT 1"#, vec![])
-    .await?
-    .map(|row| row.try_get::<String>("", "name"))
-    .transpose()
-    .map_err(StoreError::from)
-}
-
 /// How the names the voice says are said in each language.
 pub async fn said_names(db: &DatabaseConnection) -> Result<Vec<VoiceName>, StoreError> {
   all(

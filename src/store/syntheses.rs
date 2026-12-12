@@ -335,24 +335,3 @@ pub async fn fail(db: &DatabaseConnection, id: i64, failure: &str) -> Result<boo
 
   Ok(moved > 0)
 }
-
-/// A voice's syntheses, newest first, past `after`.
-pub async fn of_voice(
-  db: &DatabaseConnection,
-  voice_name: &str,
-  after: Option<i64>,
-  limit: usize,
-) -> Result<Vec<Row>, StoreError> {
-  all(
-    db,
-    selected!(
-      r#"WHERE "voice_name" = $1 AND ($2 = 0 OR "id" < $2)
-       ORDER BY "id" DESC LIMIT $3"#
-    ),
-    vec![voice_name.into(), after.unwrap_or(0).into(), (limit as i64).into()],
-  )
-  .await?
-  .iter()
-  .map(row_of)
-  .collect()
-}

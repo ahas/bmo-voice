@@ -15,9 +15,6 @@ use crate::store::voices::VoiceRow;
 /// The voice's tool entry in the synth folder, which runs the mouth and the encoder.
 const TOOL_ENTRY: &str = "voice-tool.py";
 
-/// The pause after one line before the next may begin.
-pub const SUMMARY_PAUSE_MS: i64 = 600;
-
 /// The one lock file in front of this machine's card: one for the machine rather than one per room, since what is
 /// shared is the card.
 pub fn lock_path(settings: &Settings) -> PathBuf {
@@ -31,14 +28,6 @@ pub fn ready_lock(path: &Path) -> std::io::Result<()> {
   }
 
   std::fs::write(path, "")
-}
-
-/// Whether the card is busy this instant. Nothing is ordered by this — the lock in front of the synthesiser
-/// orders the runs — and a run asks it only so its log can say it stood in line.
-pub fn queue_busy(path: &Path) -> bool {
-  let Ok(file) = std::fs::File::open(path) else { return false };
-
-  matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
 /// The words a line is handed to the mouth as: a file holding them, or the line itself.
