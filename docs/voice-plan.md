@@ -334,8 +334,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   the lab's GPU nodes, so it joins the reservation of whatever node it is placed on, named there after the services
   that reserve it, and shares the card with them by its tier (「Which node speaks a line」). The nodes themselves are
   named only in the card master's placement, never here.
-- **The list is the card master's to change,** through the voice's adapter: `bmo-arbiter place voice --to <node>`
-  and `bmo-arbiter remove voice --from <node>`. A node taken off keeps its installation, its server stopped; putting it
+- **The list is the card master's to change,** through the voice's adapter: the card master's `place voice --to <node>`
+  and `remove voice --from <node>`. A node taken off keeps its installation, its server stopped; putting it
   back is all it takes to speak there again. An empty list places `voice` nowhere, and a forwarded line fails.
 - **A node whose reservation does not name `voice` is never a voice node:** named on the list all the same, it is
   out of reach.
@@ -419,8 +419,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 - **The answer streams as it is made,** its OGG pages held 100 ms at most (libsndfile's OGG page latency). The
   whole line is read through before its first byte, so an unsayable line is a refusal and never a cut stream; a
   failure after the first byte, or a caller that goes away, leaves the stream unterminated.
-- **The card turn** (`synth/card_turn.py`) asks the node arbiter's ticket routes over HTTP (bmo-arbiter
-  `docs/api.md`, 「Tickets」, the port `CARD_TURN_PORT` names) and takes the lock (「How it holds the card」) only
+- **The card turn** (`synth/card_turn.py`) asks the node's card queue over HTTP (its ticket routes, the port `CARD_TURN_PORT` names) and takes the lock (「How it holds the card」) only
   once a turn is given; it asks each piece, and each utterance heard on the card, whether the turn carries on, rests between lines with its weights on the
   card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. At the server's start it asks one normal ticket and rests once the
   weights stand. A ticket is

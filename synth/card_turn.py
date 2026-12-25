@@ -2,8 +2,8 @@
 """The speech server's turn on the node's card (docs/voice-plan.md, 「How it holds the card」).
 
 The node's card arbiter keeps the queue of occupants; this client asks the ticket routes it publishes
-(bmo-arbiter `docs/api.md`, 「Tickets」) over the node's loopback, and takes the node's card lock itself
-once a turn is given. It carries no code of the arbiter's: the contract it meets is the routes'.
+(`docs/voice-plan.md`, 「The card turn」) over the node's loopback, and takes the node's card lock itself
+once a turn is given. It carries no code of the queue's: the contract it meets is the routes'.
 
 The turn follows the server's work on a thread of its own, so no spoken line ever waits on the card:
 
@@ -21,8 +21,8 @@ The turn follows the server's work on a thread of its own, so no spoken line eve
 - `forbid` empties the card and waits for it; `allow` comes back to the rest seat.
 
 A ticket is never asked with a `need`: the master weighs it against the card's free memory and, finding
-room there, would leave the holder beside it standing instead of stopping it (bmo-arbiter `src/master.rs`,
-`yield_processes`).
+room there, would leave the holder beside it standing instead of stopping it (the card master's
+yielding of processes).
 
 Where nothing answers at the arbiter's address the node keeps no queue and the lock is taken as it comes.
 An arbiter that answers with anything else is one whose queue is the only place to wait: the ask is made
@@ -40,7 +40,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-# The port the node's card arbiter answers the ticket routes on (bmo-arbiter docs/api.md, 「Tickets」).
+# The port the node's card arbiter answers the ticket routes on (docs/voice-plan.md, 「The card turn」).
 PORT = int(os.environ.get("CARD_TURN_PORT", "7439"))
 # Longest an ask is held open before it is made again, the arbiter's own bound (「Handing on」).
 HOLD_OPEN_S = 20.0

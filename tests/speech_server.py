@@ -550,7 +550,7 @@ def until(condition: callable, within: float = 5.0) -> bool:
 
 
 class Arbiter:
-    """The node's card arbiter stood in for: the ticket routes of bmo-arbiter `docs/api.md`, 「Tickets」,
+    """The node's card arbiter stood in for: the ticket routes `docs/voice-plan.md`, 「The card turn」, names,
     answered as the test scripts them, every call recorded as (method, path, body).
 
     A ticket stands with its turn where `turn` gives it — a `rest` ticket only where `grants_rest` does
