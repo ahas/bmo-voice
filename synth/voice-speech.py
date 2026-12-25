@@ -51,6 +51,7 @@ import hmac
 import io
 import json
 import os
+import re
 import select
 import socket
 import sys
