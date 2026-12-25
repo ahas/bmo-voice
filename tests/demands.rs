@@ -711,7 +711,8 @@ async fn the_attachment_offers_speech_only_while_a_card_can_be_had_and_always_na
     account.stated.lock().unwrap()[count - 1]["fills"].clone()
   };
   let filler = units.cards.filler();
-  let kept = attach::keep(&stating, listening, filler, Some("/srv/voice"), AT_ONCE, Duration::from_millis(10));
+  let kept =
+    attach::keep(&stating, listening, filler, Some("/srv/voice"), AT_ONCE, Duration::from_millis(10));
   let speech = json!({ "slot": "receiver/speech" });
   let declared = json!({ "slot": "agency/card-declarations", "settings": { "root": "/srv/voice" } });
   let moved = async {
