@@ -15,4 +15,4 @@ category = "communication"
 [contributes]
 apps = ["voice"]
 tools = ["servers"]
-memory_packs = ["voice.when"]
+memory_packs = ["voice.when", "voice.video-narration", "voice.document-narration"]

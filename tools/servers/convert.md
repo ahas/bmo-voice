@@ -3,6 +3,11 @@
 Shows what the engine's mechanical conversion makes of a line before it is spoken. It speaks nothing, asks no model
 and keeps nothing.
 
+The engine converts every line by code before it speaks, and no model reads it afterwards: a line sent with no
+`spoken` is said as the conversion made it, left words and all. A word no rule reads (an English word, a code, an
+address, a path) stays as written, and a Latin word left that way is read badly or not at all, so look here before you
+send a line that holds one. Hangul words are never touched: do not rewrite one.
+
     bmo use voice/convert --json '{"text": "<the words as you would send them>"}'
 
 - `text` (required): the words as written, for the eye.
@@ -24,6 +29,12 @@ leaves what no rule says whole and as written. The answer is plain text:
 Where `left` is nothing, send `text` alone. Where words are left, write only those words in Korean sounds (or the
 English the line is said in), leave every other word of `converted` as it stands, and send the whole line as
 `spoken`; call this entry again with `spoken` to see it pass the check before you send it.
+
+Where a name comes up again and again, set its reading once with `voice/reading_set`, so no later line needs a
+`spoken` for it.
+
+Where your voice is held to one language and the written words are in another, `spoken` is the whole line said in that
+language. It is not held against the written words and needs no look here.
 
 An answer with `isError: true` is a refusal and its text says why.
 

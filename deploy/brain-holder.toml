@@ -1,10 +1,26 @@
-# This service's standing line in every agent's brain: when to reach for it. How its tools are called is
+# This service's standing lines in every agent's brain: when to reach for it. How its tools are called is
 # their manuals', handed with a tool's first call in a session.
 held_by = "voice"
 
 [[memory]]
 key = "voice.when"
 type = "tip"
-situations = ["say something aloud, another voice, or a transcription"]
+situations = [
+  "say something aloud, another voice, or a transcription",
+  "a word misheard in what was said to you",
+  "a name the voice reads wrongly",
+]
 always = true
-text = "Your own voice is bmo/speak, another voice voice/generate, and a transcription bmo listen."
+text = "Your own voice is bmo/speak, another voice voice/generate, and a transcription bmo listen. Before saying words that hold a Latin-letter word, a code, a path or an address, look at them with voice/convert, rewrite only the words it left and pass the line as `spoken`; set the reading of a name that comes up again and again with voice/reading_set; record a word you misheard with voice/hearing_learn, after you answered."
+
+[[memory]]
+key = "voice.video-narration"
+type = "tip"
+text = "Narrate a video in the platform's own voice, never a third party's text-to-speech: have the voice service synthesize the script under your own `key`, then write the finished sound with `bmo use worker/voice_sound`. Read that tool's manual (`bmo use worker/voice_sound --describe`) before you write the script."
+situations = ["narration for a video", "a voice-over for a film being made", "writing the script a video reads aloud"]
+
+[[memory]]
+key = "voice.document-narration"
+type = "tip"
+text = "A long reading a person studies, such as how something is built or a deep investigation, also takes a narration: `bmo brief-attach <document number> <file>`, kept at the document's head. The file holds the written words, names, acronyms and figures as written; the voice derives the spoken words from them and checks them. Hand the document over only once its sound is kept: the command returns then, and where it fails, run it again."
+situations = ["a long document for a person to study", "filing a deep investigation as a document", "giving a document an audio narration"]
