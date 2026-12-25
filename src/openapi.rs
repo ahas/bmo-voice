@@ -15,10 +15,10 @@ use crate::wire::{
   AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
   EventQuery, Health, Hearing, HearingCorrection, HearingEvent, ModelList, NewBriefing, NewEncoding,
   NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService, NewSpeechStream,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpeechProvider,
-  SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested,
-  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
-  RoomHeld,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, RoomHeld, ScriptReading,
+  SpeechProvider, SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest,
+  SpeechServiceTested, SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint,
+  VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.

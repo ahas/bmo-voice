@@ -236,8 +236,7 @@ async fn a_room_holding_answers_how_many_briefings_name_the_room() {
   }
 
   for (room, rows) in [(-100, 2), (5, 1), (6, 0)] {
-    let (status, body) =
-      ask(&engine, "GET", &format!("/room-holdings/{room}"), "key-receiver", None).await;
+    let (status, body) = ask(&engine, "GET", &format!("/room-holdings/{room}"), "key-receiver", None).await;
 
     assert_eq!((status, body), (StatusCode::OK, json!({ "rows": rows })), "{room}");
   }

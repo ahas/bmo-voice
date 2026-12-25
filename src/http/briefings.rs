@@ -28,9 +28,8 @@ use crate::script::reading::Language;
 use crate::speech::alerts::{Placed, place_in_spoken, place_in_text};
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, SpeechKind,
-  SynthesisState,
-  RoomHeld,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, RoomHeld,
+  SpeechKind, SynthesisState,
 };
 
 // The briefing whose synthesis holds a key, answered 200; a key a synthesis that speaks no briefing holds is a

@@ -60,6 +60,9 @@
     },
     {
       "name": "accounts"
+    },
+    {
+      "name": "rooms"
     }
   ],
   "paths": {
@@ -1938,6 +1941,48 @@
             "in": "path",
             "required": true,
             "description": "The speech service's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
+    "/room-holdings/{room}": {
+      "get": {
+        "operationId": "readRoomHolding",
+        "tags": [
+          "rooms"
+        ],
+        "summary": "How many of the voice's records name a room.",
+        "responses": {
+          "200": {
+            "description": "How many of the voice's records name a room.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomHeld"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "room",
+            "in": "path",
+            "required": true,
+            "description": "The room's chat id.",
             "schema": {
               "type": "integer",
               "format": "int64"
@@ -4569,6 +4614,20 @@
           }
         },
         "description": "What to change of a speech service; what is left out stays. Its kind never changes."
+      },
+      "RoomHeld": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "description": "How many of the voice's records name a room."
       },
       "AccountCounts": {
         "type": "object",
