@@ -5,5 +5,6 @@ held_by = "voice"
 [[memory]]
 key = "voice.when"
 type = "tip"
-recall_condition = "say something aloud, another voice, or a transcription"
+situations = ["say something aloud, another voice, or a transcription"]
+always = true
 text = "Your own voice is bmo/speak, another voice voice/generate, and a transcription bmo listen."
