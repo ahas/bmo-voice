@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::context::Clocks;
 use crate::settings::{Settings, Unread};
+use crate::speech::alerts;
 use crate::speech::node::{self, NodeShell, Piece, Pieces};
 use crate::store::voices::VoiceRow;
 use crate::units::road_client;
@@ -22,6 +23,29 @@ pub const ENGINE: &str = "openai-speech";
 
 // The most characters of a refusal's body its sentence carries.
 const MOST_SAID: usize = 300;
+
+// How many of an answer's first bytes tell whether they are bare samples.
+const TELLING: usize = 16;
+
+// The bytes of bare samples a part of a line is had with: 50 ms, in which no word can be heard, so a part that ends or
+// breaks off before them may be asked again.
+const HAD: usize = alerts::RATE as usize / 20 * 2;
+
+// What the content types of texts and of encoded sounds open with. Bare samples have no one type of their own, so a type
+// that is none of these tells nothing.
+const NO_SAMPLES: [&str; 11] = [
+  "text/",
+  "application/json",
+  "application/problem+json",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/aac",
+  "audio/mp4",
+  "audio/webm",
+  "audio/ogg",
+  "audio/opus",
+  "audio/flac",
+];
 
 /// The `[speech]` table of a voice folder's `voice.toml`.
 #[derive(Clone, Debug, Deserialize)]
@@ -122,29 +146,10 @@ pub async fn speak(
   line: &Line<'_>,
   format: SoundFormat,
 ) -> Result<Answering, Unspoken> {
-  let body = line.body(format);
-  let url = speech_url(address, "/v1/audio/speech");
   let opened = async {
-    let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
-    let mut request = client.post(&url).json(&body);
-
-    if let Some(key) = key {
-      request = request.bearer_auth(key);
-    }
-
-    let answer = request.send().await.map_err(|why| silent(address, why))?;
+    let answer = accepted(address, key, line, format).await?;
     let status = answer.status();
-
-    if !status.is_success() {
-      return Err(refusal(address, status, &answer.text().await.unwrap_or_default()));
-    }
-
-    let answering = begun(address, answer).await.map_err(|why| match why {
-      NotBegun::BrokeOff(why) => {
-        unanswered(format!("the speech API at {address} broke off its answer: {why}"))
-      }
-      NotBegun::NoSound => no_sound(address),
-    })?;
+    let answering = sounding(address, answer).await?;
 
     held_to_ogg(address, format, &answering.first, Some(status))?;
 
@@ -152,6 +157,85 @@ pub async fn speak(
   };
 
   in_time(clocks, address, opened).await
+}
+
+/// A line asked of the speech API at `address` as bare samples: the answer, and the first 50 ms or more of its sound,
+/// taken from it. An answer whose type or first bytes are a sound file's, or a text's, is the failure, since its bytes
+/// taken for samples would be heard as noise: told by its type once its head came, and by its bytes once 16 did, so one
+/// that then stands open is not waited for. So is one that ends or breaks off before those 50 ms, since the words asked
+/// are not in it.
+pub async fn speak_samples(
+  clocks: &Clocks,
+  address: &str,
+  key: Option<&str>,
+  line: &Line<'_>,
+) -> Result<(Answering, Vec<u8>), Unspoken> {
+  let no_samples = || unanswered(format!("the speech API at {address} answered no bare samples"));
+  let opened = async {
+    let answer = accepted(address, key, line, SoundFormat::Pcm).await?;
+    let kind = answer.headers().get("content-type").and_then(|kind| kind.to_str().ok());
+
+    if kind.is_some_and(names_no_samples) {
+      return Err(no_samples());
+    }
+
+    sounding(address, answer).await
+  };
+  let mut answering = in_time(clocks, address, opened).await?;
+  let mut opening = std::mem::take(&mut answering.first);
+
+  answering.fill(&mut opening, TELLING, clocks).await?;
+
+  let told = &opening[..opening.len().min(TELLING)];
+
+  if is_sound_file(told) || is_text(told) {
+    return Err(no_samples());
+  }
+
+  answering.fill(&mut opening, HAD, clocks).await?;
+
+  if opening.len() < HAD {
+    return Err(unanswered(format!(
+      "the speech API at {address} ended its sound after {} bytes, too few to hold a word",
+      opening.len()
+    )));
+  }
+
+  Ok((answering, opening))
+}
+
+// The answer to a line asked of the speech API, once its head came with no refusal.
+async fn accepted(
+  address: &str,
+  key: Option<&str>,
+  line: &Line<'_>,
+  format: SoundFormat,
+) -> Result<reqwest::Response, Unspoken> {
+  let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
+  let mut request = client.post(speech_url(address, "/v1/audio/speech")).json(&line.body(format));
+
+  if let Some(key) = key {
+    request = request.bearer_auth(key);
+  }
+
+  let answer = request.send().await.map_err(|why| silent(address, why))?;
+  let status = answer.status();
+
+  if !status.is_success() {
+    return Err(refusal(address, status, &answer.text().await.unwrap_or_default()));
+  }
+
+  Ok(answer)
+}
+
+// `begun`, its failure said.
+async fn sounding(address: &str, answer: reqwest::Response) -> Result<Answering, Unspoken> {
+  begun(address, answer).await.map_err(|why| match why {
+    NotBegun::BrokeOff(why) => {
+      unanswered(format!("the speech API at {address} broke off its answer: {why}"))
+    }
+    NotBegun::NoSound => no_sound(address),
+  })
 }
 
 /// Why an answer never came to its first sound.
@@ -167,7 +251,7 @@ pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<An
     .get("speech-timing")
     .and_then(|said| said.to_str().ok())
     .map(str::to_owned);
-  let mut rest = answer.bytes_stream().boxed();
+  let mut rest = answer.bytes_stream().fuse().boxed();
   let first = loop {
     match rest.next().await {
       Some(Ok(bytes)) if bytes.is_empty() => {}
@@ -201,6 +285,17 @@ pub(crate) enum Stopped {
 }
 
 impl Answering {
+  // `opening` grown by the sound as it comes until it holds `least` bytes or the sound ended.
+  async fn fill(&mut self, opening: &mut Vec<u8>, least: usize, clocks: &Clocks) -> Result<(), Unspoken> {
+    while opening.len() < least {
+      let Some(bytes) = self.next(clocks).await? else { break };
+
+      opening.extend_from_slice(&bytes);
+    }
+
+    Ok(())
+  }
+
   /// The next bytes of the sound, none once it ended; a sound the API does not go on with within the speech answer's
   /// clock, or breaks off, is the failure.
   pub async fn next(&mut self, clocks: &Clocks) -> Result<Option<axum::body::Bytes>, Unspoken> {
@@ -413,6 +508,62 @@ fn refusal(address: &str, status: StatusCode, said: &str) -> Unspoken {
 
 fn no_sound(address: &str) -> Unspoken {
   unanswered(format!("the speech API at {address} answered with no sound"))
+}
+
+fn names_no_samples(content_type: &str) -> bool {
+  NO_SAMPLES
+    .iter()
+    .any(|kind| content_type.get(..kind.len()).is_some_and(|opening| opening.eq_ignore_ascii_case(kind)))
+}
+
+// Whether bytes open a sound file: one of Ogg, WAV, FLAC, WebM, MP4, MP3 or AAC, MP3 with its tags or with its first
+// frame and AAC with an ADTS one.
+fn is_sound_file(bytes: &[u8]) -> bool {
+  [&b"OggS"[..], b"RIFF", b"ID3", b"fLaC", b"\x1a\x45\xdf\xa3"]
+    .iter()
+    .any(|start| bytes.starts_with(start))
+    || bytes.get(4..8) == Some(b"ftyp")
+    || opens_mp3_frame(bytes)
+    || opens_adts_frame(bytes)
+}
+
+// Whether bytes open an MPEG Layer III frame: its sync, a version, the layer, a bit rate and a sample rate that stand in
+// the format's tables. The sync alone also opens samples just under silence.
+fn opens_mp3_frame(bytes: &[u8]) -> bool {
+  let &[sync, kind, rates, ..] = bytes else { return false };
+  let (version, layer) = (kind >> 3 & 0b11, kind >> 1 & 0b11);
+  let (bit_rate, sample_rate) = (rates >> 4, rates >> 2 & 0b11);
+
+  sync == 0xff
+    && kind >> 5 == 0b111
+    && version != 0b01
+    && layer == 0b01
+    && (1..15).contains(&bit_rate)
+    && sample_rate != 0b11
+}
+
+// Whether bytes open an ADTS frame of one or two channels, however it is marked: its sync and a sample rate that stands
+// in the format's table. Taken for samples, one or two channels leap past 16,000 at the second sample, which speech
+// opening as near silence as the first does not. A frame that leaves its channels to its data does not leap so, and
+// speech may open as it does.
+fn opens_adts_frame(bytes: &[u8]) -> bool {
+  let &[sync, kind, rates, marks, ..] = bytes else { return false };
+  let (sample_rate, channels) = (rates >> 2 & 0b1111, (rates & 0b1) << 2 | marks >> 6);
+
+  sync == 0xff && kind & 0xf6 == 0xf0 && sample_rate < 13 && (1..=2).contains(&channels)
+}
+
+// Whether bytes are UTF-8 text, its last letter whole or cut. Samples near silence are UTF-8 too, of control characters.
+fn is_text(bytes: &[u8]) -> bool {
+  let whole = match std::str::from_utf8(bytes) {
+    Ok(_) => bytes.len(),
+    Err(why) if why.error_len().is_none() => why.valid_up_to(),
+    Err(_) => return false,
+  };
+  let text = String::from_utf8_lossy(&bytes[..whole]);
+
+  !text.is_empty()
+    && text.chars().all(|letter| !letter.is_control() || matches!(letter, '\t' | '\n' | '\r'))
 }
 
 // A sound asked as Opus opens on an Ogg page; `status` is named where the call saw it.

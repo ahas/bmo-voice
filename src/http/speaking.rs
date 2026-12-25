@@ -1,5 +1,6 @@
 //! A synthesis's speaking, run apart from the call that took it in, to its end.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,14 +12,15 @@ use super::{Refused, Served, speech_services};
 use crate::context::{Clocks, Context, Reads, Wait};
 use crate::events::{BRIEFING_SOUNDING, Events, SYNTHESIS_ENDED, SYNTHESIS_SOUNDING, Writing};
 use crate::script::reading::Language;
+use crate::speech::alerts::{self, Alert, Joined, Part, Placed, samples_of};
 use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::SpokenFrom;
 use crate::store::{self, voices};
 use crate::wire::{SoundTimings, SpeechKind, SynthesisState, WaitOn};
 
-// The most a registered service's line holds, half an hour of 24 kHz mono 16-bit sound.
-const MOST_SERVICE_SOUND: usize = 30 * 60 * 24_000 * 2;
+// The most sound a line held whole until its OGG is made runs, half an hour of 24 kHz mono 16-bit sound.
+const MOST_HELD_SOUND: usize = 30 * 60 * 24_000 * 2;
 
 // Files removed as this goes.
 struct Unkept(Vec<PathBuf>);
@@ -240,7 +242,7 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
 
   let spoken = match &words.by {
     Some(by) => speak_by_service(by, &events, id, words.language, &text, &out).await,
-    None => speak_by_api(context, &events, id, &voice, &text, &out).await,
+    None => speak_by_voice(context, &events, id, &voice, &text, &words.alerts, &out).await,
   };
 
   context.waits.clear(id);
@@ -282,6 +284,242 @@ struct Spoken {
   sound: Sounding,
 }
 
+// The line said by its voice's speech API, with the alerts its voice's folder gives joined into it. Where the folder
+// gives none, the line is of signs alone or it cannot be made with them, it is said without.
+async fn speak_by_voice(
+  context: &Context,
+  events: &Events,
+  id: i64,
+  voice: &voices::VoiceRow,
+  text: &str,
+  placed: &[Placed],
+  out: &std::path::Path,
+) -> Result<Spoken, String> {
+  let sounds = alert_sounds(voice, placed).await;
+  let parts = if sounds.is_empty() { vec![] } else { alerts::parts(text, placed, &sounds) };
+
+  if !parts.is_empty() {
+    match speak_with_alerts(context, events, id, voice, &parts, out).await {
+      Ok(spoken) => return Ok(spoken),
+      Err(Unjoined::Failed(why)) => return Err(why),
+      Err(Unjoined::Alone(why)) => {
+        eprintln!("voice: synthesis {id} is spoken without its alerts: {why}");
+      }
+    }
+  }
+
+  speak_by_api(context, events, id, voice, text, out).await
+}
+
+// The sounds of a line's alerts, read from its voice's folder for the line.
+async fn alert_sounds(voice: &voices::VoiceRow, placed: &[Placed]) -> BTreeMap<String, Alert> {
+  if placed.is_empty() {
+    return BTreeMap::new();
+  }
+
+  let folder = PathBuf::from(&voice.checkpoint);
+  let names = placed.iter().map(|one| one.sound.clone()).collect::<Vec<_>>();
+
+  tokio::task::spawn_blocking(move || alerts::named(&folder, names.iter().map(String::as_str)))
+    .await
+    .expect("reading an alert's file does not panic")
+}
+
+// The speech API a line is asked of and its key, the line told as speaking.
+async fn asking(
+  context: &Context,
+  id: i64,
+  voice: &voices::VoiceRow,
+) -> Result<(api::Speech, Option<String>), String> {
+  let speech = api::of(voice)?;
+
+  context.waits.set(id, Wait::speech(&speech.address));
+  eprintln!("voice: synthesis {id} asked of the speech API at {}", speech.address);
+
+  let _ = store::syntheses::set_state(&context.db, id, SynthesisState::Speaking, None).await;
+  let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
+
+  Ok((speech, key))
+}
+
+// What each stage took up to a line's first sound, as the speech API told it, and the whole of it since it was asked.
+fn timings_of(answering: &api::Answering, asked: std::time::Instant) -> SoundTimings {
+  let told: SoundTimings = answering
+    .timing
+    .as_deref()
+    .and_then(|said| serde_json::from_str(said).ok())
+    .unwrap_or_default();
+
+  SoundTimings {
+    asked_ms: Some(asked.elapsed().as_millis() as i64),
+    ..told
+  }
+}
+
+// Why a line was not made with its alerts: its own failure, or one after which it is said without them.
+enum Unjoined {
+  Failed(String),
+  Alone(String),
+}
+
+// The bytes a second of bare samples takes.
+const SECOND: usize = alerts::RATE as usize * 2;
+
+// The samples an alert's loudness is matched to: the last ten seconds of speech before it.
+const MATCHED: usize = alerts::RATE as usize * 10;
+
+// The alerts of one place as bare samples, one after another, as loud as `speech`.
+fn alert_bytes(alerts: &[&Alert], speech: &[i16]) -> Vec<u8> {
+  alerts
+    .iter()
+    .flat_map(|alert| alert.beside(speech))
+    .flat_map(i16::to_le_bytes)
+    .collect()
+}
+
+fn unwritten(why: std::io::Error) -> String {
+  format!("the line's sound could not be written: {why}")
+}
+
+// Speech written on to a growing line: into its file, the samples its OGG is made from and the last speech `said`,
+// which the next alert's loudness is matched to.
+async fn heard_on(
+  sound: &mut Sounding,
+  samples: &mut Vec<u8>,
+  said: &mut Vec<i16>,
+  speech: &[u8],
+) -> Result<(), Unjoined> {
+  if samples.len() + speech.len() > MOST_HELD_SOUND {
+    return Err(Unjoined::Alone("the sound is too long to be joined".to_owned()));
+  }
+
+  sound.write(speech).await.map_err(|why| Unjoined::Failed(unwritten(why)))?;
+  samples.extend_from_slice(speech);
+  said.extend(samples_of(speech));
+  said.drain(..said.len().saturating_sub(MATCHED));
+
+  Ok(())
+}
+
+// Words of a line asked of its voice's speech API as bare samples: the answer once 50 ms of its sound came, and those
+// first bytes. An answer in another form, or one that ends or breaks off sooner, is none.
+async fn samples_begun(
+  context: &Context,
+  speech: &api::Speech,
+  key: Option<&str>,
+  words: &str,
+) -> Result<(api::Answering, Vec<u8>), String> {
+  let line = api::Line {
+    model: &speech.model,
+    voice: &speech.voice,
+    input: words,
+    passage: None,
+  };
+
+  api::speak_samples(&context.clocks, &speech.address, key, &line)
+    .await
+    .map_err(|why| why.why)
+}
+
+// The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it once
+// the first 50 ms of its own sound came: a WAV grows that readers follow, and the line's OGG is made at its place from
+// the whole of it. An alert opening the line waits until the speech after it tells how loud it is, a second of it at most, and takes
+// that loudness; a later one takes that of the speech before it. What is joined rises and falls at the joins.
+// Where a part after the first never comes to those 50 ms, the rest of the line is asked as one and goes on in the same
+// sound with no further alert. A first part or a rest that never comes to them leaves the line to be said whole
+// without its alerts, and a sound that breaks off past them fails the line, but for a first part whose opening alert
+// still waits for its loudness, which leaves it to be said whole too.
+async fn speak_with_alerts(
+  context: &Context,
+  events: &Events,
+  id: i64,
+  voice: &voices::VoiceRow,
+  parts: &[Part<'_>],
+  out: &std::path::Path,
+) -> Result<Spoken, Unjoined> {
+  let (speech, key) = asking(context, id, voice).await.map_err(Unjoined::Failed)?;
+  let asked = std::time::Instant::now();
+  let failed = |why: std::io::Error| Unjoined::Failed(unwritten(why));
+  let header =
+    speech_services::endless_wav().map_err(|why| Unjoined::Failed(format!("no WAV was begun: {why}")))?;
+  let mut growing: Option<Sounding> = None;
+  let mut samples = Vec::new();
+  let mut said = Vec::new();
+
+  for (at, part) in parts.iter().enumerate() {
+    let mut before = part.alerts.as_slice();
+    let mut last = at + 1 == parts.len();
+    let begun = match samples_begun(context, &speech, key.as_deref(), part.words).await {
+      Err(why) if growing.is_some() => {
+        eprintln!("voice: synthesis {id} says the rest of its line without alerts: {why}");
+        before = &[];
+        last = true;
+
+        samples_begun(context, &speech, key.as_deref(), part.rest).await
+      }
+      begun => begun,
+    };
+    let (mut answering, mut piece) = begun.map_err(Unjoined::Alone)?;
+    let mut joined = Joined::new(growing.is_some() || !before.is_empty(), !last);
+
+    let sound = match &mut growing {
+      Some(sound) => {
+        let alerts = alert_bytes(before, &said);
+
+        sound.write(&alerts).await.map_err(failed)?;
+        samples.extend_from_slice(&alerts);
+
+        sound
+      }
+      None => {
+        while !before.is_empty() && piece.len() < SECOND && !alerts::settled(&samples_of(&piece)) {
+          let next = answering.next(&context.clocks).await;
+          let Some(bytes) = next.map_err(|why| Unjoined::Alone(why.why))? else { break };
+
+          piece.extend_from_slice(&bytes);
+        }
+
+        samples = alert_bytes(before, &samples_of(&piece));
+
+        let mut sound = context.sounds.begin(id, &out.with_extension("wav")).await.map_err(failed)?;
+
+        sound.pass();
+        sound.write(&[header.as_slice(), &samples].concat()).await.map_err(failed)?;
+        told_sounding(context, events, id, &timings_of(&answering, asked)).await;
+
+        growing.insert(sound)
+      }
+    };
+
+    let mut coming = Some(axum::body::Bytes::from(piece));
+
+    while let Some(bytes) = coming {
+      heard_on(sound, &mut samples, &mut said, &joined.push(&bytes)).await?;
+
+      let next = answering.next(&context.clocks).await;
+
+      coming = next.map_err(|why| Unjoined::Failed(why.why))?;
+    }
+
+    heard_on(sound, &mut samples, &mut said, &joined.end()).await?;
+
+    if last {
+      break;
+    }
+  }
+
+  let mut sound = growing.expect("a line has a part");
+
+  kept_whole(context, &samples, &mut sound, out, &unwritten)
+    .await
+    .map_err(Unjoined::Alone)?;
+
+  Ok(Spoken {
+    address: format!("the speech API at {}", speech.address),
+    sound,
+  })
+}
+
 // The line asked of its voice's speech API and its answer written to `out` as it comes; the synthesis is told
 // sounding as its first sound stands. A failure after the first sound removes the file. No card is asked for it here.
 async fn speak_by_api(
@@ -292,13 +530,7 @@ async fn speak_by_api(
   text: &str,
   out: &std::path::Path,
 ) -> Result<Spoken, String> {
-  let speech = api::of(voice)?;
-
-  context.waits.set(id, Wait::speech(&speech.address));
-  eprintln!("voice: synthesis {id} asked of the speech API at {}", speech.address);
-
-  let _ = store::syntheses::set_state(&context.db, id, SynthesisState::Speaking, None).await;
-  let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
+  let (speech, key) = asking(context, id, voice).await?;
   let asked = std::time::Instant::now();
   let mut answering = api::speak(
     &context.clocks,
@@ -319,14 +551,7 @@ async fn speak_by_api(
 
   sound.write(&answering.first).await.map_err(unwritten)?;
 
-  let mut timings: SoundTimings = answering
-    .timing
-    .as_deref()
-    .and_then(|said| serde_json::from_str(said).ok())
-    .unwrap_or_default();
-
-  timings.asked_ms = Some(asked.elapsed().as_millis() as i64);
-  told_sounding(context, events, id, &timings).await;
+  told_sounding(context, events, id, &timings_of(&answering, asked)).await;
 
   while let Some(bytes) = answering.next(&context.clocks).await.map_err(|why| why.to_string())? {
     sound.write(&bytes).await.map_err(unwritten)?;
@@ -383,7 +608,7 @@ async fn speak_by_service(
   told_sounding(context, events, id, &timings).await;
 
   while let Some(bytes) = answering.next(&reached.clocks).await.map_err(|why| why.to_string())? {
-    if samples.len() + bytes.len() > MOST_SERVICE_SOUND {
+    if samples.len() + bytes.len() > MOST_HELD_SOUND {
       return Err("the speech service's sound is too long".to_owned());
     }
 
@@ -391,23 +616,36 @@ async fn speak_by_service(
     samples.extend_from_slice(&bytes);
   }
 
+  kept_whole(context, &samples, &mut sound, out, &unwritten).await?;
+
+  Ok(Spoken {
+    address: format!("the speech service {}", by.id),
+    sound,
+  })
+}
+
+// A line whose samples are all there: the followers of its growing WAV read to its end, and its OGG is made at `out`
+// from the whole of it.
+async fn kept_whole(
+  context: &Context,
+  samples: &[u8],
+  sound: &mut Sounding,
+  out: &std::path::Path,
+  unwritten: &impl Fn(std::io::Error) -> String,
+) -> Result<(), String> {
   sound.end();
 
   let whole = out.with_extension("whole.wav");
   // A stop drops this wherever it stands, so the files leave with the guard.
   let mut unkept = Unkept(vec![whole.clone(), out.to_path_buf()]);
-  let written =
-    speech_services::wav(&samples).map_err(|why| format!("the sound was not written: {why}"))?;
+  let written = speech_services::wav(samples).map_err(|why| format!("the sound was not written: {why}"))?;
 
   tokio::fs::write(&whole, written).await.map_err(unwritten)?;
 
   synth::encode(&whole, out, &context.settings).await?;
   unkept.0.pop();
 
-  Ok(Spoken {
-    address: format!("the speech service {}", by.id),
-    sound,
-  })
+  Ok(())
 }
 
 // A synthesis's first sound kept and told as `synthesis.sounding`, and its briefing's as `briefing.sounding`, in the one

@@ -139,6 +139,8 @@ asking `Accept: application/json`.
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
   folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is one the voice speaks, among the policy's `engines`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
+- **A voice with a `[reading]` table** (`docs/voice-plan.md`, 「A reading voice」) may sound different from one part to
+  the next of a line with alerts (「Briefings」).
 - **The cursor is the last voice's `name`.** A name no voice holds is answered 404 `not-found`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
   voice, each one English word: `neutral`, `happy`, `sad`, `surprised`, `angry`, `sleepy`, `laughing`,
@@ -173,8 +175,15 @@ asking `Accept: application/json`.
 - **While the line is made, either `sound` route answers 200 with the whole sound from its start,** ignoring
   `Range` and carrying no length, and goes on as the file grows until the sound is whole. A sound broken off, by a
   failure of the speech API or by a stop, cuts the read without ending its body, so no half a sound reads as a
-  whole one; the engine ends such a synthesis `failed` and removes its file. Once it is done the routes answer as
-  they always have.
+  whole one, and the engine removes its file. Once it is done the routes answer as they always have.
+- **A read that was cut is settled by the state.** `failed` and `stopped` are ends, and no sound comes. `speaking` is
+  a line with alerts being made again without them, the rest of it not to be had either or its sound too long to be
+  joined (「Briefings」), or for a moment one whose end is not written yet: its reader drops what it heard and reads
+  `sound` again from its start, answered 404 until the new first sound stands and with the whole sound once the line
+  is `done`, until it is answered or the state is an end. No second `synthesis.sounding` or `briefing.sounding` tells
+  of it, and `soundAt` and `timings` stay those of the first. A read that came to its end is whole, whatever the state
+  then says: a line whose encoder failed is `speaking` while the sound to be kept is made again, and its reader reads
+  nothing again.
 
 ### Its states
 
@@ -222,7 +231,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it | the API's address, and that it did not answer within the span |
+| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that never begins to be heard, whose words are asked again without alerts (「Briefings」) |
 | a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
@@ -392,11 +401,11 @@ any other way.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?` | 201, the briefing; 200, the one its `key` already names |
+| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
 | `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `after`, `limit` | a page of briefings, newest first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
-| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it |
+| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it or alerts are joined into it |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
@@ -429,6 +438,57 @@ any other way.
   kept as any briefing's, `voiceName` naming the voice they are written for. Its sound is a 24 kHz mono 16-bit WAV
   that grows as the service gives it, its header's two sizes the largest there are, and once the service ends it is
   kept as OGG/Opus where every synthesis's sound is. A restart does not say such a line again: it ends `failed`.
+- **A briefing may hold alerts,** short sounds joined into its own sound. `alerts` lists at most 8, more being 400
+  `bad-request`, each `{sound, at}`: `sound` is a name in the `[alerts]` table of the voice's folder
+  (`docs/voice-plan.md`, 「The voices」), and `at` how many characters (Unicode scalar values) stand before the words
+  it is heard before, counted in `spoken` where the caller gave it and in `text` as it was sent otherwise. The sounds
+  are part of the sound kept and served. While it is made that sound is a 24 kHz mono 16-bit WAV that grows, as a
+  registered service's is, and then OGG/Opus.
+  - An alert whose sound the folder does not give, or whose place the spoken words do not settle, is left out and told
+    in the journal: one after a web address in `text`, which the script takes out, one inside a word, a number or an
+    abbreviation said, `spoken` the caller gave included, or one no word follows. An apostrophe, `-`, `_`, `/`, `&` or
+    `@` between two letters or figures makes one word of them (`24/7`, `R&D`); where signs stand in a row, as in
+    `C++/Rust` or `https://`, none of them does. One asked between a word and the signs closing it is heard after
+    those signs.
+  - A full stop no space follows stands inside a name or an abbreviation before a small letter, whatever letter or
+    figure is before it (`main.rs`, `h264.mp4`, `s3.example.com`, a Korean word before `pdf`), between two capitals
+    where a third follows (`README.MD`), after a single Latin letter another Latin letter follows (`U.S.`), after a
+    Latin letter before a single one with a stop of its own (`Ph.D.`), after the last letter of such a run where a
+    letter or a figure is written onto it, and after a Latin letter before a figure (`No.5`). A `.`, `,`, `:` or `~`
+    between two figures stands inside a number or a span (`3.5`, `10:30`, `3~5`).
+  - A sentence's end written the same way with no space after it, as in `Done.3`, `done.next`, `Plan B.Next`,
+    `Total 3.next` or `API.CPU`, or a Korean sentence before a small Latin letter, is read as one too, so an alert asked
+    there is left out; with a space after the stop it is heard. A name written as any other sentence's end is taken for
+    one, so an alert is heard inside it: `Mr.Kim` and `Report.PDF`, written as `Done.Next` is, `file2.PDF`, and a Korean
+    word before `.PDF` or `.7z`. One is heard too inside a span whose first figure has a word after it (`3pm~5pm`).
+  - A stretch of signs alone, such as an ellipsis or an opening bracket, is never asked of the speech API by itself:
+    it is said with the words after it, and its alerts and theirs are heard in order before the signs. A line of signs
+    alone is said without its alerts.
+  - A line no alert is left in is made and kept exactly as one that asked none.
+  - A part is had once 50 ms of its speech, 2,400 bytes, came, and nothing of it is heard before: an alert after the
+    first part is written only then. One is not had whatever the cause: its speech API refusing it, answering it in
+    another form than bare samples (「A speech API」), ending its answer or breaking off before then, or passing the
+    speech answer's clock (「The clocks」). No word can be heard in 50 ms, so asking its words again repeats none.
+  - Where a part after the first is not had, the line goes on in the same sound: its words from that part to its end
+    are asked once more as one part and joined with no further alert, which the journal tells. The reader is not cut
+    and hears no word twice.
+  - A line is made again whole without its alerts, which the journal tells, where its first part or that rest of it is
+    not had, where its sound would pass thirty minutes, or where its encoder fails. In the first two its reader, where
+    something of it was already being heard, is cut and reads the sound again (「Hearing a line while it is made」). An
+    encoder is run only once the line's sound is whole, so a reader hears that sound to its end, alerts and all, and
+    is not cut: it has nothing to read again, and only the sound kept is without alerts. A speech API that breaks off
+    a part past its first 50 ms fails the line, as it does any line whose sound is being heard, since which words were
+    heard is not known; a first part whose opening alert still waits for its loudness has not been heard, and the line
+    is made again whole.
+  - In a voice with a `[reading]` table (`docs/voice-plan.md`, 「A reading voice」), the voice may sound different from
+    one part of the line to the next.
+  - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
+    speech an alert opening the line waits for. A speech server answers nothing until it holds a card and its first
+    sound stands, so a part queued for a card and a server that will never answer look the same from outside: a
+    shorter clock would give up a part whose turn is coming and queue its words anew. The line may therefore stand
+    silent before a part while a card is awaited, and a server that never answers is waited for once for the part, once
+    for the rest of the line and once for the whole of it.
+  - A line a registered service says, and one a restart takes up again, are said without alerts.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
   synthesis holds that speaks no briefing is answered 409 `conflict`.
@@ -874,13 +934,28 @@ its `GET /v1/voices` through its node's shell with no card.
 
 | Call | Route | Used for |
 |---|---|---|
-| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
+| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream, for each part of a line alerts are joined into and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
 | the models | `GET <address>/v1/models` | the speech server's models, listed as the speech API's |
 | the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 
 The address, the model, the voice and the key's file are the voice's own (`docs/voice-plan.md`, 「The voices」), so
 any API of this shape serves. The key, where one is named, goes as the bearer. A non-2xx answer fails the line with
 the address, the status and the start of the body; the synthesis asks no card for such a line.
+
+A part of a line with alerts is asked as bare samples, which name themselves by no header of their own, so its answer is
+held to them before any of it is heard, each check made as soon as it can be: its `Content-Type` once its head came, its
+first 16 bytes, or all of a shorter answer, once they came, and then its length, its first 2,400 bytes (50 ms) being
+waited for however they are cut. One that ends before them is refused, how many bytes came being told, since the words
+asked are not in it. It is refused too where the type is a text's, JSON's or an encoded sound's (`audio/` `mpeg`, `mp3`,
+`aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and, whatever the type, where the bytes open an Ogg, WAV, FLAC or WebM
+file, an MP4 by its `ftyp`, an MP3's tags, an MPEG Layer III frame or an ADTS frame of AAC in one or two channels,
+whatever its original and copyright marks, or are all UTF-8 text holding no control character but tabs and line ends,
+which samples near silence hold. An answer the first two refuse is not waited for, though its call stands open. A type
+that is missing or none of these decides nothing. So with no type to tell it, AAC without ADTS heads, in three channels
+or more, or in an ADTS frame whose channel configuration is 0, an MP4 that does not open on `ftyp`, and any other form
+not named here are taken for samples, and an answer that stands still before its sixteenth byte is waited for on the
+speech answer's clock, since so few bytes do not tell a text from quiet speech. A speech stream's `pcm` is handed on
+unchecked.
 
 The speech server is the one `[speech_server]` names, called on a voice node through that node's shell (「The speech
 API」).
