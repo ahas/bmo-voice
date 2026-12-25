@@ -14,7 +14,7 @@ use axum::response::Json;
 use axum::routing::{post, put};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::http::{Served, router};
-use bmo_voice::speech::services::address::{Clients, checked, public};
+use bmo_voice::speech::services::address::{Clients, checked};
 use bmo_voice::speech::services::{Call, Failed, Form, Provider, Services};
 use bmo_voice::units::Units;
 use bmo_voice::wire::SpeechKind;
@@ -486,8 +486,6 @@ fn a_persons_address_is_the_internets_alone() {
 
   for at in inside {
     for written in [IpAddr::V4(at), IpAddr::V6(at.to_ipv6_mapped())] {
-      assert!(!public(written), "{written}");
-
       let address = format!("https://{}", SocketAddr::new(written, 443));
 
       assert!(checked(Some(7), &address).is_err(), "{address}");
@@ -495,7 +493,6 @@ fn a_persons_address_is_the_internets_alone() {
     }
   }
 
-  assert!(public(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
   // A number written whole is the same address.
   assert!(checked(Some(7), "https://2130706433").is_err());
   assert!(checked(Some(7), "https://api.example.com").is_ok());

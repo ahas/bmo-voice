@@ -61,6 +61,8 @@ path = "tests/main.rs"
 # The client the service states its attachment through.
 bmo-app-attach = { path = "../../base/app-sdk/crates/attach" }
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport", features = ["serve"] }
+# A service's way to its database: the adoption of an earlier record of migrations.
+bmo-app-store = { path = "../../base/app-sdk/crates/store" }
 # The shared pieces: the harness plugin's MCP server, the API document's parts, the settings and the files around them.
 bmo-app-mcp = { path = "../../base/app-sdk/crates/mcp" }
 bmo-app-openapi = { path = "../../base/app-sdk/crates/openapi" }

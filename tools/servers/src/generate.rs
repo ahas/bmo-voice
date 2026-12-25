@@ -8,9 +8,9 @@ use std::time::Duration;
 use bmo_voice::client::{ClientFailure, VoiceClient};
 use bmo_voice::wire::{NewSynthesis, PageQuery, Synthesis, SynthesisState};
 
-use crate::call::Answer;
 use crate::ground::Ground;
 use crate::servers::{client_of, failure_text};
+use bmo_app_call::Answer;
 
 /// The entry's full name.
 pub const ENTRY: &str = "voice/generate";
@@ -173,7 +173,7 @@ pub async fn generate(ground: &Ground, settings: &Path, asked: &Asked) -> Answer
 pub async fn generate_at(ground: &Ground, settings: &Path, asked: &Asked, pace: Pace) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
   let taken = client
     .create_synthesis(&NewSynthesis {
@@ -191,13 +191,13 @@ pub async fn generate_at(ground: &Ground, settings: &Path, asked: &Asked, pace: 
   let taken = match taken {
     Ok(taken) => taken,
     Err(failure) if no_such_voice(&failure) => {
-      return Answer::error(unknown_voice(&client, &asked.voice_name).await);
+      return Answer::refusal(unknown_voice(&client, &asked.voice_name).await);
     }
-    Err(failure) => return Answer::error(failure_text(&failure)),
+    Err(failure) => return Answer::refusal(failure_text(&failure)),
   };
   let synthesis = match ended(&client, taken, pace).await {
     Ok(synthesis) => synthesis,
-    Err(failure) => return Answer::error(failure_text(&failure)),
+    Err(failure) => return Answer::refusal(failure_text(&failure)),
   };
 
   if let Some(why) = not_spoken(&synthesis) {
@@ -207,17 +207,17 @@ pub async fn generate_at(ground: &Ground, settings: &Path, asked: &Asked, pace: 
       .map(|on| format!(", waiting on: {on}"))
       .unwrap_or_default();
 
-    return Answer::error(format!("{why}{waits}"));
+    return Answer::refusal(format!("{why}{waits}"));
   }
 
   let bytes = match client.synthesis_sound(synthesis.id, None).await {
     Ok(bytes) => bytes,
-    Err(failure) => return Answer::error(failure_text(&failure)),
+    Err(failure) => return Answer::refusal(failure_text(&failure)),
   };
   let path = ground.target(asked.path.as_deref(), &format!("generated-{}.ogg", synthesis.id));
 
   match ground.write(&path, &bytes) {
     Ok(()) => Answer::text(written_text(&path, bytes.len(), &synthesis)),
-    Err(why) => Answer::error(why),
+    Err(why) => Answer::refusal(why),
   }
 }

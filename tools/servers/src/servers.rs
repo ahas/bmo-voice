@@ -11,7 +11,7 @@ use bmo_voice::mcp::ToolFailure;
 use bmo_voice::settings::{SETTINGS_VARIABLE, Settings};
 use bmo_voice::wire::{PageQuery, VoiceServer};
 
-use crate::call::Answer;
+use bmo_app_call::Answer;
 
 /// The settings file where the variable names none: the one under the link of the voice's deploy tree, below the
 /// home, since the tool host runs the registry's copy of the placed folder, which stands in no release.
@@ -116,11 +116,11 @@ pub fn client_of(settings: &Path) -> Result<VoiceClient, String> {
 pub async fn servers(settings: &Path) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
 
   match listed(&client).await {
     Ok(servers) => Answer::text(servers_text(&servers)),
-    Err(failure) => Answer::error(failure_text(&failure)),
+    Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }

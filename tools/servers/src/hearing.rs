@@ -7,8 +7,8 @@ use bmo_voice::client::{ClientFailure, VoiceClient};
 use bmo_voice::wire::{HearingCorrection, NewHearingCorrection, PageQuery};
 use serde_json::Value;
 
-use crate::call::Answer;
 use crate::servers::{client_of, failure_text};
+use bmo_app_call::Answer;
 
 /// The entry that writes a row, by its full name.
 pub const LEARN_ENTRY: &str = "voice/hearing_learn";
@@ -74,7 +74,7 @@ pub fn read_forget_arguments(arguments: &Value) -> Result<ForgetAsked, String> {
 pub async fn hearing_learn(settings: &Path, asked: &LearnAsked) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
 
   match client
@@ -87,7 +87,7 @@ pub async fn hearing_learn(settings: &Path, asked: &LearnAsked) -> Answer {
     .await
   {
     Ok(row) => Answer::text(format!("learned {} -> {}", row.heard, row.meant)),
-    Err(failure) => Answer::error(failure_text(&failure)),
+    Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }
 
@@ -117,7 +117,7 @@ async fn learned(client: &VoiceClient) -> Result<Vec<HearingCorrection>, ClientF
 pub async fn hearings_learned(settings: &Path) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
 
   match learned(&client).await {
@@ -129,7 +129,7 @@ pub async fn hearings_learned(settings: &Path) -> Answer {
         .collect::<Vec<_>>()
         .join("\n"),
     ),
-    Err(failure) => Answer::error(failure_text(&failure)),
+    Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }
 
@@ -137,12 +137,12 @@ pub async fn hearings_learned(settings: &Path) -> Answer {
 pub async fn hearing_forget(settings: &Path, asked: &ForgetAsked) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
   let heard = asked.heard.trim();
 
   match client.remove_hearing_correction(heard).await {
     Ok(()) => Answer::text(format!("forgot {heard}")),
-    Err(failure) => Answer::error(failure_text(&failure)),
+    Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }

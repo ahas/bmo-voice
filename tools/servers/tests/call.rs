@@ -2,41 +2,21 @@
 //! `docs/mcp-host.md`, 「A call」): protocol 1, a call of the one entry, and an answer of text pieces.
 
 use serde_json::json;
-use voice_servers_tool::{Asked, ENTRY, GENERATE_ENTRY, SOUND_ENTRY, read_arguments, read_handed};
+use voice_servers_tool::{ENTRY, GENERATE_ENTRY, SOUND_ENTRY, read_arguments, read_handed};
 
 use crate::stand::{call, call_entry, env_without_settings, text, tool};
 
-// "a call is read with its entry and arguments, the record and the sockets beside it passed over"
+// "the record beside a call is read where it stands, and a request without one still reads"
 #[test]
-fn a_call_is_read_with_its_entry_and_arguments() {
+fn a_request_reads_with_or_without_its_record() {
   let handed = read_handed(call(json!({})).to_string().as_bytes()).unwrap();
 
-  assert_eq!(handed.protocol, 1);
-  assert!(matches!(&handed.asked, Asked::Call { entry, .. } if entry == ENTRY));
-  assert_eq!(handed.session["holderName"], "producer");
-}
+  assert_eq!(handed.session.expect("the record")["holderName"], "producer");
 
-// "the resources kinds read, and a kind the tool does not answer reads as another"
-#[test]
-fn the_resources_kinds_and_other_kinds_read() {
   let listed =
     read_handed(json!({ "protocol": 1, "kind": "resources_list" }).to_string().as_bytes()).unwrap();
-  let read = read_handed(
-    json!({ "protocol": 1, "kind": "resources_read", "uri": "voice://servers", "session": {} })
-      .to_string()
-      .as_bytes(),
-  )
-  .unwrap();
-  let claimed = read_handed(
-    json!({ "protocol": 1, "kind": "claim", "url": "https://example.com", "session": {} })
-      .to_string()
-      .as_bytes(),
-  )
-  .unwrap();
 
-  assert_eq!(listed.asked, Asked::ResourcesList);
-  assert!(matches!(&read.asked, Asked::ResourcesRead { uri } if uri == "voice://servers"));
-  assert_eq!(claimed.asked, Asked::Other);
+  assert_eq!(listed.session, None);
 }
 
 // "a request in another protocol, or no request at all, does not read"

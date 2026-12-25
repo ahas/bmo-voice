@@ -18,7 +18,8 @@ mod sound;
 
 use serde_json::{Value, json};
 
-pub use call::{Answer, Asked, Content, Handed, PROTOCOL, read_handed};
+pub use bmo_app_call::{Answer, Asked, Content, Handed, PROTOCOL};
+pub use call::read_handed;
 pub use convert::{
   CONVERT_ENTRY, ConvertAsked, READING_ENTRY, ReadingAsked, conversion_text, convert,
   read_convert_arguments, read_reading_arguments, reading_set,
@@ -66,67 +67,71 @@ async fn standing(session: &Value) -> Result<(std::path::PathBuf, Ground), Strin
 
 /// What a request is answered with on standard output, or why it is answered with none: a kind the tool
 /// does not serve, which the host takes as a failed call.
-pub async fn answer(handed: &Handed) -> Result<Value, String> {
+pub async fn answer(handed: &Handed<Option<Value>>) -> Result<Value, String> {
+  let session = handed.session.as_ref().unwrap_or(&Value::Null);
+
   match &handed.asked {
-    Asked::Call { entry, arguments } => {
+    Asked::Call {
+      entry, arguments, ..
+    } => {
       let answered = match entry.as_str() {
         ENTRY => match read_arguments(arguments) {
           Ok(()) => match settings_of_process() {
             Ok(settings) => servers(&settings).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         GENERATE_ENTRY => match read_generate_arguments(arguments) {
-          Ok(asked) => match standing(&handed.session).await {
+          Ok(asked) => match standing(session).await {
             Ok((settings, ground)) => generate(&ground, &settings, &asked).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         SOUND_ENTRY => match read_sound_arguments(arguments) {
-          Ok(asked) => match standing(&handed.session).await {
+          Ok(asked) => match standing(session).await {
             Ok((settings, ground)) => sound(&ground, &settings, &asked).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         CONVERT_ENTRY => match read_convert_arguments(arguments) {
           Ok(asked) => match settings_of_process() {
             Ok(settings) => convert(&settings, &asked).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         READING_ENTRY => match read_reading_arguments(arguments) {
           Ok(asked) => match settings_of_process() {
             Ok(settings) => reading_set(&settings, &asked).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         LEARN_ENTRY => match read_learn_arguments(arguments) {
           Ok(asked) => match settings_of_process() {
             Ok(settings) => hearing_learn(&settings, &asked).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         LEARNED_ENTRY => match read_learned_arguments(arguments) {
           Ok(()) => match settings_of_process() {
             Ok(settings) => hearings_learned(&settings).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
         FORGET_ENTRY => match read_forget_arguments(arguments) {
           Ok(asked) => match settings_of_process() {
             Ok(settings) => hearing_forget(&settings, &asked).await,
-            Err(why) => Answer::error(why),
+            Err(why) => Answer::refusal(why),
           },
-          Err(why) => Answer::error(why),
+          Err(why) => Answer::refusal(why),
         },
-        other => Answer::error(format!(
+        other => Answer::refusal(format!(
           "this tool answers {ENTRY}, {GENERATE_ENTRY}, {CONVERT_ENTRY}, {READING_ENTRY}, {LEARN_ENTRY}, {LEARNED_ENTRY}, \
            {FORGET_ENTRY} and {SOUND_ENTRY}, not {other}"
         )),

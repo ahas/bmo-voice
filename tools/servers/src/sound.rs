@@ -6,9 +6,9 @@ use std::path::Path;
 
 use bmo_voice::wire::{Synthesis, SynthesisState};
 
-use crate::call::Answer;
 use crate::ground::Ground;
 use crate::servers::{client_of, failure_text};
+use bmo_app_call::Answer;
 
 /// The entry's full name.
 pub const ENTRY: &str = "worker/voice_sound";
@@ -80,20 +80,20 @@ pub fn not_finished(synthesis: &Synthesis) -> Option<String> {
 pub async fn sound(ground: &Ground, settings: &Path, asked: &Asked) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
   let synthesis = match client.synthesis(asked.synthesis_id).await {
     Ok(synthesis) => synthesis,
-    Err(failure) => return Answer::error(failure_text(&failure)),
+    Err(failure) => return Answer::refusal(failure_text(&failure)),
   };
 
   if let Some(why) = not_its_own(&synthesis, &asked.key).or_else(|| not_finished(&synthesis)) {
-    return Answer::error(why);
+    return Answer::refusal(why);
   }
 
   let bytes = match client.synthesis_sound(asked.synthesis_id, None).await {
     Ok(bytes) => bytes,
-    Err(failure) => return Answer::error(failure_text(&failure)),
+    Err(failure) => return Answer::refusal(failure_text(&failure)),
   };
 
   match ground.write(Path::new(&asked.path), &bytes) {
@@ -103,6 +103,6 @@ pub async fn sound(ground: &Ground, settings: &Path, asked: &Asked) -> Answer {
       asked.path,
       bytes.len()
     )),
-    Err(why) => Answer::error(why),
+    Err(why) => Answer::refusal(why),
   }
 }

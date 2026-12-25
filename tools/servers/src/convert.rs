@@ -6,8 +6,8 @@ use std::path::Path;
 
 use bmo_voice::wire::{NewSpokenConversion, NewVoiceName, SpokenConversion};
 
-use crate::call::Answer;
 use crate::servers::{client_of, failure_text};
+use bmo_app_call::Answer;
 
 /// The conversion entry's full name.
 pub const CONVERT_ENTRY: &str = "voice/convert";
@@ -115,7 +115,7 @@ fn reason_name(left: &bmo_voice::wire::Left) -> String {
 pub async fn convert(settings: &Path, asked: &ConvertAsked) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
   let made = client
     .convert_spoken(&NewSpokenConversion {
@@ -127,7 +127,7 @@ pub async fn convert(settings: &Path, asked: &ConvertAsked) -> Answer {
 
   match made {
     Ok(made) => Answer::text(conversion_text(&made)),
-    Err(failure) => Answer::error(failure_text(&failure)),
+    Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }
 
@@ -135,7 +135,7 @@ pub async fn convert(settings: &Path, asked: &ConvertAsked) -> Answer {
 pub async fn reading_set(settings: &Path, asked: &ReadingAsked) -> Answer {
   let client = match client_of(settings) {
     Ok(client) => client,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
 
   match client
@@ -154,6 +154,6 @@ pub async fn reading_set(settings: &Path, asked: &ReadingAsked) -> Answer {
       if row.ko.is_empty() { "(as written)" } else { &row.ko },
       if row.en.is_empty() { "(as written)" } else { &row.en }
     )),
-    Err(failure) => Answer::error(failure_text(&failure)),
+    Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }

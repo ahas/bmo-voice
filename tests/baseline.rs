@@ -1,5 +1,5 @@
 //! The schema's starting point (docs/store.md, 「The migrations」): an install holding the record of the last release
-//! before 1.0.0 is taken as it stands, and one holding part of it is refused.
+//! before 1.0.0 is taken as it stands.
 
 use bmo_voice::store::migration::{
   BASELINE, BEFORE, BRIEFING_SERVICE, HEARING_CORRECTIONS, MIGRATIONS_TABLE, NAME_SEEDS, PRINT_COUNTS,
@@ -49,8 +49,8 @@ async fn recorded(db: &DatabaseConnection) -> Vec<String> {
 }
 
 // A blank database holding the baseline's schema and a row, recorded as an install from before 1.0.0 that ran
-// the first `through` migrations of its last release.
-async fn installed(scratch: &Scratch, through: usize) -> DatabaseConnection {
+// every migration of its last release.
+async fn installed(scratch: &Scratch) -> DatabaseConnection {
   let db = bmo_voice::store::connect(&scratch.address(), 2).await.unwrap();
   db.execute_unprepared(SCHEMA).await.unwrap();
   db.execute_unprepared(&format!(
@@ -58,7 +58,7 @@ async fn installed(scratch: &Scratch, through: usize) -> DatabaseConnection {
   ))
   .await
   .unwrap();
-  for version in &BEFORE[..through] {
+  for version in BEFORE {
     db.execute_unprepared(&format!(
       r#"INSERT INTO "{MIGRATIONS_TABLE}" ("version", "applied_at") VALUES ('{version}', 1)"#
     ))
@@ -74,7 +74,7 @@ async fn installed(scratch: &Scratch, through: usize) -> DatabaseConnection {
 #[tokio::test]
 async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_rewritten() {
   let scratch = Scratch::new().await;
-  let db = installed(&scratch, BEFORE.len()).await;
+  let db = installed(&scratch).await;
   let (whole, _blank) = blank().await;
 
   bmo_voice::store::migration::up(&db).await.unwrap();
@@ -112,14 +112,4 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
     ]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
-}
-
-#[tokio::test]
-async fn an_install_short_of_the_last_release_before_the_baseline_is_refused() {
-  let scratch = Scratch::new().await;
-  let db = installed(&scratch, 3).await;
-
-  let refused = bmo_voice::store::migration::up(&db).await.unwrap_err().to_string();
-  assert!(refused.contains(BEFORE[2]), "{refused}");
-  assert_eq!(recorded(&db).await.len(), 3);
 }
