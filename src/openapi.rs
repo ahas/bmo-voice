@@ -1026,7 +1026,7 @@ pub fn openapi() -> Value {
     "security": [{ "bearer": [] }],
     "x-layer": "upstream",
     "x-stage": 4,
-    "x-calls": ["arbiter"],
+    "x-calls": [],
     "x-harness": { "plugin": PLUGIN, "mcp": MCP, "entry": ENTRY },
     "tags": [
       { "name": "health" },

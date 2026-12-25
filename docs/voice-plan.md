@@ -79,7 +79,7 @@ caller does with the sound is the caller's.
   precision. A machine with no CUDA runs it on the processor.
 - **On the processor it hears on four threads.**
 - **The service runs one transcription at a time** (`docs/boundary-api.md`, 「Transcriptions」).
-- **It asks the card arbiter for no turn.** A transcription is short work the processor carries as well, so it
+- **It asks the card master for no turn.** A transcription is short work the processor carries as well, so it
   never makes a model resting on the card give way for it and never waits in the card's line behind other work.
   While it holds the lock it is the card's one occupant as the card master's rules require, and a claim that comes
   meanwhile waits for it to end.
@@ -423,7 +423,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   once a turn is given; it asks each piece, and each utterance heard on the card, whether the turn carries on, rests between lines with its weights on the
   card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. At the server's start it asks one normal ticket and rests once the
   weights stand. A ticket is
-  asked without a `need`. Where no arbiter answers, the lock is taken as it comes.
+  asked without a `need`. Where no queue answers, the lock is taken as it comes.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins and, in place of the runtime
   that package asks for, the `onnxruntime-gpu` it pins; Supertonic's model stands in
@@ -449,12 +449,12 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   - `install <name> --from <folder>` keeps a voice's files in the data root's folder, builds on each node what it
     lacks as `sync` does, pushes and asks each server to list the name; `voices` and `health` ask the running servers;
     `nodes` shows the list.
-  - `adapter` answers the card arbiter: `install` puts the node last on the list, runs `sync` on it, enables its unit
+  - `adapter` answers the card master: `install` puts the node last on the list, runs `sync` on it, enables its unit
     and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
     installation; `start` brings the unit up and allows the card back, and `stop` bans the card and leaves the unit
     standing — the voice yields its card by its process (the card master's docs/placement.md, 「Yielding by the
     process」) — while `health` answers `stopped` as long as the card stands banned; `placed` reads the list.
-- **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
+- **The unit** declares the server to the node's card master as `BMO_CARD_SERVICE=voice`.
 - **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and
   stand there only while the turn is held; the hearing model's card copy adds about 3.9 GB. The hearing model's two copies take about
   12 GB of the node's memory. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:

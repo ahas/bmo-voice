@@ -42,7 +42,7 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   rollback. Each voice is put there with `install`.
 - **The card declaration:** the deploy tree is one of the card master's declaration roots, so the master
   reads `weights/voice.card.toml` from the release the tree's link names now and runs its adapter, the node scripts'
-  own, from the release's `weights/`, on the release's settings. The deployment's arbiter settings name the tree
+  own, from the release's `weights/`, on the release's settings. The deployment's card master's settings name the tree
   among the roots; nothing here writes them.
 - **A deployment's own voice and names** are set once by hand, never carried by the repository: its own voice's
   files with `scripts/voice-speech.ts install` and the voice itself with `scripts/voice-install.ts --add` (`docs/voice-plan.md`, 「The voices」), and the readings of the names

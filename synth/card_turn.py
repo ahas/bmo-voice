@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """The speech server's turn on the node's card (docs/voice-plan.md, 「How it holds the card」).
 
-The node's card arbiter keeps the queue of occupants; this client asks the ticket routes it publishes
+The node's card queue keeps the queue of occupants; this client asks the ticket routes it publishes
 (`docs/voice-plan.md`, 「The card turn」) over the node's loopback, and takes the node's card lock itself
 once a turn is given. It carries no code of the queue's: the contract it meets is the routes'.
 
@@ -24,8 +24,8 @@ A ticket is never asked with a `need`: the master weighs it against the card's f
 room there, would leave the holder beside it standing instead of stopping it (the card master's
 yielding of processes).
 
-Where nothing answers at the arbiter's address the node keeps no queue and the lock is taken as it comes.
-An arbiter that answers with anything else is one whose queue is the only place to wait: the ask is made
+Where nothing answers at the queue's address the node keeps no queue and the lock is taken as it comes.
+A queue that answers with anything else is one whose queue is the only place to wait: the ask is made
 again and the lock is never taken outside that queue.
 """
 
@@ -40,9 +40,9 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-# The port the node's card arbiter answers the ticket routes on (docs/voice-plan.md, 「The card turn」).
+# The port the node's card queue answers the ticket routes on (docs/voice-plan.md, 「The card turn」).
 PORT = int(os.environ.get("CARD_TURN_PORT", "7439"))
-# Longest an ask is held open before it is made again, the arbiter's own bound (「Handing on」).
+# Longest an ask is held open before it is made again, the queue's own bound (「Handing on」).
 HOLD_OPEN_S = 20.0
 # Pause before an ask is made again where one came back early with nothing to act on.
 AGAIN_S = 0.5
@@ -57,15 +57,15 @@ class Stale(Exception):
     brought is given back."""
 
 
-class ArbiterFault(Exception):
-    """The arbiter answered, but not with a ticket: a status other than a ticket's `200`, `201` and
+class QueueFault(Exception):
+    """The queue answered, but not with a ticket: a status other than a ticket's `200`, `201` and
     `202`, an answer that cannot be read, or a connection that broke after it was taken. The node keeps
     a queue, so the turn keeps its place there and asks again."""
 
 
 @dataclass(frozen=True)
 class Answer:
-    """What the arbiter said of a ticket: whether its turn is given, where it stands while it waits,
+    """What the queue said of a ticket: whether its turn is given, where it stands while it waits,
     whether it rests, and whom it is to let go for where it is told to."""
 
     turn: bool
@@ -99,7 +99,7 @@ class CardTurn:
     them off again. Whoever works on the card holds `card_lock` across the work. It is taken before the turn
     is told as held, so whoever waits for it on a held turn is let through once the weights are there.
 
-    `log` hears what the arbiter says that is worth a journal line."""
+    `log` hears what the queue says that is worth a journal line."""
 
     def __init__(self, service: str, lock: Path | str, port: int = PORT, on_ready=None, on_yield=None,
                  log=lambda said: None) -> None:
@@ -131,7 +131,7 @@ class CardTurn:
 
     def want(self, waited_s: float = 0.0) -> None:
         """A line is in hand, waiting since `waited_s`: where the turn only waits for the rest seat, its
-        `rest: true` ticket is given back and a normal one is asked, which the arbiter weighs against the
+        `rest: true` ticket is given back and a normal one is asked, which the queue weighs against the
         other occupants; where the card is held or a normal ticket stands, nothing changes."""
         with self._mutex:
             self._wanted = True
@@ -150,14 +150,14 @@ class CardTurn:
 
             ticket = self._ticket
 
-        # No arbiter keeps a queue here, so nobody else waits for the card.
+        # No queue keeps a queue here, so nobody else waits for the card.
         if ticket is None:
             return True
 
         try:
             answered = self._call("GET", f"{self.base}/{ticket}?nextWaitedMs={ms(next_waited_s)}")
-        except ArbiterFault:
-            # Anything but a plain keep — a fault, a gone ticket, no arbiter — lets the card go.
+        except QueueFault:
+            # Anything but a plain keep — a fault, a gone ticket, no queue — lets the card go.
             answered = None
 
         kept = answered is not None and answered[0] == 200 and answered[1].get("keep") is True
@@ -192,7 +192,7 @@ class CardTurn:
 
             try:
                 answered = self._call("PATCH", f"{self.base}/{ticket}", {"resting": True})
-            except ArbiterFault:
+            except QueueFault:
                 answered = None
 
             kept = answered is not None and answered[0] == 200 and answered[1].get("resting") is True
@@ -201,7 +201,7 @@ class CardTurn:
                 self._go(RESTING)
 
         if not kept:
-            # An arbiter that keeps no rests, or a ticket it no longer holds: let the card go.
+            # A queue that keeps no rests, or a ticket it no longer holds: let the card go.
             self._give_way(COMING)
 
     def ready(self) -> bool:
@@ -267,7 +267,7 @@ class CardTurn:
         if give_back is not None:
             try:
                 self._call("DELETE", f"{self.base}/{give_back}")
-            except ArbiterFault:
+            except QueueFault:
                 pass
 
         if state in (ASKING, COMING, RESTING):
@@ -292,10 +292,10 @@ class CardTurn:
                     os.close(fd)
 
         if ticket is not None:
-            # A ticket is given back as best it can be: the arbiter ends it when this asker leaves too.
+            # A ticket is given back as best it can be: the queue ends it when this asker leaves too.
             try:
                 self._call("DELETE", f"{self.base}/{ticket}")
-            except ArbiterFault:
+            except QueueFault:
                 pass
 
         self._go(state, waited_s=waited_s)
@@ -342,14 +342,14 @@ class CardTurn:
                     self._ticket = None
 
             return
-        except ArbiterFault as fault:
+        except QueueFault as fault:
             self.log(f"card-turn: {fault}; the turn is still waited for in the queue")
             time.sleep(AGAIN_S)
 
             return
 
         if answered is None:
-            # Nothing answers at the arbiter's address: the node keeps no queue, and the lock is taken
+            # Nothing answers at the queue's address: the node keeps no queue, and the lock is taken
             # as it comes.
             fd = self._try_lock()
 
@@ -414,7 +414,7 @@ class CardTurn:
 
         try:
             answered = self._ask_after(ticket)
-        except ArbiterFault:
+        except QueueFault:
             time.sleep(AGAIN_S)
 
             return True
@@ -424,7 +424,7 @@ class CardTurn:
                 return False
 
         if answered is None or not answered.turn:
-            # No arbiter, or a ticket it no longer holds: come back to the seat afresh.
+            # No queue, or a ticket it no longer holds: come back to the seat afresh.
             self._give_way(COMING)
 
             return False
@@ -441,11 +441,11 @@ class CardTurn:
         with self._mutex:
             return generation == self._generation and self._state == RESTING
 
-    # The arbiter's routes.
+    # The queue's routes.
 
     def _ask(self, generation: int, rest: bool, waited_s: float | None) -> Answer | None:
         """The ticket asked after where one stands, asked for where it does not, the answer held open
-        until the turn comes; None where nothing answers at the arbiter's address."""
+        until the turn comes; None where nothing answers at the queue's address."""
         with self._mutex:
             ticket = self._ticket
 
@@ -473,7 +473,7 @@ class CardTurn:
 
     def _ask_after(self, ticket: int | None) -> Answer | None:
         """The standing ticket asked after with its answer held open until the turn is given or the
-        turn is told to give way; None where no arbiter answers or the ticket is gone."""
+        turn is told to give way; None where no queue answers or the ticket is gone."""
         if ticket is None:
             return None
 
@@ -495,7 +495,7 @@ class CardTurn:
 
         if status not in (200, 201, 202):
             code = body.get("code") or "no-ticket"
-            raise ArbiterFault(f"the arbiter answered {status} {code}: {body.get('error', 'without a ticket')}")
+            raise QueueFault(f"the queue answered {status} {code}: {body.get('error', 'without a ticket')}")
 
         with self._mutex:
             if generation == self._generation:
@@ -508,14 +508,14 @@ class CardTurn:
         if strange:
             try:
                 self._call("DELETE", f"{self.base}/{body['id']}")
-            except ArbiterFault:
+            except QueueFault:
                 pass
 
         raise Stale
 
     def _call(self, method: str, url: str, body: dict | None = None) -> tuple[int, dict] | None:
-        """One call of the arbiter, its answer waited for: the status and the JSON body, or None where
-        the connection is refused, so nothing answers at the arbiter's address."""
+        """One call of the queue, its answer waited for: the status and the JSON body, or None where
+        the connection is refused, so nothing answers at the queue's address."""
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json"})
 
@@ -526,14 +526,14 @@ class CardTurn:
             try:
                 return refused.code, _json_of(refused.read() or b"{}")
             except ValueError:
-                raise ArbiterFault(f"the arbiter answered {refused.code} with an answer that cannot be read") from None
+                raise QueueFault(f"the queue answered {refused.code} with an answer that cannot be read") from None
         except urllib.error.URLError as why:
             if isinstance(why.reason, ConnectionRefusedError):
                 return None
 
-            raise ArbiterFault(f"the arbiter's answer broke: {why.reason}") from None
+            raise QueueFault(f"the queue's answer broke: {why.reason}") from None
         except (OSError, http.client.HTTPException, ValueError) as why:
-            raise ArbiterFault(f"the arbiter's answer broke: {type(why).__name__}") from None
+            raise QueueFault(f"the queue's answer broke: {type(why).__name__}") from None
 
     def _try_lock(self) -> int | None:
         """The card lock taken without waiting: its handle, or None where another occupant holds it."""
@@ -559,6 +559,6 @@ def _json_of(text: bytes) -> dict:
     said = json.loads(text)
 
     if not isinstance(said, dict):
-        raise ValueError("the arbiter answered with something that is not an object")
+        raise ValueError("the queue answered with something that is not an object")
 
     return said

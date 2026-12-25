@@ -187,7 +187,7 @@ function unitText(): string {
     // Under WSL the driver's libraries are kept here; a directory that is not there is passed over.
     "Environment=LD_LIBRARY_PATH=/usr/lib/wsl/lib",
     "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib",
-    // Declared to the node's card arbiter, which on a node reserved for another service ends a holder of the card
+    // Declared to the node's card master, which on a node reserved for another service ends a holder of the card
     // lock that names another.
     `Environment=BMO_CARD_SERVICE=${VOICE_SERVICE}`,
     `Environment=SUPERTONIC_CACHE_DIR=%h/${supertonicPlace}`,

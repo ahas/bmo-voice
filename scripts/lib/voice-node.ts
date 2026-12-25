@@ -15,7 +15,7 @@ import type { NodeShell } from "./node-shell";
 // service's answer for it.
 
 // The voice's own name, the one a node's role may reserve the node for and its server declares to the node's card
-// arbiter.
+// master.
 export const VOICE_SERVICE = "voice";
 
 // Where everything lands on the node, relative to its home (`weights/checkpoints.toml`).

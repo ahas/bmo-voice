@@ -69,7 +69,7 @@ The voice node list: the nodes whose speech server speaks a line (`docs/voice-pl
 | `position` | its place in the list |
 | `added_at` | when it was put on the list |
 
-It starts empty. The card arbiter changes it through the voice's adapter; nothing else keeps a list of voice
+It starts empty. The card master changes it through the voice's adapter; nothing else keeps a list of voice
 nodes.
 
 ### `voice_briefings`
@@ -137,7 +137,7 @@ A row's `state` moves as the boundary's state machine says (`docs/boundary-api.m
 ```mermaid
 flowchart TD
   W[waiting] -->|card granted| S[speaking]
-  S -->|the node's arbiter gives no place| W
+  S -->|the node's card queue gives no place| W
   S -->|sound kept| D[done]
   W -->|refused, caller's clock| F[failed]
   S -->|node's answer or progress clock, caller's clock| F

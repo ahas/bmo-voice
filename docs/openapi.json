@@ -18,9 +18,7 @@
   ],
   "x-layer": "upstream",
   "x-stage": 4,
-  "x-calls": [
-    "arbiter"
-  ],
+  "x-calls": [],
   "x-harness": {
     "plugin": "bmo-voice",
     "mcp": "bmo-voice mcp",

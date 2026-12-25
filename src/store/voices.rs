@@ -168,7 +168,7 @@ pub async fn seed_names(db: &DatabaseConnection, seeds: &[VoiceName], now: i64) 
   Ok(given)
 }
 
-/// The voice node list, the voice's own placement in the order the card arbiter placed it.
+/// The voice node list, the voice's own placement in the order the card master placed it.
 pub async fn node_names(db: &DatabaseConnection) -> Result<Vec<String>, StoreError> {
   all(db, r#"SELECT "name" FROM "voice_nodes" ORDER BY "position", "name""#, vec![])
     .await?
