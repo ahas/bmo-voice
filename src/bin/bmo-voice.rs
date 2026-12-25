@@ -382,7 +382,9 @@ async fn main() -> ExitCode {
 
     return match dropped {
       Ok(dropped) => {
-        dropped.iter().for_each(|key| println!("drop-settings: {key} is taken out of the settings"));
+        dropped
+          .iter()
+          .for_each(|key| println!("drop-settings: {key} is taken out of the settings"));
         ExitCode::SUCCESS
       }
       Err(why) => {

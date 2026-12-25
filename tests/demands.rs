@@ -661,9 +661,11 @@ async fn with_nothing_granting_cards_a_line_is_refused_at_once_and_nothing_is_as
   account.fillers.lock().unwrap().clear();
 
   let mut told = vec![];
-  let refused = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |why| told.push(why.to_owned()))
-    .await
-    .expect_err("there is no card to be had");
+  let refused = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |why| {
+    told.push(why.to_owned())
+  })
+  .await
+  .expect_err("there is no card to be had");
 
   assert!(refused.contains("nothing fills agency/cards"), "{refused}");
   assert!(told.is_empty() && stand.asked.lock().unwrap().is_empty());

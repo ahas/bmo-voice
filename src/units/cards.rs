@@ -31,7 +31,10 @@ pub struct Cards {
 #[derive(Clone, Debug)]
 pub enum Reading {
   Held(Arc<HashMap<i64, Demand>>),
-  Failed { unreached: bool, why: String },
+  Failed {
+    unreached: bool,
+    why: String,
+  },
   /// Nothing grants cards any more.
   Unfilled,
 }

@@ -30,7 +30,8 @@ struct Stand {
 }
 
 // The facets of the slot two of the test's units ask for, as their own files would.
-const ASKED: [(&str, &[&str]); 2] = [("listener", &["briefings", "events"]), ("speaking", &["voices", "syntheses"])];
+const ASKED: [(&str, &[&str]); 2] =
+  [("listener", &["briefings", "events"]), ("speaking", &["voices", "syntheses"])];
 
 /// Whether the unit holds the relation: the voice's own lines, those opened to a facet it asks for, and the acting for
 /// people the test gives `service:acting` and `service:speaking`.

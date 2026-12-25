@@ -195,7 +195,8 @@ impl Filler {
       Some(client) => client,
       None => {
         let client = road_client(&address)?;
-        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = Some((address.clone(), client.clone()));
+        *self.client.lock().unwrap_or_else(PoisonError::into_inner) =
+          Some((address.clone(), client.clone()));
         client
       }
     };
@@ -303,7 +304,8 @@ impl Caller {
   /// refused; its answer where it is a success, else the unit's refusal.
   pub async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, UnitError> {
     if self.alone {
-      let key = declared::key(&self.data_root).ok_or_else(|| self.unreached("the voice has no key of its own"))?;
+      let key =
+        declared::key(&self.data_root).ok_or_else(|| self.unreached("the voice has no key of its own"))?;
       let answer = request.bearer_auth(key).send().await.map_err(|why| self.unreached(why))?;
 
       return self.taken(answer).await;

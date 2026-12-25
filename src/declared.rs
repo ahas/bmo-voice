@@ -52,7 +52,12 @@ pub async fn declare(settings: &Settings, pause: Duration) -> Result<(), String>
 
 // The attachment of a service listening at `listening`, under the same account service the declaration goes to,
 // kept as the cards slot fills and empties.
-async fn attach_to(settings: &Settings, cards: Filler, listening: SocketAddr, pause: Duration) -> Result<(), String> {
+async fn attach_to(
+  settings: &Settings,
+  cards: Filler,
+  listening: SocketAddr,
+  pause: Duration,
+) -> Result<(), String> {
   let web = &settings.units.web;
   let token = settings.unit_token(web).map_err(|why| why.to_string())?.unwrap_or_default();
   let key = identity_key(&settings.data_root, NAMESPACE)?;

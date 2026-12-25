@@ -269,8 +269,12 @@ pub fn span(span: Duration) -> String {
 /// that does not answer within its clock are all the node out of reach.
 pub async fn node_shell(units: &Units, name: String, clocks: &Clocks) -> Result<NodeShell, NodeError> {
   let service_within = clocks.node_answer;
-  let silent =
-    || unreachable(format!("the machines service did not answer for {name} within {}", span(service_within)));
+  let silent = || {
+    unreachable(format!(
+      "the machines service did not answer for {name} within {}",
+      span(service_within)
+    ))
+  };
   let target = clocks
     .within(service_within, units.machines.target(name.clone()))
     .await
