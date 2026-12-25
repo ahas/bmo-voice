@@ -337,7 +337,10 @@ async fn a_voice_opens_a_part_and_a_pause_judged_finished_ends_it() {
 
 // The samples of the WAVs handed to the speech server, once one of `samples` is among them.
 async fn heard_at(server: &Server, samples: usize) -> Vec<usize> {
-  until("the sound is heard", async || heard(server).iter().any(|&(length, _)| length == samples)).await;
+  until("the sound is heard", async || {
+    heard(server).iter().any(|&(length, _)| length == samples)
+  })
+  .await;
   heard(server).into_iter().map(|(length, _)| length).collect()
 }
 
