@@ -61,8 +61,8 @@ pub struct Cut {
   pub samples: Vec<i16>,
   /// Whether it did not sound finished: judged so at its pause, or cut at its length.
   pub unfinished: bool,
-  /// The pause it ends in, where one stood.
-  pub pause: Option<u64>,
+  /// Where its speech had stopped for the lull it ends in, where one stood.
+  pub lull: Option<u64>,
   /// Whether another voice spoke after its own fell silent, so that sound heard past its end holds other words.
   pub mixed: bool,
   /// The number of the voice it is.
@@ -81,6 +81,7 @@ pub struct Cut {
 pub struct Parts {
   policy: TalkPolicy,
   silence: u64,
+  lull_after: u64,
   patience_ms: u64,
   from: u64,
   samples: Vec<i16>,
@@ -91,6 +92,8 @@ pub struct Parts {
   open: Option<Open>,
   pause: Option<Pause>,
   pauses: u64,
+  /// Where speech stopped, once the open part has been silent long enough to be heard.
+  lull: Option<u64>,
   openings: HashMap<u32, u64>,
   hushed: bool,
 }
@@ -102,6 +105,7 @@ impl Parts {
     Self {
       policy,
       silence: silence_ms * PER_MS,
+      lull_after: policy.hear_pause_ms.min(silence_ms) * PER_MS,
       patience_ms,
       from: 0,
       samples: Vec::new(),
@@ -110,6 +114,7 @@ impl Parts {
       open: None,
       pause: None,
       pauses: 0,
+      lull: None,
       openings: HashMap::new(),
       hushed: true,
     }
@@ -154,19 +159,19 @@ impl Parts {
       .collect()
   }
 
-  /// Whether words are being said: a part is open and no pause stands.
+  /// Whether words are being said: a part is open and neither a lull nor a pause stands.
   pub fn speaking(&self) -> bool {
-    self.open.is_some() && self.pause.is_none()
+    self.open.is_some() && self.lull.is_none() && self.pause.is_none()
+  }
+
+  /// Where the speech of the lull standing stopped, speech no number is given to included.
+  pub fn lull(&self) -> Option<u64> {
+    self.lull
   }
 
   /// Whether nobody spoke in the latest sound heard.
   pub fn hushed(&self) -> bool {
     self.hushed
-  }
-
-  /// The number of the pause standing.
-  pub fn pause(&self) -> Option<u64> {
-    self.pause.map(|pause| pause.number)
   }
 
   /// How many parts the voice `owner` has opened.
@@ -286,6 +291,19 @@ impl Parts {
         self.pause = None;
       }
 
+      // A lull ends with any speech past it, the unnumbered speech after a break too, which no pause ends with.
+      let spoke = self.spoken_to().max(held);
+
+      if self.lull.is_some_and(|lull| spoke > lull) {
+        self.lull = None;
+      }
+
+      let quiet = self.end().saturating_sub(spoke);
+
+      if self.lull.is_none() && quiet > 0 && quiet >= self.lull_after {
+        self.lull = Some(spoke);
+      }
+
       let silent = self.end().saturating_sub(held);
       let paused = silent > 0 && silent >= self.silence;
 
@@ -351,6 +369,17 @@ impl Parts {
 
   fn frame(&self, at: u64) -> usize {
     (at.saturating_sub(self.from) / FRAME) as usize
+  }
+
+  // Where the latest speech kept ends, anyone's.
+  fn spoken_to(&self) -> u64 {
+    let spoken = self
+      .voices
+      .iter()
+      .zip(&self.unnumbered)
+      .rposition(|(voices, &unnumbered)| !voices.is_empty() || unnumbered);
+
+    self.from + spoken.map_or(0, |at| (at as u64 + 1) * FRAME)
   }
 
   // Where the speech that goes on from `after`, whoever's it is, is first broken.
@@ -431,7 +460,9 @@ impl Parts {
   // Ends the open part at `at`; none where that leaves it no sound.
   fn close(&mut self, at: u64, unfinished: bool) -> Option<Cut> {
     let open = self.open.take()?;
-    let pause = self.pause.take().map(|pause| pause.number);
+    let lull = self.lull.take();
+
+    self.pause = None;
 
     if at <= self.from {
       return None;
@@ -452,7 +483,7 @@ impl Parts {
       to: at,
       samples,
       unfinished,
-      pause,
+      lull,
       mixed,
       owner: open.owner,
       spoken: own,

@@ -335,6 +335,53 @@ async fn a_voice_opens_a_part_and_a_pause_judged_finished_ends_it() {
   .await;
 }
 
+// The samples of the WAVs handed to the speech server, once one of `samples` is among them.
+async fn heard_at(server: &Server, samples: usize) -> Vec<usize> {
+  until("the sound is heard", async || heard(server).iter().any(|&(length, _)| length == samples)).await;
+  heard(server).into_iter().map(|(length, _)| length).collect()
+}
+
+#[tokio::test]
+async fn words_nobody_goes_on_from_are_heard_once_before_their_pause_and_that_hearing_serves_the_part() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 400, FIRST).await;
+  heard_at(&stand.server, 6_400).await;
+  // Silent for less than the 300 ms of a pause.
+  sound(&mut socket, 200, NOBODY).await;
+
+  let early = heard_at(&stand.server, 9_600).await;
+
+  sound(&mut socket, 200, NOBODY).await;
+
+  assert_eq!(next(&mut socket, "part").await["text"], "heard");
+  assert_eq!(heard_at(&stand.server, 9_600).await, early);
+}
+
+#[tokio::test]
+async fn words_gone_on_with_after_a_short_break_are_heard_again_with_the_rest() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 200, NOBODY).await;
+  heard_at(&stand.server, 9_600).await;
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 200, NOBODY).await;
+
+  let asked = heard_at(&stand.server, 19_200).await;
+
+  sound(&mut socket, 200, NOBODY).await;
+
+  let part = next(&mut socket, "part").await;
+
+  assert_eq!(asked.iter().max(), Some(&19_200), "{asked:?}");
+  assert!(part["to"].as_u64() >= Some(16_000), "{part}");
+}
+
 #[tokio::test]
 async fn a_part_ends_where_its_voice_stops_while_another_goes_on_in_a_part_of_its_own() {
   let scratch = Scratch::new().await;

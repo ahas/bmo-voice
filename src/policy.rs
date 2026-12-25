@@ -33,6 +33,8 @@ pub struct VoicePolicy {
 pub struct TalkPolicy {
   /// The new sound, in milliseconds, a part's words are heard again for while it is being said.
   pub partial_new_ms: u64,
+  /// The silence, in milliseconds, at which a part's words are heard ahead of its pause.
+  pub hear_pause_ms: u64,
   /// How many milliseconds after one judging of a pause the next is made.
   pub judge_again_ms: u64,
   /// How long the card stays held after a talk's last voice.

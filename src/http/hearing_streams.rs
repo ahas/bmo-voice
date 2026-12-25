@@ -217,7 +217,7 @@ struct Said<'a> {
   /// The hearings started, and those not yet answered.
   started: u32,
   running: u32,
-  /// The hearing of the pause standing.
+  /// The hearing of the lull standing.
   last: Option<Hearing<'a>>,
   /// Who the part's voice was last judged to be.
   speaker: Option<Speaker>,
@@ -245,8 +245,8 @@ struct Talk<'a> {
   pending: Vec<i16>,
   received: u64,
   arrived: Instant,
-  /// The pause the part's words were last heard at.
-  heard_pause: Option<u64>,
+  /// The lull the part's words were last heard at.
+  heard_lull: Option<u64>,
   /// Whether `speaking` was last told on, and the sound up to which no part holds any was last told.
   told_speaking: bool,
   told_quiet: u64,
@@ -580,13 +580,13 @@ impl<'a> Talk<'a> {
       self.settle(cut);
     }
 
-    let pause = self.parts.pause();
+    let lull = self.parts.lull();
 
-    if pause != self.heard_pause {
-      self.heard_pause = pause;
+    if lull != self.heard_lull {
+      self.heard_lull = lull;
       self.said.last = None;
 
-      if pause.is_some() {
+      if lull.is_some() {
         let prefix = self.prefix();
 
         self.said.last = Some(self.listen(prefix));
@@ -599,9 +599,9 @@ impl<'a> Talk<'a> {
 
   // A part cut off is heard to its end and judged for its speaker, and goes out after the parts before it.
   fn settle(&mut self, cut: Cut) {
-    // The hearing of its own pause serves, unless another voice's words may be in it.
+    // The hearing of its own lull serves, unless another voice's words may be in it.
     let hearing = match self.said.last.take() {
-      Some(hearing) if !cut.mixed && cut.pause == self.heard_pause => hearing,
+      Some(hearing) if !cut.mixed && cut.lull == self.heard_lull => hearing,
       _ => {
         let prefix = if cut.mixed { None } else { self.prefix() };
 
@@ -627,7 +627,7 @@ impl<'a> Talk<'a> {
     };
 
     self.said = Said::default();
-    self.heard_pause = None;
+    self.heard_lull = None;
     self.told_quiet = to;
     self.settling.push_back(
       async move {
@@ -792,7 +792,7 @@ async fn talk(
     pending: Vec::new(),
     received: 0,
     arrived: Instant::now(),
-    heard_pause: None,
+    heard_lull: None,
     told_speaking: false,
     told_quiet: 0,
     resting: None,

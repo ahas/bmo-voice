@@ -13,8 +13,11 @@ import numpy as np
 # The codec's rate and the samples one frame of it makes.
 RATE = 44_100
 HOP = 2048
-# The frames a block is read in (0.51 s), and the frames before a block its decoding starts from.
+# The frames a block is read in (0.51 s), fewer (0.19 s) until a line has sent `FIRST_S` of sound, and the frames before
+# a block its decoding starts from.
 BLOCK_FRAMES = 11
+FIRST_FRAMES = 4
+FIRST_S = 0.5
 LEFT_FRAMES = 8
 # About 10 s: what of a reading the next bundle carries on from.
 CARRY_FRAMES = round(10 * RATE / HOP)
@@ -41,12 +44,12 @@ OPENS = re.compile(r"""(?:
 )(?:[^\w.]|$)""", re.VERBOSE)
 # What the model reads as a tag or a control token, never as words: its brackets are taken out of a line.
 MARKS = re.compile(r"\[|\]|<\||\|>")
-# A line's sound starts at the first 10 ms louder than -45 dBFS, kept with 20 ms before it, and is held until 0.4 s of
+# A line's sound starts at the first 10 ms louder than -45 dBFS, kept with 20 ms before it, and is held until 0.2 s of
 # such windows have gathered.
 WINDOW = RATE // 100
 AUDIBLE_RMS = 10 ** (-45 / 20)
 LEAD = 2 * WINDOW
-HELD_WINDOWS = 40
+HELD_WINDOWS = 20
 
 
 def named(text: str, names: list) -> str:
@@ -143,6 +146,11 @@ def breathed(said: list[str], since: int) -> tuple[list[str], int]:
 def likely_frames(text: str) -> int:
     """About the most frames the text is read in."""
     return (2 if latin(text) else 4) * len(text) + 20
+
+
+def block_frames(sent_s: float) -> int:
+    """The frames of the next block of a line that has sent `sent_s` seconds of sound."""
+    return FIRST_FRAMES if sent_s < FIRST_S else BLOCK_FRAMES
 
 
 def most_frames(text: str) -> int:

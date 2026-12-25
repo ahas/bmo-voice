@@ -2,7 +2,8 @@
 characters at most, its brackets taken out; a breath goes before a sentence once enough has been said since the last;
 only the earliest line of an answer takes a turn, a line with no sound first and then the one with the least sound ahead;
 the end of a reading is carried on from at a pause near where its words are counted to start; the last four answers are
-carried; and a line's sound starts at its first audible window, held until 0.4 s of it can be heard.
+carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
+its blocks small until 0.5 s of it has gone out.
 
 Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/reading.rs` runs it.
 """
@@ -127,20 +128,23 @@ class OpeningTest(unittest.TestCase):
         opening = reading.Opening()
 
         self.assertEqual(opening.take(sound(1.0, 0.0)).size, 0)
-        self.assertEqual(opening.take(sound(0.3)).size, 0)
-        out = opening.take(sound(0.2))
+        self.assertEqual(opening.take(sound(0.15)).size, 0)
+        out = opening.take(sound(0.05))
 
-        self.assertEqual(out.size, reading.LEAD + sound(0.5).size)
+        self.assertEqual(out.size, reading.LEAD + sound(0.2).size)
         self.assertEqual(float(out[:reading.LEAD].max()), 0.0)
         self.assertEqual(opening.take(sound(0.1, 0.0)).size, sound(0.1).size)
 
     def test_a_line_that_ends_before_that_is_sent_whole_and_a_silent_one_not_at_all(self) -> None:
         short, silent = reading.Opening(), reading.Opening()
-        short.take(sound(0.2))
+        short.take(sound(0.1))
         silent.take(sound(1.0, 0.0))
 
-        self.assertEqual(short.rest().size, sound(0.2).size)
+        self.assertEqual(short.rest().size, sound(0.1).size)
         self.assertEqual(silent.rest().size, 0)
+
+    def test_a_line_is_read_in_small_blocks_until_enough_of_it_has_gone_out(self) -> None:
+        self.assertEqual([reading.block_frames(sent) for sent in (0.0, 0.49, 0.5, 3.0)], [4, 4, 11, 11])
 
 
 if __name__ == "__main__":

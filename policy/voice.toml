@@ -53,6 +53,9 @@ long = 1500
 [talk]
 # The new sound a part's words are heard again for, while it is being said.
 partial_new_ms = 400
+# A part's voice silent this long has the part heard at once, ahead of the pause; the hearing serves the part where
+# nobody speaks again before it ends.
+hear_pause_ms = 100
 # How long after one judging of a pause the next is made.
 judge_again_ms = 150
 # How long the card stays held after a talk's last voice.

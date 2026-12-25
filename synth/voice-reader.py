@@ -389,7 +389,8 @@ class Mouth:
         """A short line read and thrown away, so the step is compiled and captured before the reader says it is ready."""
         line = self.line(0, voice, "Ready.", Strand(), None)
 
-        for _ in range(2):
+        for made_s in (0.0, reading.FIRST_S):
+            line.standing.made_s = made_s
             self.block(line)
 
         self.owner = None
@@ -612,7 +613,9 @@ class Mouth:
             if ended:
                 line.codes = []
 
-            while not ended and len(frames) < reading.BLOCK_FRAMES:
+            size = reading.block_frames(line.standing.made_s)
+
+            while not ended and len(frames) < size:
                 if strand.fed >= CONTEXT - 1 or len(line.codes) >= line.most:
                     journal("a reading ran to its end without closing its turn, so it is ended")
                     ended = True

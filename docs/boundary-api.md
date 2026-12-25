@@ -627,7 +627,9 @@ a written line as it is made.
   speech no number is given to included; a later hearing does not take that last word back. Where another number in it
   spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
   now that number's. Another voice that speaks 1.2 s of it ends the part where it began, and its own part begins.
-- **A pause** is `silenceMs` without that unbroken speech. At a pause the words are heard and the turn model judges,
+- **A lull** is `hear_pause_ms`, or `silenceMs` where that is shorter, in which nobody speaks. The part's words are
+  heard as a lull begins, and that hearing is the part's where it ends before anyone speaks again.
+- **A pause** is `silenceMs` without that unbroken speech. At a pause the turn model judges,
   again every `judge_again_ms` of the pause, whether the speaker is done (「The policy」); the part ends once it is
   judged ended or the pause lasts `patienceMs`, and speech going on before that goes on with it. It is cut in the middle
   of the pause, and no later than another voice's first word in it. Where another voice has spoken 0.4 s since the
@@ -1212,7 +1214,8 @@ reach against a voice of its talk to join it, `min_seconds`, the shortest sound 
 `sure_threshold`, the score a part is sure to be its person's at,
 `talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
 keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
-again for, `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
+again for, `hear_pause_ms`, the silence at which they are heard ahead of a pause,
+`judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
 held after the last voice, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one,
 and `rest_ms`, the silence after which a part with more to come is told rested.
