@@ -61,11 +61,6 @@ impl VoiceTool {
   pub fn output(&self, generator: &mut SchemaGenerator) -> Schema {
     (self.output)(generator)
   }
-
-  /// Calls the tool's route through `client` with the tool's arguments.
-  pub async fn call(&self, client: VoiceClient, arguments: Value) -> Result<Value, ToolFailure> {
-    (self.call)(client, arguments).await
-  }
 }
 
 /// A tool whose input is `I` and whose answer is `O`, calling `call` with the arguments read as `I`.
