@@ -11,10 +11,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::figures::{Settled, is_figure_mark, said_word, spelled_out};
-use super::reading::{Found, Language, VoiceName, places};
+use super::numbers::said_in_english;
+use super::reading::{Found, Language, VoiceName, attached_number, item_name, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
-use super::words::{Unfilled, VOICE_SCRIPT};
+use super::words::Unfilled;
 
 /// Which of the conversion's rules said a word of the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -164,47 +165,6 @@ fn add_word(words: &mut Vec<Word>, found: &[Found], start: usize, end: usize) {
   }
 }
 
-// Where an item number written onto a name begins in what lies between two spaces.
-fn attached_number(characters: &[char]) -> Option<usize> {
-  let number = characters.iter().position(|character| *character == '#')?;
-
-  (name_begins(&characters[..number]).is_some() && opens_item_number(&characters[number..]))
-    .then_some(number)
-}
-
-// Where the letters begin in a word that is two or more roman letters, after whatever marks of the sentence open it.
-fn name_begins(characters: &[char]) -> Option<usize> {
-  let begins = characters
-    .iter()
-    .take_while(|character| !character.is_alphanumeric() && !is_mark(**character))
-    .count();
-  let letters = &characters[begins..];
-
-  (letters.len() >= 2 && letters.iter().all(char::is_ascii_alphabetic)).then_some(begins)
-}
-
-// Whether `characters` open on an item number, `#` and its figures, with no roman letter or slash written onto them.
-fn opens_item_number(characters: &[char]) -> bool {
-  let Some((&'#', rest)) = characters.split_first() else {
-    return false;
-  };
-  let figures = rest.iter().take_while(|character| character.is_ascii_digit()).count();
-
-  figures > 0 && !rest.get(figures).is_some_and(|next| next.is_ascii_alphabetic() || *next == '/')
-}
-
-// A word naming what the item number after it, attached or spaces away, is a number of: where its letters begin
-// and what it is said as there.
-fn item_name(characters: &[char], word: &Word) -> Option<(usize, &'static str)> {
-  let written = &characters[word.start..word.end];
-  let begins = name_begins(written)?;
-  let name = js::text(&written[begins..]).to_lowercase();
-  let said = VOICE_SCRIPT.figures.item_names.get(&name)?;
-  let spaces = characters[word.end..].iter().take_while(|character| character.is_whitespace()).count();
-
-  opens_item_number(&characters[word.end + spaces..]).then_some((word.start + begins, said.as_str()))
-}
-
 // The word's own letters: whatever stands at either end of it that is no letter and no figure is the sentence's, not
 // the word's to say.
 fn core(characters: &[char], word: &Word) -> (usize, usize) {
@@ -317,6 +277,8 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
   let mut left = vec![];
   let mut at = 0;
   let mut previous = String::new();
+  // Whether the word before names what an item number standing here is a number of.
+  let mut names_number = false;
 
   for word in words(&characters, &found) {
     out.extend(characters[at..word.start].iter());
@@ -328,10 +290,16 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
       .filter(|found| found.at >= word.start && found.at + found.len <= word.end)
       .collect();
 
+    let attached = characters.get(word.end).is_some_and(|next| !next.is_whitespace());
+    let item = item_name(&characters[word.start..word.end], &characters[word.end..]);
+    let named = std::mem::replace(&mut names_number, attached || item.is_some());
+
     // What an item number is a number of is said before the table's row for the same name.
     if language == Language::Ko
-      && let Some((begins, said)) = item_name(&characters, &word)
+      && let Some((begins, said)) = item
     {
+      let begins = word.start + begins;
+
       out.extend(characters[word.start..begins].iter());
       out.push_str(said);
       changed.push(Change {
@@ -358,11 +326,7 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
             });
           }
 
-          // An item number read apart from the name it was written onto is said apart from it.
-          if characters[..word.start].last().is_some_and(|before| !before.is_whitespace()) {
-            out.push(' ');
-          }
-
+          part_from_name(&characters, &word, &mut out);
           previous = written;
           out.push_str(&said);
           continue;
@@ -387,10 +351,30 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
       }
     }
 
+    if language == Language::En
+      && named
+      && held.is_empty()
+      && let Some(said) = english_item_number(&written)?
+    {
+      part_from_name(&characters, &word, &mut out);
+      out.push_str(&said);
+      changed.push(Change {
+        written: written.clone(),
+        said,
+        rule: Rule::Figure,
+      });
+      previous = written;
+      continue;
+    }
+
     previous = written;
 
     match reason(&characters, &word, &held, &agreed, language)? {
       None => said(&characters, &word, &held, &agreed, &mut changed, &mut out),
+      // An English line says the name of an item number as written where its row gives no English reading.
+      Some(Reason::NoReading) if language == Language::En && names_number => {
+        out.extend(characters[word.start..word.end].iter());
+      }
       Some(reason) => {
         let written = js::text(&characters[word.start..word.end]);
 
@@ -407,6 +391,28 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
     changed,
     left,
   })
+}
+
+// An item number read apart from the name it was written onto is said apart from it.
+fn part_from_name(characters: &[char], word: &Word, out: &mut String) {
+  if characters[..word.start].last().is_some_and(|before| !before.is_whitespace()) {
+    out.push(' ');
+  }
+}
+
+// An item number of an English line said in English words, what the sentence writes onto it kept. None where the word
+// is no item number, or writes a further figure or a mark onto it, which would be left unsaid.
+fn english_item_number(word: &str) -> Result<Option<String>, Unfilled> {
+  let Some(rest) = word.strip_prefix('#') else {
+    return Ok(None);
+  };
+  let (figures, tail) = rest.split_at(rest.find(|next: char| !next.is_ascii_digit()).unwrap_or(rest.len()));
+
+  if figures.is_empty() || tail.chars().any(|next| next.is_numeric() || is_mark(next)) {
+    return Ok(None);
+  }
+
+  Ok(Some(format!("{}{tail}", said_in_english(figures)?)))
 }
 
 // A capital-letter abbreviation said by the names of its letters.

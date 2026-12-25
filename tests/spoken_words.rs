@@ -231,6 +231,14 @@ fn a_lines_language_is_the_one_more_of_its_words_are_written_in() {
     "full-width Latin letters are Latin"
   );
   assert_eq!(Language::of_line("12:30 — 3.5%"), None, "figures alone say no language");
+  assert_eq!(
+    Language::of_line("Job#5650, Job#5651 완료."),
+    Some(Language::Ko),
+    "a name an item number is written onto is no English word"
+  );
+  assert_eq!(Language::of_line("Job #5650, Job #5651 완료."), Some(Language::Ko));
+  assert_eq!(Language::of_line("Job#5650 is live."), Some(Language::En));
+  assert_eq!(Language::of_line("Job#5650"), None, "an item number alone says no language");
   assert_eq!(Language::of_line("   "), None);
 }
 

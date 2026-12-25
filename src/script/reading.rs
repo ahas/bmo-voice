@@ -10,6 +10,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::spoken::holds_korean;
+use super::unconverted::is_mark;
+use super::words::VOICE_SCRIPT;
 
 /// The language a line is spoken in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -39,17 +41,21 @@ impl Language {
 
   /// The language the written words of a line say they are in (docs/voice-plan.md, 「Which language a line is
   /// said in」): English where more of its words hold a Latin letter and no Hangul than hold a Hangul letter,
-  /// Korean where as many or more hold Hangul, and none where no word holds either.
+  /// Korean where as many or more hold Hangul, and none where no word holds either. A name that only says what an item
+  /// number is a number of is no English word.
   pub fn of_line(text: &str) -> Option<Self> {
-    let (korean, english) = text.split_whitespace().fold((0usize, 0usize), |(korean, english), word| {
+    let mut words = text.split_whitespace().peekable();
+    let (mut korean, mut english) = (0usize, 0usize);
+
+    while let Some(word) = words.next() {
       if holds_korean(word) {
-        (korean + 1, english)
-      } else if word.chars().any(is_latin_letter) {
-        (korean, english + 1)
-      } else {
-        (korean, english)
+        korean += 1;
+      } else if word.chars().any(is_latin_letter)
+        && !names_item(word, words.peek().copied().unwrap_or_default())
+      {
+        english += 1;
       }
-    });
+    }
 
     match (korean, english) {
       (0, 0) => None,
@@ -57,6 +63,53 @@ impl Language {
       _ => Some(Self::Ko),
     }
   }
+}
+
+// Whether a word is a name an item number is written onto, or one said before the number the next word opens on.
+fn names_item(word: &str, next: &str) -> bool {
+  let word = js::chars(word);
+
+  attached_number(&word).is_some() || item_name(&word, &js::chars(next)).is_some()
+}
+
+/// Where an item number written onto a name begins in what lies between two spaces.
+pub(super) fn attached_number(characters: &[char]) -> Option<usize> {
+  let number = characters.iter().position(|character| *character == '#')?;
+
+  (name_begins(&characters[..number]).is_some() && opens_item_number(&characters[number..]))
+    .then_some(number)
+}
+
+// Where the letters begin in a word that is two or more roman letters, after whatever marks of the sentence open it.
+fn name_begins(characters: &[char]) -> Option<usize> {
+  let begins = characters
+    .iter()
+    .take_while(|character| !character.is_alphanumeric() && !is_mark(**character))
+    .count();
+  let letters = &characters[begins..];
+
+  (letters.len() >= 2 && letters.iter().all(char::is_ascii_alphabetic)).then_some(begins)
+}
+
+// Whether `characters` open on an item number, `#` and its figures, with no roman letter or slash written onto them.
+fn opens_item_number(characters: &[char]) -> bool {
+  let Some((&'#', rest)) = characters.split_first() else {
+    return false;
+  };
+  let figures = rest.iter().take_while(|character| character.is_ascii_digit()).count();
+
+  figures > 0 && !rest.get(figures).is_some_and(|next| next.is_ascii_alphabetic() || *next == '/')
+}
+
+/// A word naming what the item number after it, attached or spaces away, is a number of: where its letters begin in
+/// the word and what it is said as there.
+pub(super) fn item_name(word: &[char], after: &[char]) -> Option<(usize, &'static str)> {
+  let begins = name_begins(word)?;
+  let name = js::text(&word[begins..]).to_lowercase();
+  let said = VOICE_SCRIPT.figures.item_names.get(&name)?;
+  let spaces = after.iter().take_while(|character| character.is_whitespace()).count();
+
+  opens_item_number(&after[spaces..]).then_some((begins, said.as_str()))
 }
 
 // A letter of the Latin alphabet, in its plain or its full-width form.

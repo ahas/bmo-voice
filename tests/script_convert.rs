@@ -561,3 +561,25 @@ fn a_name_with_no_item_number_and_a_path_are_read_as_before() {
   assert_eq!(path.line, "docs/a#12");
   assert_eq!(left(&path), vec!["docs/a#12:mark"]);
 }
+
+/// Converts an English line against the seeded table and expects every word of it said and held by the check.
+fn said_in_english(written: &str, expected: &str) {
+  let conversion =
+    convert::convert(written, Language::En, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, expected, "{written}");
+  assert_eq!(left(&conversion), Vec::<String>::new(), "{written}");
+  assert_eq!(
+    found(written, &conversion.line, Language::En).expect("the figure templates fill"),
+    None,
+    "{written}"
+  );
+}
+
+#[test]
+fn an_english_line_says_an_item_number_in_english_words() {
+  said_in_english("Job#5650 is live.", "Job five thousand six hundred fifty is live.");
+  said_in_english("Job #5650 is live.", "Job five thousand six hundred fifty is live.");
+  said_in_english("I closed PR#12.", "I closed PR twelve.");
+  said_in_english("Job#5650's build passed.", "Job five thousand six hundred fifty's build passed.");
+}

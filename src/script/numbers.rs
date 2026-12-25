@@ -299,6 +299,11 @@ impl NumberWords for Korean {
   }
 }
 
+/// A whole number said in English words.
+pub(super) fn said_in_english(figures: &str) -> Result<String, Unfilled> {
+  English.said(figures, "")
+}
+
 // English numbers, in the English words for them.
 struct English;
 
