@@ -87,7 +87,10 @@ administrator's. Its manifest and files answer the service's token or the key of
 `voice/console:root`. The bundle's sources are `client/`.
 
 The player also plays a console's trial voice: the console writes the sound's address and the address a press leads
-to (`{ src, to }`) under the shared state `bmo-briefing-trial`.
+to (`{ src, to }`) under the shared state `bmo-briefing-trial`. The player keeps the keys of the briefings waiting in
+this tab, in the order they will play, under `bmo-briefing-queue`, the trial voice's being `trial`. A console takes a
+waiting trial voice out by writing true under `bmo-briefing-trial-drop`, which the player sets back to false. How the
+player plays is `docs/briefing-player.md`.
 
 ## Health
 
@@ -493,8 +496,9 @@ any other way.
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
   synthesis holds that speaks no briefing is answered 409 `conflict`.
 - **Whether it plays by itself is the caller's to say** in `plays`, true where absent, and the engine keeps what
-  it was told. A listener plays by itself only a `summary` or a `speech` whose `plays` holds, once
-  `briefing.ended` says it is `done`, and which of the two it plays is its own: a speech is in its room already
+  it was told. A listener plays by itself only a `summary` or a `speech` whose `plays` holds, from its first sound
+  once `briefing.sounding` tells it or once `briefing.ended` says it is `done`, and which of the two it plays is its
+  own: a speech is in its room already
   as a voice message, so a listener that plays a room's sound leaves it, and one that shows the speaker speaking
   plays it. A listener plays a `full` reading only when somebody asks for it, and shows a briefing it learns of
   more than two minutes after it ended rather than playing it.
