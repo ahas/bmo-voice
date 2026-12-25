@@ -299,7 +299,8 @@ any other way.
   voice says a line of either language, and the spoken words are made and checked in the line's.
 - **Where `language` is absent, the written words decide it** (a briefing's script, a synthesis's `text`): each
   word between spaces that holds a Hangul letter is a Korean word, and each other word that holds a Latin letter
-  an English one. A line with more English words than Korean is said in English, with no Korean reading of its
+  an English one, save a name that only says what an item number is a number of (`docs/voice-plan.md`,
+  「Which language a line is said in」). A line with more English words than Korean is said in English, with no Korean reading of its
   words; one with as many Korean words or more is said in Korean, so a Korean line carrying English names, terms
   or code, whose particles are written onto them, stays Korean. A line holding neither, a line of figures or of
   another script, is said in the voice's own language.
@@ -381,7 +382,8 @@ any other way.
   stand at one place the longer is taken, so a name that holds a shorter one inside it is matched whole. A row whose
   reading the check refuses for its own spelling goes into no line, and where more than one reading is right for a
   word none goes in. What the conversion leaves stands in the line as it was written: a name no row holds, an
-  address, a path or code, a figure the rules do not settle, and a figure of an English line.
+  address, a path or code, a figure the rules do not settle, and a figure of an English line other than an item number
+  written onto a name or following a word of the reading table's `item_names`.
 - **The conversion is run once for the line,** where it is taken in. A name table that will not answer leaves the line
   `waiting` on its words and is asked again after the name table's clock's wait (「The clocks」). Where a line stands
   with no conversion kept, one an earlier process left among them, its speaking runs the conversion then, and what it

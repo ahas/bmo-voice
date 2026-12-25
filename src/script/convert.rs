@@ -11,7 +11,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::figures::{Settled, is_figure_mark, said_word, spelled_out};
-use super::reading::{Found, Language, VoiceName, places};
+use super::numbers::said_in_english;
+use super::reading::{Found, Language, VoiceName, attached_number, item_name, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
 use super::words::Unfilled;
@@ -118,7 +119,8 @@ fn readings(names: &[VoiceName], language: Language) -> BTreeMap<String, Reading
 }
 
 // Where a word of the line stands, in characters: what lies between two spaces, and every pair of them a spelling of
-// the table runs across, since a row is keyed to a spelling that may itself hold a space.
+// the table runs across, since a row is keyed to a spelling that may itself hold a space. An item number written
+// onto a name is a word of its own.
 struct Word {
   start: usize,
   end: usize,
@@ -140,17 +142,27 @@ fn words(characters: &[char], found: &[Found]) -> Vec<Word> {
       at += 1;
     }
 
-    // A spelling that begins in the word before this one and reaches into it is one spelling written across the
-    // space between them, and the two make one word.
-    let runs_across = found.iter().any(|found| found.at < start && start < found.at + found.len);
-
-    match words.last_mut() {
-      Some(last) if runs_across => last.end = at,
-      _ => words.push(Word { start, end: at }),
+    match attached_number(&characters[start..at]) {
+      Some(number) => {
+        add_word(&mut words, found, start, start + number);
+        add_word(&mut words, found, start + number, at);
+      }
+      None => add_word(&mut words, found, start, at),
     }
   }
 
   words
+}
+
+// A spelling that begins in the word before this one and reaches into it is one spelling written across what parts
+// them, and the two make one word.
+fn add_word(words: &mut Vec<Word>, found: &[Found], start: usize, end: usize) {
+  let runs_across = found.iter().any(|found| found.at < start && start < found.at + found.len);
+
+  match words.last_mut() {
+    Some(last) if runs_across => last.end = end,
+    _ => words.push(Word { start, end }),
+  }
 }
 
 // The word's own letters: whatever stands at either end of it that is no letter and no figure is the sentence's, not
@@ -265,6 +277,8 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
   let mut left = vec![];
   let mut at = 0;
   let mut previous = String::new();
+  // Whether the word before names what an item number standing here is a number of.
+  let mut names_number = false;
 
   for word in words(&characters, &found) {
     out.extend(characters[at..word.start].iter());
@@ -275,6 +289,27 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
       .iter()
       .filter(|found| found.at >= word.start && found.at + found.len <= word.end)
       .collect();
+
+    let attached = characters.get(word.end).is_some_and(|next| !next.is_whitespace());
+    let item = item_name(&characters[word.start..word.end], &characters[word.end..]);
+    let named = std::mem::replace(&mut names_number, attached || item.is_some());
+
+    // What an item number is a number of is said before the table's row for the same name.
+    if language == Language::Ko
+      && let Some((begins, said)) = item
+    {
+      let begins = word.start + begins;
+
+      out.extend(characters[word.start..begins].iter());
+      out.push_str(said);
+      changed.push(Change {
+        written: js::text(&characters[begins..word.end]),
+        said: said.to_owned(),
+        rule: Rule::Figure,
+      });
+      previous = written;
+      continue;
+    }
 
     // Where the table has no row for a word, the figure rules say it: a Korean line's, since an English line's
     // figures are read in English by the review.
@@ -291,6 +326,7 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
             });
           }
 
+          part_from_name(&characters, &word, &mut out);
           previous = written;
           out.push_str(&said);
           continue;
@@ -315,10 +351,30 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
       }
     }
 
+    if language == Language::En
+      && named
+      && held.is_empty()
+      && let Some(said) = english_item_number(&written)?
+    {
+      part_from_name(&characters, &word, &mut out);
+      out.push_str(&said);
+      changed.push(Change {
+        written: written.clone(),
+        said,
+        rule: Rule::Figure,
+      });
+      previous = written;
+      continue;
+    }
+
     previous = written;
 
     match reason(&characters, &word, &held, &agreed, language)? {
       None => said(&characters, &word, &held, &agreed, &mut changed, &mut out),
+      // An English line says the name of an item number as written where its row gives no English reading.
+      Some(Reason::NoReading) if language == Language::En && names_number => {
+        out.extend(characters[word.start..word.end].iter());
+      }
       Some(reason) => {
         let written = js::text(&characters[word.start..word.end]);
 
@@ -335,6 +391,30 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
     changed,
     left,
   })
+}
+
+// An item number read apart from the name it was written onto is said apart from it.
+fn part_from_name(characters: &[char], word: &Word, out: &mut String) {
+  if characters[..word.start].last().is_some_and(|before| !before.is_whitespace()) {
+    out.push(' ');
+  }
+}
+
+// An item number of an English line said in English words, what the sentence writes onto it kept. None where the word
+// is no item number, or writes a further figure, a mark or a Korean letter onto it, which would be left unsaid.
+fn english_item_number(word: &str) -> Result<Option<String>, Unfilled> {
+  let Some(rest) = word.strip_prefix('#') else {
+    return Ok(None);
+  };
+  let (figures, tail) = rest.split_at(rest.find(|next: char| !next.is_ascii_digit()).unwrap_or(rest.len()));
+
+  let unsaid = |next: char| next.is_numeric() || is_mark(next) || Language::En.foreign_letter(next);
+
+  if figures.is_empty() || tail.chars().any(unsaid) {
+    return Ok(None);
+  }
+
+  Ok(Some(format!("{}{tail}", said_in_english(figures)?)))
 }
 
 // A capital-letter abbreviation said by the names of its letters.

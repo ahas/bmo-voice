@@ -140,7 +140,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   (`docs/boundary-api.md`, 「The spoken words」). A line is handed to its voice whole.
 - **A caller that names the language decides it.** Where none is named, the line's written words do, a briefing's
   script or a synthesis's text: each word between spaces that holds a Hangul letter is a Korean word, and each
-  other word holding a Latin letter an English one.
+  other word holding a Latin letter an English one. A name an item number is written onto (`Job#5650`, `PR#12`), and
+  one the reading table's `item_names` lists standing a space before the number (`Job #5650`), counts as neither.
 - **More English words than Korean make an English line,** spoken as English: its spoken words are English words,
   with no Korean reading of them. As many Korean words or more make a Korean line, so a Korean sentence carrying
   English names, terms or code stays Korean, its particles written onto them counting each such word as Korean.
@@ -191,7 +192,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   days of a date are seeded there, so a month and its counter are read as one word every time.
 - **What it reads:** a figure with the marks it is written with (`#`, a thousands comma, a decimal point, a colon, a
   slash, a tilde, `%`, a currency sign), not a figure in or only spaces away from a run holding a roman letter
-  unless a counter follows it, and not a figure inside code.
+  unless a counter follows it, and not a figure inside code. A `#` number is no name's figure, so it is read beside a
+  roman word too, and a point, comma or colon closing it is the sentence's.
 - **How each is said** is the reading table's (`data/ko/voice-script.yaml`): whole numbers in Sino-Korean grouped by
   ten-thousands; an item number with its counter; a count before a native counter in native Korean up to 99; a
   month by its own words; a decimal as its whole part and its figures one by one, three parts or more as a version;
@@ -225,7 +227,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   reading — one or two digits with no counter, no unit and no mark that gives one — may be a native count, an hour
   or a number read whole, and is left rather than guessed. A figure of three digits or more, or one a counter, a
   unit, a point, a colon, a slash, a tilde, a sign, a thousands comma or `#` decides, has one reading. A figure
-  written onto a name, or only spaces away from a run of roman letters, belongs to that name and is left for the caller.
+  written onto a name, or only spaces away from a run of roman letters, belongs to that name and is left for the caller,
+  save a `#` number.
 
 ## The mechanical conversion
 
@@ -247,6 +250,11 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   letters written onto the word stand on as written, a particle among them. Where a row says only part of a word
   nothing is put in there and the word is left: the conversion never writes a reading into half a word, and never
   leaves a mark of the word it broke standing between the parts of what it said.
+- **An item number written onto a name is a word of its own:** two or more roman letters, then `#` and figures that
+  no roman letter or slash follows. A number read is said one space after the name; one left stays attached. A table
+  spelling running across the `#` makes the two one word again.
+- **The name before an item number is said by the reading table's `item_names`** in a Korean line, ahead of any row
+  for the same spelling; anywhere else the row says it.
 - **A reading is put in as the row writes it,** spaces and all, so a name the table says in two runs is said in two
   runs with the pause where the row has it. The owner's row is the first word (`scripts/voice-names.ts`), and a row
   whose reading the check refuses for its own spelling is no reading to put in.
@@ -257,7 +265,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   that is no word is said by its first four characters (`「How figures are said」`). What they do not settle they leave
   as written: a figure with nothing about it to decide its reading is one of several readings that are all right,
   and a figure written onto a name belongs to that name. In an English line the table's English readings are put in
-  and its figures are left for the caller to read in English.
+  and its figures are left for the caller to read in English, save an item number written onto a name or following a
+  word of `item_names`: it is said in English words without its `#`, and the name before it as its row says it, or as
+  written where no English reading is given.
 - **Where more than one reading is right, the word is left and none is guessed.** Two rows keyed to one spelling with
   different readings give more than one reading at that place, and the conversion takes neither: which is right is
   the line's to say, and a row is read the same way in every line.

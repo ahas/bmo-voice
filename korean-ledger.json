@@ -10,7 +10,7 @@
   "tests/briefing_alerts.rs": 14,
   "tests/briefings.rs": 2,
   "tests/hearing_corrections.rs": 5,
-  "tests/script_convert.rs": 121,
+  "tests/script_convert.rs": 141,
   "tests/script_figures.rs": 1,
   "tests/spoken_kept_words.rs": 48,
   "tests/spoken_numbers.rs": 38,

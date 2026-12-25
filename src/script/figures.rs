@@ -688,10 +688,15 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Result<Settled, Unfil
 
   // A run that is no word, a commit hash among them, is said by the names of its first four characters. The figures
   // of a name are the name's: whatever roman letters stand in the word, or only spaces away from it, and a figure
-  // beside a name is read with it.
+  // beside a name is read with it, save an item number, which its mark tells apart.
   let said = match said_identifier(&run) {
     Some(four) => four,
-    None if is_roman(word) || (beside_a_name(before, after) && counter_reading(&counted).is_none()) => {
+    None
+      if is_roman(word)
+        || (!run.starts_with('#')
+          && beside_a_name(before, after)
+          && counter_reading(&counted).is_none()) =>
+    {
       return Ok(Settled::Unsayable);
     }
     None if !decided(&run, &counted) => return Ok(Settled::Several),
@@ -728,6 +733,11 @@ fn figures_of(word: &str) -> Option<(String, String, String)> {
 
   while ends < characters.len() && figures(characters[ends]) {
     ends += 1;
+  }
+
+  // A point, comma or colon closing the run is the sentence's.
+  while matches!(characters[ends - 1], '.' | ',' | ':') {
+    ends -= 1;
   }
 
   Some((
