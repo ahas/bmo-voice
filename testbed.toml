@@ -117,6 +117,12 @@ if [ ! -s "$key" ]; then
 fi
 '''
 
+# Tables an earlier release wrote and this one refuses, taken out of the settings file.
+[[deploy.step]]
+id = "retired-settings"
+phase = "before-flip"
+command = "bin/bmo-voice drop-settings units.node units.arbiter units.artifact"
+
 # The hosted tool is placed in its folder's .placed/, the folder the tool host reads (docs/deploy.md, 「The hosted
 # tool」): the executable the release's bin/ holds, its manifest and its entries' input schemas and manuals, put into
 # the tool host's registry for this service with the capabilities its entries ask for allowed.

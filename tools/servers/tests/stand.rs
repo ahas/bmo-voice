@@ -87,12 +87,6 @@ token_file = "voice.token"
 database = "postgres:///unused"
 data_root = "{}"
 
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
 [units.web]
 address = "http://[::1]:9"
 "#,

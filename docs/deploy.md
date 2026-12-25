@@ -40,7 +40,7 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   its environment where a node has none and pushing only where a node's stamp differs, and does nothing where the
   settings name no `[speech_server]` (`docs/voice-plan.md`, 「The speech server」); a failure is a warning, never a
   rollback. Each voice is put there with `install`.
-- **The card declaration:** the deploy tree is one of the arbiter's master's declaration roots, so the master
+- **The card declaration:** the deploy tree is one of the card master's declaration roots, so the master
   reads `weights/voice.card.toml` from the release the tree's link names now and runs its adapter, the node scripts'
   own, from the release's `weights/`, on the release's settings. The deployment's arbiter settings name the tree
   among the roots; nothing here writes them.

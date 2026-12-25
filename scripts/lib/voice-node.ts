@@ -157,7 +157,7 @@ function unreachable(why: string): Error {
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 // The shell of a node by its name, whatever its role reserves it for: what is stopped there is the voice's. A name
-// the node service does not list, or a node that cannot be reached as it stands, is the node out of reach.
+// the machines service does not list, or a node that cannot be reached as it stands, is the node out of reach.
 export async function anyNodeShell(name: string): Promise<NodeShell> {
   try {
     return await nodeShell(name, await nodeTarget(name));

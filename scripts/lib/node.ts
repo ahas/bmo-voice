@@ -1,8 +1,11 @@
-import { settings, unitToken, voiceKey } from "./settings";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-// bmo-node, as its `docs/api.md` states it (「Agency's calls」, 「Node reads」, 「Registry routes」): how
-// a node is reached by its name and the arguments of a batch SSH login to it. Bodies are camelCase, and a refusal is an answer of its own.
-// This is the scripts' whole client of the node service, standing until that service publishes its own.
+import { settings, voiceKey } from "./settings";
+
+// Whoever fills `agency/machines` (bmo-app-sdk's `docs/slots.md`): how a node is reached by its name and the
+// arguments of a batch SSH login to it, asked under the voice's key alone. Bodies are camelCase, and a refusal is an
+// answer of its own.
 
 // An ssh node by its host, port, account, key and shell, or a hub node through its hub by the hub's address, its
 // token file and the agent the node attaches as; with the services its role reserves it for, joined by `+`.
@@ -13,7 +16,7 @@ export type NodeTarget = (
 
 export type HubTarget = Extract<NodeTarget, { kind: "hub" }>;
 
-// The node service refused, or did not answer.
+// Whoever keeps the machines refused, did not answer, or is not there.
 export class NodeServiceError extends Error {
   constructor(said: string) {
     super(said);
@@ -21,49 +24,59 @@ export class NodeServiceError extends Error {
   }
 }
 
-let keyRefusalSaid = false;
+// The code `slot` ends with where nothing fills the slot.
+const UNFILLED = 3;
 
-function sayKeyRefused(): void {
-  if (!keyRefusalSaid) {
-    keyRefusalSaid = true;
-    console.error("the node service refused the voice's key; asked with its token");
+let filled: string | null | undefined;
+
+// The address of whoever fills `agency/machines`, none where nothing does; read once, as a script runs briefly.
+export function machinesAddress(): string | null {
+  if (filled !== undefined) {
+    return filled;
   }
+
+  const command = join(process.env["HOME"] ?? homedir(), ".local/share/bmo-app/deploy/bin/bmo-app-declare");
+  const asked = Bun.spawnSync([command, "slot", "agency/machines", "--namespace", "voice"], {
+    env: { ...process.env, BMO_DATA_DIR: settings().data_root },
+  });
+
+  if (asked.exitCode !== 0 && asked.exitCode !== UNFILLED) {
+    throw new NodeServiceError(`who keeps the machines could not be read: ${asked.stderr.toString().trim()}`);
+  }
+
+  filled = asked.exitCode === UNFILLED ? null : asked.stdout.toString().trim();
+
+  return filled;
 }
 
-async function ask<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  const unit = settings().units.node;
-  const token = unitToken(unit);
+async function ask<T>(path: string): Promise<T> {
+  const address = machinesAddress();
   const key = voiceKey();
-  const send = async (bearer: string | null): Promise<Response> =>
-    await fetch(`${unit.address.replace(/\/+$/, "")}${path}`, {
-      method,
-      headers: {
-        ...(bearer === null ? {} : { authorization: `Bearer ${bearer}` }),
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+
+  if (address === null) {
+    throw new NodeServiceError("nothing fills agency/machines");
+  }
+
+  if (key === null) {
+    throw new NodeServiceError("the voice has no key of its own");
+  }
+
   let answer: Response;
 
   try {
-    answer = await send(key ?? token);
-
-    if (key !== null && (answer.status === 401 || answer.status === 403)) {
-      sayKeyRefused();
-      answer = await send(token);
-    }
+    answer = await fetch(`${address.replace(/\/+$/, "")}${path}`, { headers: { authorization: `Bearer ${key}` } });
   } catch (error) {
-    throw new NodeServiceError(`the node service did not answer: ${error instanceof Error ? error.message : String(error)}`);
+    throw new NodeServiceError(`the machines service did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   const read = (await answer.json().catch(() => null)) as (Record<string, unknown> & { answered?: boolean; refusal?: { message?: string }; error?: string }) | null;
 
   if (!answer.ok || read === null) {
-    throw new NodeServiceError(`the node service answered ${answer.status}${read?.error === undefined ? "" : `: ${read.error}`}`);
+    throw new NodeServiceError(`the machines service answered ${answer.status}${read?.error === undefined ? "" : `: ${read.error}`}`);
   }
 
   if (read.answered === false) {
-    throw new NodeServiceError(`the node service refused: ${read.refusal?.message ?? "no reason given"}`);
+    throw new NodeServiceError(`the machines service refused: ${read.refusal?.message ?? "no reason given"}`);
   }
 
   return read as T;
@@ -71,7 +84,7 @@ async function ask<T>(method: "GET" | "POST", path: string, body?: unknown): Pro
 
 // How a node is reached by its name.
 export async function nodeTarget(name: string): Promise<NodeTarget> {
-  return await ask<NodeTarget>("GET", `/nodes/${encodeURIComponent(name)}/target`);
+  return await ask<NodeTarget>(`/nodes/${encodeURIComponent(name)}/target`);
 }
 
 // The arguments that open a batch SSH login to a node, ahead of the command, as the node's target lays them out;

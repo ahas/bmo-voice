@@ -18,7 +18,7 @@ pub async fn serve() -> Result<(), String> {
 
   let context = Context::open(8).await?;
   let left =
-    card::give_back_left(&context.units.arbiter, &context.settings.demands_folder(), &[node::WORK]).await;
+    card::give_back_left(&context.units.cards, &context.settings.demands_folder(), &[node::WORK]).await;
 
   if left > 0 {
     eprintln!("voice-server: gave back {left} demands an earlier process left");
@@ -51,7 +51,12 @@ pub async fn serve() -> Result<(), String> {
   eprintln!("voice-server: listening on {}", served.context.settings.listen);
 
   let listening = listener.local_addr().map_err(|why| why.to_string())?;
-  tokio::spawn(declared::keep_declared(served.context.settings.clone(), listening, declared::PAUSE));
+  tokio::spawn(declared::keep_declared(
+    served.context.settings.clone(),
+    served.context.units.cards.filler().clone(),
+    listening,
+    declared::PAUSE,
+  ));
 
   let events = served.events.clone();
 

@@ -65,7 +65,7 @@ The voice node list: the nodes whose speech server speaks a line (`docs/voice-pl
 
 | Column | What it holds |
 |---|---|
-| `name` | a node, by its name in the node service's list, the key |
+| `name` | a node, by its name in the machines service's list, the key |
 | `position` | its place in the list |
 | `added_at` | when it was put on the list |
 
@@ -267,7 +267,7 @@ Under the data root's `voice/`:
 | `voices/` | the installed voices, a folder per checkpoint, and `reference/`, the retired voices' clips |
 | `syntheses/` | a synthesis's sound, one `<id>.ogg` each, OGG/Opus |
 | `encodings/` | an encoding's sound, one `<id>.ogg` each, OGG/Opus |
-| `demands/` | the ledger of the demands of the arbiter's master the service holds, one empty file each, named by the demand's id: written as it is asked, removed once the master answers its give-back or answers `404` for its id, and every one left given back as the service starts, with every demand of a `voice:speech:` work key the master holds |
+| `demands/` | the ledger of the demands of the card master the service holds, one empty file each, named by the demand's id: written as it is asked, removed once the master answers its give-back or answers `404` for its id, and every one left given back as the service starts, with every demand of a `voice:speech:` work key the master holds |
 | `speech-voices/` | the speech server's voices, a folder per voice, which every voice node's copy is pushed from |
 | `speech.token` | the bearer token every speech server checks, `0600` |
 | `studio/` | the script studio's data root where the settings name no other (`docs/script-studio.md`) |

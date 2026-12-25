@@ -1,9 +1,9 @@
 // The speech server on every voice node: built, brought up to date, asked how it is, given voices by name and placed
-// by the card arbiter (docs/voice-plan.md, 「The speech server」).
+// by the card master (docs/voice-plan.md, 「The speech server」).
 //
 //   bun scripts/voice-speech.ts nodes   the voice node list
 //   bun scripts/voice-speech.ts adapter install|uninstall|start|stop|health --node <name> --placed <name,...> | placed
-//       the voice's adapter, which the card arbiter runs for every placement of the voice
+//       the voice's adapter, which the card master runs for every placement of the voice
 //   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models, and where a
 //       voice has a `[reading]` table the reader's environment and weights
 //   bun scripts/voice-speech.ts push   [--node <name>]   the server, the voices, the token and the unit; restarts it
@@ -22,6 +22,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { machinesAddress } from "./lib/node";
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
 import { applioPlace, environment, environmentDigest, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsPlace, weightsSnapshot } from "./lib/speech-environment";
@@ -86,6 +87,11 @@ const say = (node: Node, what: string): void => console.log(`voice-speech: ${nod
 // The verb done on every node side by side, or on the one `--node` names. A node that could not be reached or refused
 // is said and the others finish; the verb then fails, naming the ones that did.
 async function everyNode(work: (node: Node) => Promise<void>): Promise<void> {
+  // A sync runs at every deployment: with nothing keeping machines there is none to bring up to date.
+  if (verb === "sync" && machinesAddress() === null) {
+    return;
+  }
+
   const named = argValue("--node");
   const names = named === null ? await voiceNodeNames() : [named];
 
@@ -389,14 +395,14 @@ async function install(): Promise<void> {
   });
 }
 
-// The voice node list, shown. Which nodes it holds is the card arbiter's to change, through the adapter below.
+// The voice node list, shown. Which nodes it holds is the card master's to change, through the adapter below.
 async function nodes(): Promise<void> {
   const names = await voiceNodeNames();
 
   console.log(names.length === 0 ? "voice-speech: the list is empty; no line is spoken" : names.join("\n"));
 }
 
-// What the voice's adapter answers the card arbiter, the same shape for every verb (the arbiter's
+// What the voice's adapter answers the card master, the same shape for every verb (the card master's
 // docs/placement.md, 「An adapter's verbs」).
 interface AdapterAnswer {
   ok: boolean;
@@ -406,7 +412,7 @@ interface AdapterAnswer {
   nodes?: string[];
 }
 
-// The node list brought in step with the card arbiter's placed nodes: the nodes it no longer names taken off, the
+// The node list brought in step with the card master's placed nodes: the nodes it no longer names taken off, the
 // ones it names and the list lacks put last, in its order.
 async function listAs(placed: readonly string[]): Promise<void> {
   const standing = await voiceNodeNames();
@@ -420,7 +426,7 @@ async function listAs(placed: readonly string[]): Promise<void> {
   }
 }
 
-// One verb of the voice's adapter for the card arbiter.
+// One verb of the voice's adapter for the card master.
 async function adapterAnswer(asked: string, node: string | null, placed: readonly string[]): Promise<AdapterAnswer> {
   if (asked === "placed") {
     return { ok: true, node: null, state: null, detail: "", nodes: await voiceNodeNames() };
@@ -453,7 +459,7 @@ async function adapterAnswer(asked: string, node: string | null, placed: readonl
 
       return { ok: true, node, state: "stopped", detail: "" };
     }
-    // The voice yields its card by its process (the arbiter's docs/placement.md, 「Yielding by the process」):
+    // The voice yields its card by its process (the card master's docs/placement.md, 「Yielding by the process」):
     // the server holds the card through its turn and lets go when the card policy says, so `stop` bans the card
     // and leaves the unit standing, and `start` brings the unit up and allows the card back.
     case "start": {

@@ -56,9 +56,9 @@ What the units may do is `relations.toml`, declared under the voice's own key,
 `env/identity/voice.token`, at every start; the list replaces what the voice declared before. The script
 studio's screen is served to anyone by its `public:anyone` line there.
 
-The calls the voice makes of other units carry its key first. One refused with 401 or 403 is made once more
-with the unit's token from the settings, and a call of the account service carries that token as its bearer and
-the key in `Caller-Key`. The studio's sign-in carries the token alone, its route judging the name and the password
+A call of whoever fills a slot (bmo-app-sdk's `docs/slots.md`) carries the voice's key alone. A call of the
+receiver carries the key first, and one refused with 401 or 403 is made once more with the token the settings name;
+a call of the account service carries that token as its bearer and the key in `Caller-Key`. The studio's sign-in carries the token alone, its route judging the name and the password
 it is sent. The hosted tool is run by the tool host, so its calls, of the engine and of the receiver, carry
 `env/identity/agency.token` first in the same way.
 
@@ -228,7 +228,7 @@ flowchart TD
 ### The clocks
 
 Three clocks end a synthesis that nothing else would end, and a fourth a call of a registered speech service. Their spans are the policy's (「The policy」), as is
-`node_answer_seconds`, 60, within which each call made to reach a voice node answers: the node service's target for
+`node_answer_seconds`, 60, within which each call made to reach a voice node answers: the machines service's target for
 it, and each command on the node's shell (「The speech API」, 「Voice servers」).
 
 | Clock | Span | What it bounds | `failure` |
@@ -908,10 +908,10 @@ its `GET /v1/voices` through its node's shell with no card.
   its process — the adapter's `stop` bans the card and `start` allows it back, the server itself taking the node's
   turn and falling to the processor where none comes — its adapter the node scripts' own. The master reads it from
   this repository's deploy tree (`docs/deploy.md`); no node is named in it.
-- **Which node speaks a line is the arbiter's master's to say.** Every line the speech API forwards asks the master
+- **Which node speaks a line is the card master's to say.** Every line the speech API forwards asks the master
   a demand for one card of the service `voice`, naming no node, with the work key `voice:speech:<random>` and a
   reference naming the voice. The line is spoken on the node of the card granted, reached as
-  the node service's answer for that node says, and the demand is given back once the line ends, spoken or
+  the machines service's answer for that node says, and the demand is given back once the line ends, spoken or
   failed (「The speech API」). A synthesis asks no card of its own.
 - **One read of the master serves every waiting line.** No waiting line holds a request of its own open: while any
   line waits, the engine reads every demand the master holds once a second, and each waiting line takes its
@@ -983,30 +983,28 @@ A call follows no redirect. It comes to `service-key-refused` (401 or 403), `ser
 that holds no words, or no bare samples). What is told of it carries at most 300 characters of the service's words,
 and neither its key nor its address.
 
-### bmo-node
+### The slots
 
-| Call | Route | Used for |
+The voice names no service it can do without: each is whoever fills a slot, read off the account service's list at
+most once a minute, the first by name, and called by the routes bmo-app-sdk's `docs/slots.md` states, under the
+voice's key alone. A slot nothing fills is not called, and that feature alone is absent.
+
+| Slot | Used for | While nothing fills it |
 |---|---|---|
-| a node's target | `GET /nodes/{name}/target` | how a voice node is reached: `kind`, then an ssh node's `host`, `port`, `user`, `keyPath?`, `shell?` and `sshArgs`, the arguments that open a batch SSH login ahead of the command, or a hub node's `hubAddress`, `hubTokenFile` and `agentName` |
+| `agency/machines` | how a voice node is reached: `GET /nodes/{name}/target` | no voice node is reached, and `scripts/voice-speech.ts sync` does nothing |
+| `agency/cards` | the card a line is spoken or heard on: the demand routes (「Which node speaks a line」) | a line is refused at once, a waiting one ends, and the voice states no `receiver/speech` of its own until it fills |
+| `common/documents` | a document's narration, attached by the command alone (「Narrating a document」) | `brief-attach` is refused |
 
-A refusal of the node service is read as its own answer, `answered` false and a `refusal` carrying `code` and
+A refusal of the machines service is read as its own answer, `answered` false and a `refusal` carrying `code` and
 `message`, and carried as the engine's failure.
 
-### bmo-arbiter
-
-The arbiter's master (its `docs/api.md`, 「Demands」).
-
-| Call | Route | Used for |
-|---|---|---|
-| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one forwarded speech line or one hearing: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
-| the demands read | `GET /demands` | every demand the master holds: read once a second while any line waits, each waiting line's demand as it stands; read for a line's work key where its ask was not answered; and read once as the service starts, for the demands of `voice:speech:` work keys an earlier process left |
-| a demand read | `GET /demands/{demandId}` | a line's demand as it stands where a read of every demand did not hold it; `404` alone is the master holding it no more |
-| the demand given back | `DELETE /demands/{demandId}` | `204`, or `404` where it is given back already |
-
 - **A granted card** is the first of `cards` on a demand `granted` with nothing `taken`; its `nodeName` is the
-  node that speaks the line.
-- **The master not reached,** an answer of 502 or 503 and an answer that does not arrive are all asked again a
-  second later, however often.
+  node that speaks the line. A demand asks `serviceName` `voice`, `count` 1, `workKey` and `ref`; `422` `no-place`
+  says `voice` is placed on no node. Every demand is read once a second while any line waits, read for a line's
+  work key where its ask was not answered, and read once as the service starts for the demands of `voice:speech:`
+  work keys an earlier process left.
+- **The card master not reached,** an answer of 502 or 503 and an answer that does not arrive are all asked again
+  a second later, however often. A demand held when the slot empties stays in the ledger for the next start.
 
 ### bmo-receiver
 
@@ -1022,12 +1020,12 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
 | members | `PUT` and `DELETE /relations`, `POST /relations/subjects`, `POST /relations/objects` and `POST /relations/check`, the relation `member` on `voice/speech-service:<id>` | who may use a platform speech service (「Speech services」) |
 | sign-in | `POST /sumida/auth/session` with `username` and `password`, then `DELETE /sumida/auth/session` with the `bmo.sid` cookie it answered | the script studio's sign-in: a name and a password the account service takes are a login, a 401 is a wrong one; the studio keeps its own session after |
 
-### bmo-artifact
+### Attachments of a document
 
-The archive (its `docs/api.md`, 「Attachments」), called by the command alone, never by the service. The command
-runs in the program that asks for it, a job or a supervisor, and every call names the owner that program acts for,
-under the voice's key first, then the archive's token (「Who calls」): `Owner-Key` with the account `BMO_OWNER_ACCOUNT` holds in its environment, or `Owner-Unit`
-with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
+Asked of whoever fills `common/documents`, by the command alone, never by the service. The command runs in the
+program that asks for it, a job or a supervisor, and every call names the owner that program acts for, under the
+voice's key: `Owner-Key` with the account `BMO_OWNER_ACCOUNT` holds in its environment, or `Owner-Unit` with the
+organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 
 | Call | Route | Used for |
 |---|---|---|
@@ -1079,7 +1077,7 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 - **What `voice/servers` answers:** every page of `GET /voice-servers`, called through the engine's own client, as
   one line a voice server in the node list's order, with its node's name, its `state` and the voices installed on
   it; then a line saying where a line is spoken now (`docs/voice-plan.md`, 「Which road speaks a line」): on the
-  voice server of the listed node the arbiter's master grants a card of `voice`, where any is listed, and, where
+  voice server of the listed node the card master grants a card of `voice`, where any is listed, and, where
   none is, nowhere, since a synthesis fails and nothing speaks on the operations machine's card.
 - **What `voice/generate` answers:** a sound of the words, made as any synthesis is (「Syntheses」) and tied to no
   briefing, no room and no line, so no listener plays it and nothing follows it as a speaker. It takes the words
@@ -1174,7 +1172,7 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 
 - **Whom it acts for:** the owner of the program it runs in, read from that program's environment:
   `BMO_OWNER_ACCOUNT`, an account's number, or `BMO_OWNER_UNIT`, an organisation unit's number, each counted only
-  where it holds a value. The archive is called for that owner (「bmo-artifact」). A program that holds neither,
+  where it holds a value. The documents are asked for that owner (「Attachments of a document」). A program that holds neither,
   holds both, or holds one that is not a decimal number is refused before anything is asked, the sentence saying
   the program acts for no account or unit, or which variable does not read.
 - **What it asks:** `POST /syntheses` for the file's text, in the voice named, else the settings' narration voice
@@ -1189,8 +1187,8 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
   and what it waits on, `waitingOn` as the engine says it: once as it is taken in, each time the state or what it
   waits on changes, and again every five minutes while neither changes.
 - **What it attaches:** once the synthesis is `done`, its sound, named `narration-<language>.ogg` for the language of
-  the voice, typed `audio/ogg`, with the role `head`, the archive's word for a sound a reader plays at the
-  document's head (「bmo-artifact」). Where the document already keeps a file of that name, the sound replaces it
+  the voice, typed `audio/ogg`, with the role `head`, the word for a sound a reader plays at the
+  document's head (「Attachments of a document」). Where the document already keeps a file of that name, the sound replaces it
   under its number through `PUT /documents/{documentId}/attachments/{attachmentId}`; otherwise it is attached
   through `POST /documents/{documentId}/attachments`. It prints whether it attached or replaced, the attachment's
   id and name, the sound's bytes and length and the document's number.
@@ -1256,11 +1254,9 @@ tool」).
 | `database` | the address of the engine's own database (`docs/store.md`) |
 | `data_root` | the runtime data root; everything the engine keeps stands under its `voice/` folder |
 | `synth` | optional, the folder of the engine's Python side, `synth/` where it is not in the release |
-| `[units.node]` | `address` and `token_file?` of the node service |
-| `[units.arbiter]` | `address` and `token_file?` of the arbiter's master, which grants every forwarded speech line its card |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」) |
-| `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
+| `[units.receiver]` | optional, `address` of the receiver a screen's rooms are asked of |
 | `print_key_file` | optional, the file under the data root's `env/` whose token the voice prints are sealed under (「Voice prints」); where none is named, no print is kept |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[studio]` | optional, the script studio's deployment values (`docs/script-studio.md`, 「Access and service」) |

@@ -1,6 +1,6 @@
-//! The voice's calls of other units under its own key (`docs/boundary-api.md`, 「Who calls」): the key first, the
-//! same call once more with the unit's token where the key is refused, and the token alone where no key stands or
-//! the route judges what the call itself carries; in the service, its client, its scripts and its install steps.
+//! The voice's calls of other units under its own key (`docs/boundary-api.md`, 「Who calls」): a slot's filler asked
+//! under the key alone; the account service with the key beside its token, and with the token alone where the key is
+//! refused or the route judges what the call itself carries; and the voice's own client with its token after a key.
 
 use std::sync::{Arc, Mutex};
 
@@ -10,13 +10,12 @@ use axum::http::StatusCode;
 use axum::response::Json;
 use bmo_voice::client::VoiceClient;
 use bmo_voice::settings::Settings;
-use bmo_voice::units::Caller;
 use bmo_voice::units::web::Web;
+use bmo_voice::units::{Caller, Units};
 use bmo_voice::wire::PageQuery;
-use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::support::{DataRoot, SettingsText, keep_key};
+use super::support::{DataRoot, SettingsText, accounts, keep_key};
 
 /// Each call as the stand-in heard it: its bearer and its `Caller-Key`, either empty where absent.
 type Heard = Arc<Mutex<Vec<(String, String)>>>;
@@ -61,9 +60,6 @@ fn settings(root: &DataRoot, address: &str) -> Settings {
   SettingsText {
     address,
     token_file: "unit.token",
-    node: address,
-    node_token: Some("unit.token"),
-    arbiter: address,
     web: address,
     web_token: Some("unit.token"),
     ..SettingsText::default()
@@ -80,21 +76,19 @@ fn sent(bearer: &str, caller_key: &str) -> (String, String) {
 }
 
 #[tokio::test]
-async fn a_call_of_a_unit_carries_the_key_first_and_the_token_where_it_is_refused() {
-  let (stand, address, root) = stood("retry_unit").await;
-  let settings = settings(&root, &address);
-  let caller =
-    Caller::new("node", &settings, &settings.units.node, reqwest::Client::new()).expect("a caller");
-  let call = async || {
-    caller.send(caller.request(Method::GET, &["nodes"])).await.expect("an answer");
-    taken(&stand)
-  };
-
-  assert_eq!(call().await, [sent("a-unit-token", "")], "with no key");
-  keep_key(&root.0, "voice", "key-voice");
-  assert_eq!(call().await, [sent("key-voice", "")]);
+async fn a_slot_is_asked_under_the_key_alone_even_where_it_is_refused() {
+  let (stand, address, root) = stood("retry_slot").await;
+  let account = accounts(&root.0, &[("agency/machines", &address)]);
+  let settings = SettingsText {
+    web: &account.address,
+    ..SettingsText::default()
+  }
+  .read(&root.0);
+  let units = Units::new(&settings).expect("the units are named");
   *stand.refuses.lock().expect("refuses") = true;
-  assert_eq!(call().await, [sent("key-voice", ""), sent("a-unit-token", "")], "refused");
+
+  assert!(units.machines.target("tester".to_owned()).await.is_err());
+  assert_eq!(taken(&stand), [sent("key-voice", "")]);
 }
 
 #[tokio::test]
@@ -129,46 +123,4 @@ async fn the_client_carries_a_key_first_and_its_token_where_it_is_refused() {
   assert_eq!(call().await, [sent("key-voice", "")]);
   *stand.refuses.lock().expect("refuses") = true;
   assert_eq!(call().await, [sent("key-voice", ""), sent("a-voice-token", "")]);
-}
-
-/// The script or install step's own call, run by `program` from the repository's top as they run it.
-async fn run(program: &str, code: &str, settings: &std::path::Path, root: &DataRoot) {
-  let ran = tokio::process::Command::new(program)
-    .args([if program == "bun" { "-e" } else { "-c" }, code])
-    .current_dir(env!("CARGO_MANIFEST_DIR"))
-    .env("BMO_VOICE_SETTINGS", settings)
-    .env("BMO_DATA_DIR", &root.0)
-    .kill_on_drop(true)
-    .output()
-    .await
-    .expect("the program runs");
-
-  assert!(ran.status.success(), "{program}: {}", String::from_utf8_lossy(&ran.stderr));
-}
-
-#[tokio::test]
-async fn the_node_script_and_the_install_steps_carry_the_key_first_and_the_token_where_it_is_refused() {
-  let (stand, address, root) = stood("retry_scripts").await;
-  settings(&root, &address);
-  let settings = root.0.join("env/voice.toml");
-  keep_key(&root.0, "voice", "key-voice");
-  std::fs::set_permissions(
-    root.0.join("env/identity/voice.token"),
-    std::os::unix::fs::PermissionsExt::from_mode(0o600),
-  )
-  .expect("the key is private");
-  let script =
-    r#"const { nodeTarget } = await import("./scripts/lib/node.ts"); await nodeTarget("tester");"#;
-  let step = format!(
-    "import sys\nsys.path.insert(0, 'scripts/lib')\nfrom keyed import opened\nopened('{address}/cluster', 'a-unit-token')\n"
-  );
-
-  for (program, code) in [("bun", script), ("python3", step.as_str())] {
-    *stand.refuses.lock().expect("refuses") = false;
-    run(program, code, &settings, &root).await;
-    assert_eq!(taken(&stand), [sent("key-voice", "")], "{program}");
-    *stand.refuses.lock().expect("refuses") = true;
-    run(program, code, &settings, &root).await;
-    assert_eq!(taken(&stand), [sent("key-voice", ""), sent("a-unit-token", "")], "{program} refused");
-  }
 }

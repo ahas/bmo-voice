@@ -135,6 +135,8 @@ rand = "0.9.2"
 sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "sqlite", "runtime-tokio"] }
 tokio.workspace = true
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+# The settings file rewritten without the keys a release no longer reads, its comments kept.
+toml_edit = { version = "0.22.27", default-features = false, features = ["parse", "display"] }
 tower = { version = "0.5.2", default-features = false, features = ["util"] }
 # A kept sound served with the ranges a player asks for.
 tower-http = { version = "0.6.6", default-features = false, features = ["fs"] }

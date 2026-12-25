@@ -1,4 +1,4 @@
-//! A voice node's own shell (`docs/boundary-api.md`, 「The speech API」): how a node is reached, as the node service
+//! A voice node's own shell (`docs/boundary-api.md`, 「The speech API」): how a node is reached, as the machines service
 //! answers for it, and a call of the speech server made there, curl its asker. The server listens on the node's
 //! loopback alone, so every call goes through that shell: the request handed in on standing input, the asker started
 //! apart on the node by the same command that follows its answer, which is read as it is written and handed on a
@@ -22,9 +22,9 @@ use crate::context::Clocks;
 use crate::now_ms;
 use crate::units::Units;
 use crate::units::hub::{ExecEnd, HubTarget, hub_exec, hub_upload};
-use crate::units::node::Reach;
+use crate::units::machines::Reach;
 
-/// The voice's own name: the service the arbiter's master grants its cards of, and the one a node's row may reserve
+/// The voice's own name: the service the card master grants its cards of, and the one a node's row may reserve
 /// the node for.
 pub const SERVICE: &str = "voice";
 
@@ -263,16 +263,16 @@ pub fn span(span: Duration) -> String {
   }
 }
 
-/// The shell of a node by its name, as the node service says it is reached within the node service's clock, every
+/// The shell of a node by its name, as whoever keeps the machines says it is reached within that answer's clock, every
 /// command on it answering within the node's answer clock, both counted on `clocks`. A name the service does not
-/// list, a node that cannot be reached as it stands, a node its role reserves for other services, and a node service
+/// list, a node that cannot be reached as it stands, a node its role reserves for other services, and a machines service
 /// that does not answer within its clock are all the node out of reach.
 pub async fn node_shell(units: &Units, name: String, clocks: &Clocks) -> Result<NodeShell, NodeError> {
   let service_within = clocks.node_answer;
   let silent =
-    || unreachable(format!("the node service did not answer for {name} within {}", span(service_within)));
+    || unreachable(format!("the machines service did not answer for {name} within {}", span(service_within)));
   let target = clocks
-    .within(service_within, units.node.target(name.clone()))
+    .within(service_within, units.machines.target(name.clone()))
     .await
     .ok_or_else(silent)?
     .map_err(|why| unreachable(format!("there is no reachable node called {name}: {why}")))?;
@@ -298,7 +298,7 @@ pub async fn node_shell(units: &Units, name: String, clocks: &Clocks) -> Result<
     } if shell.as_deref() == Some("powershell") => Reached::PowerShell(format!("{host}:{port}")),
     Reach::Ssh { host, .. } => {
       let args = clocks
-        .within(service_within, units.node.login(name.clone()))
+        .within(service_within, units.machines.login(name.clone()))
         .await
         .ok_or_else(silent)?
         .map_err(|why| unreachable(why.to_string()))?

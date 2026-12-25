@@ -1,18 +1,19 @@
-//! The other units the voice calls, each a client of only the routes that unit's own document states
-//! (`docs/boundary-api.md`, 「What the voice calls」).
+//! The other units the voice calls, each a client of only the routes its document states (`docs/boundary-api.md`,
+//! 「What the voice calls」): the core's by the address the settings name, the rest as whoever fills a slot.
 
-pub mod arbiter;
-pub mod artifact;
+pub mod cards;
+pub mod documents;
 pub mod hub;
-pub mod node;
+pub mod machines;
 pub mod receiver;
 pub mod web;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use bmo_app_attach::{Account, Slots};
 use bmo_chain::CALLER_KEY;
 use serde::de::DeserializeOwned;
 
@@ -25,13 +26,18 @@ const IDLE_PER_UNIT: usize = 8;
 /// How often the transport probes a connection to a unit that has gone quiet.
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
 
-/// Every unit the voice calls, each at the address the settings name.
+/// How long one read of who fills each slot is reused.
+const SLOTS_REUSED: Duration = Duration::from_secs(60);
+
+/// Every unit the voice calls: the core's at the address the settings name, and whoever fills each slot.
 #[derive(Clone, Debug)]
 pub struct Units {
-  /// The node service: how each voice node is reached.
-  pub node: node::Node,
-  /// The arbiter's master: which node's card a forwarded speech line is spoken on.
-  pub arbiter: arbiter::Arbiter,
+  /// `agency/machines`: how each voice node is reached.
+  pub machines: machines::Machines,
+  /// `agency/cards`: which node's card a forwarded speech line is spoken on.
+  pub cards: cards::Cards,
+  /// `common/documents`: where a document's narration is attached.
+  pub documents: Filler,
   /// The account service the script studio signs a person in against.
   pub web: web::Web,
   /// The rooms; none where the deployment names no receiver, and no screen is then told of any.
@@ -57,6 +63,11 @@ pub fn road_client(address: &str) -> Result<reqwest::Client, UnitError> {
 impl Units {
   /// The units the settings name, each called through a client on its own road.
   pub fn new(settings: &Settings) -> Result<Self, UnitError> {
+    Self::reading_slots_every(settings, SLOTS_REUSED)
+  }
+
+  /// The same units, each read of who fills a slot reused for `reused`.
+  pub fn reading_slots_every(settings: &Settings, reused: Duration) -> Result<Self, UnitError> {
     // One client per named unit, its idle connections kept to a bound; a call waits for its answer
     // however long it takes, and the transport's keep-alive probes tell a unit gone without closing the
     // connection. Each client takes the road the base's transport gives its unit: the unit's socket where
@@ -65,9 +76,27 @@ impl Units {
     let units = &settings.units;
     let caller = |name: &'static str, unit: &Unit| Caller::new(name, settings, unit, road(&unit.address)?);
 
+    let token = settings.unit_token(&units.web).map_err(|why| UnitError::Unreached {
+      unit: "web",
+      why: why.to_string(),
+    })?;
+    let directory = Arc::new(Directory {
+      account: units.web.address.clone(),
+      token: token.unwrap_or_default(),
+      data_root: settings.data_root.clone(),
+      reused,
+      slots: OnceLock::new(),
+    });
+    let filler = |slot| Filler {
+      slot,
+      directory: Arc::clone(&directory),
+      client: Arc::default(),
+    };
+
     Ok(Self {
-      node: node::Node::new(caller("node", &units.node)?),
-      arbiter: arbiter::Arbiter::new(caller("arbiter", &units.arbiter)?),
+      machines: machines::Machines::new(filler("agency/machines")),
+      cards: cards::Cards::new(filler("agency/cards")),
+      documents: filler("common/documents"),
       web: web::Web::new(caller("web", &units.web)?),
       receiver: units
         .receiver
@@ -90,6 +119,8 @@ pub enum UnitError {
   },
   /// The unit could not be reached or its answer did not read.
   Unreached { unit: &'static str, why: String },
+  /// Nothing fills the slot, so there is nobody to ask.
+  Unfilled { slot: &'static str },
 }
 
 impl std::fmt::Display for UnitError {
@@ -97,11 +128,88 @@ impl std::fmt::Display for UnitError {
     match self {
       Self::Refused { unit, error, .. } => write!(f, "{unit} refused: {error}"),
       Self::Unreached { unit, why } => write!(f, "{unit} did not answer: {why}"),
+      Self::Unfilled { slot } => write!(f, "nothing fills {slot}"),
     }
   }
 }
 
 impl std::error::Error for UnitError {}
+
+// The account service's list of who fills each slot, read under the voice's key.
+#[derive(Debug)]
+struct Directory {
+  account: String,
+  token: String,
+  data_root: PathBuf,
+  reused: Duration,
+  slots: OnceLock<Slots>,
+}
+
+impl Directory {
+  fn slots(&self) -> Result<&Slots, String> {
+    if let Some(slots) = self.slots.get() {
+      return Ok(slots);
+    }
+    let key = declared::key(&self.data_root).ok_or("the voice has no key of its own")?;
+    let account = Account::new(&self.account, &self.token, &key);
+
+    Ok(self.slots.get_or_init(|| Slots::new(account).reusing(self.reused)))
+  }
+}
+
+/// A slot the voice calls: whoever fills it, first by name, asked under the voice's key alone.
+#[derive(Clone, Debug)]
+pub struct Filler {
+  slot: &'static str,
+  directory: Arc<Directory>,
+  client: Arc<Mutex<Option<(String, reqwest::Client)>>>,
+}
+
+impl Filler {
+  /// The address of whoever fills the slot, none where nothing does; an error is a list that was never read.
+  pub async fn address(&self) -> Result<Option<String>, UnitError> {
+    let unread = |why| UnitError::Unreached {
+      unit: self.slot,
+      why,
+    };
+    let slots = self.directory.slots().map_err(unread)?;
+    let filled = slots
+      .first(self.slot)
+      .await
+      .map_err(|why| unread(format!("who fills it could not be read: {why}")))?;
+
+    Ok(filled.map(|one| one.address))
+  }
+
+  /// A caller of whoever fills the slot now.
+  pub async fn caller(&self) -> Result<Caller, UnitError> {
+    let address = self.address().await?.ok_or(UnitError::Unfilled { slot: self.slot })?;
+    let kept = self
+      .client
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_ref()
+      .filter(|(at, _)| *at == address)
+      .map(|(_, client)| client.clone());
+    let http = match kept {
+      Some(client) => client,
+      None => {
+        let client = road_client(&address)?;
+        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = Some((address.clone(), client.clone()));
+        client
+      }
+    };
+
+    Ok(Caller {
+      unit: self.slot,
+      address: address.trim_end_matches('/').to_owned(),
+      token: None,
+      alone: true,
+      http,
+      data_root: self.directory.data_root.clone(),
+    })
+  }
+}
 
 /// One unit's base address, the token it is called with and where the voice's own key stands.
 #[derive(Clone, Debug)]
@@ -109,6 +217,8 @@ pub struct Caller {
   unit: &'static str,
   address: String,
   token: Option<String>,
+  // A slot's filler is asked under the voice's key and nothing else.
+  alone: bool,
   http: reqwest::Client,
   data_root: PathBuf,
 }
@@ -136,6 +246,7 @@ impl Caller {
       unit,
       address: of.address.trim_end_matches('/').to_owned(),
       token,
+      alone: false,
       http,
       data_root: settings.data_root.clone(),
     })
@@ -188,9 +299,16 @@ impl Caller {
     }
   }
 
-  /// A request sent under the voice's key, and made once more with the unit's token where the key is refused; its
-  /// answer where it is a success, else the unit's refusal.
+  /// A request sent under the voice's key, and to a unit of the core made once more with its token where the key is
+  /// refused; its answer where it is a success, else the unit's refusal.
   pub async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, UnitError> {
+    if self.alone {
+      let key = declared::key(&self.data_root).ok_or_else(|| self.unreached("the voice has no key of its own"))?;
+      let answer = request.bearer_auth(key).send().await.map_err(|why| self.unreached(why))?;
+
+      return self.taken(answer).await;
+    }
+
     let keyed = declared::key(&self.data_root)
       .and_then(|key| request.try_clone().map(|request| request.bearer_auth(key)));
 

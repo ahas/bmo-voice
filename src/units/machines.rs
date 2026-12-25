@@ -1,17 +1,17 @@
-//! bmo-node, as its `docs/api.md` states it (「Agency's calls」, 「Registry routes」): how a node is reached by its
-//! name, the arguments of a batch SSH login to it among it. Bodies are camelCase, and a refusal is an answer of its own.
+//! Whoever fills `agency/machines` (bmo-app-sdk's `docs/slots.md`): how a node is reached by its name, the arguments
+//! of a batch SSH login to it among it. Bodies are camelCase, and a refusal is an answer of its own.
 
 use reqwest::Method;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{Caller, UnitError};
+use super::{Filler, UnitError};
 
-/// The node service.
+/// Whoever keeps the machines.
 #[derive(Clone, Debug)]
-pub struct Node {
-  caller: Caller,
+pub struct Machines {
+  filler: Filler,
 }
 
 /// How a node is reached, and the services its role reserves it for, joined by `+`, or none.
@@ -51,25 +51,26 @@ struct Refusal {
   message: String,
 }
 
-impl Node {
-  pub fn new(caller: Caller) -> Self {
-    Self { caller }
+impl Machines {
+  pub fn new(filler: Filler) -> Self {
+    Self { filler }
   }
 
   // An answer read as its own object, or as the refusal it is.
-  async fn answer<T: DeserializeOwned>(&self, sent: reqwest::RequestBuilder) -> Result<T, UnitError> {
-    let answer: Value = self.caller.json(sent).await?;
+  async fn answer<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, UnitError> {
+    let caller = self.filler.caller().await?;
+    let answer: Value = caller.json(caller.request(Method::GET, path)).await?;
 
     if answer.get("answered") == Some(&Value::Bool(false)) {
       let refusal = serde_json::from_value::<Refusal>(answer["refusal"].clone()).map_err(|why| {
         UnitError::Unreached {
-          unit: "node",
+          unit: self.filler.slot,
           why: why.to_string(),
         }
       })?;
 
       return Err(UnitError::Refused {
-        unit: "node",
+        unit: self.filler.slot,
         status: 200,
         code: Some(refusal.code),
         error: refusal.message,
@@ -77,14 +78,14 @@ impl Node {
     }
 
     serde_json::from_value(answer).map_err(|why| UnitError::Unreached {
-      unit: "node",
+      unit: self.filler.slot,
       why: why.to_string(),
     })
   }
 
   /// How a node is reached by its name.
   pub async fn target(&self, name: String) -> Result<Target, UnitError> {
-    self.answer(self.caller.request(Method::GET, &["nodes", &name, "target"])).await
+    self.answer(&["nodes", &name, "target"]).await
   }
 
   /// The arguments that open a batch SSH login to a node, ahead of the command, as the node's target lays them

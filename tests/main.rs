@@ -17,6 +17,7 @@ mod narration;
 mod narration_owner;
 mod node_target;
 mod reading;
+mod retired;
 mod retry;
 mod road;
 mod scratch;

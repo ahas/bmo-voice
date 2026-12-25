@@ -81,7 +81,7 @@ caller does with the sound is the caller's.
 - **The service runs one transcription at a time** (`docs/boundary-api.md`, 「Transcriptions」).
 - **It asks the card arbiter for no turn.** A transcription is short work the processor carries as well, so it
   never makes a model resting on the card give way for it and never waits in the card's line behind other work.
-  While it holds the lock it is the card's one occupant as the arbiter's rules require, and a claim that comes
+  While it holds the lock it is the card's one occupant as the card master's rules require, and a claim that comes
   meanwhile waits for it to end.
 - **A card that runs out of memory hands the work to the processor:** where loading the model or hearing a file
   fails for want of the card's memory, the model is let go off the card, the allocator's cache emptied and the lock
@@ -333,8 +333,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   over several (`spread` `many`). It does not stand alone, and its priority, 40, is below every service that does on
   the lab's GPU nodes, so it joins the reservation of whatever node it is placed on, named there after the services
   that reserve it, and shares the card with them by its tier (「Which node speaks a line」). The nodes themselves are
-  named only in the arbiter's placement, never here.
-- **The list is the card arbiter's to change,** through the voice's adapter: `bmo-arbiter place voice --to <node>`
+  named only in the card master's placement, never here.
+- **The list is the card master's to change,** through the voice's adapter: `bmo-arbiter place voice --to <node>`
   and `bmo-arbiter remove voice --from <node>`. A node taken off keeps its installation, its server stopped; putting it
   back is all it takes to speak there again. An empty list places `voice` nowhere, and a forwarded line fails.
 - **A node whose reservation does not name `voice` is never a voice node:** named on the list all the same, it is
@@ -342,7 +342,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 ### Which node speaks a line
 
-- **The arbiter's master says which node speaks a line** (`docs/boundary-api.md`, 「The voice servers and the
+- **The card master says which node speaks a line** (`docs/boundary-api.md`, 「The voice servers and the
   card」): every line the speech API forwards asks it for one card of `voice`, naming no node, and is spoken by the
   speech server on the node of the card granted. The master grants a card where `voice` stands with no demand on it
   and holds one demand on a card at a time, so lines set off together are spoken side by side where `voice` stands on
@@ -453,7 +453,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   - `adapter` answers the card arbiter: `install` puts the node last on the list, runs `sync` on it, enables its unit
     and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
     installation; `start` brings the unit up and allows the card back, and `stop` bans the card and leaves the unit
-    standing — the voice yields its card by its process (the arbiter's docs/placement.md, 「Yielding by the
+    standing — the voice yields its card by its process (the card master's docs/placement.md, 「Yielding by the
     process」) — while `health` answers `stopped` as long as the card stands banned; `placed` reads the list.
 - **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
 - **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and

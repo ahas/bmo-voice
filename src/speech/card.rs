@@ -1,5 +1,5 @@
 //! The card a line is spoken on (`docs/boundary-api.md`, 「The voice servers and the card」): a demand for one card
-//! of the voice's service asked of the arbiter's master and waited on however long its grant takes, each reason it
+//! of the voice's service asked of whoever grants cards and waited on however long its grant takes, each reason it
 //! waits on told as it changes; and given back as the line ends. A line holds one demand at a time and forgets it only where the master answers `404` for it by its id or
 //! answers its give-back. Every demand asked stands in the ledger, one file under `voice/demands/` named by its id,
 //! until then, so one a process left behind is given back as the next one starts, with every demand of the voice's
@@ -11,16 +11,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::units::UnitError;
-use crate::units::arbiter::{Arbiter, Ask, Demand};
+use crate::units::cards::{Ask, Cards, Demand};
 
 // How long a call that did not reach the master waits before it is made again.
 const AGAIN: Duration = Duration::from_secs(1);
 
 /// What a waiting demand is said to wait on where the master was not reached.
-pub const UNREACHED: &str = "The arbiter's master is not reached; the demand is asked again.";
+pub const UNREACHED: &str = "What grants cards is not reached; the demand is asked again.";
 
 /// What a waiting demand is said to wait on where the master names no reason yet.
-pub const IN_LINE: &str = "The demand waits in the arbiter's line for a card.";
+pub const IN_LINE: &str = "The demand waits in line for a card.";
 
 /// A card held for a line: the demand, and the node of the card granted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,11 +94,12 @@ impl Shared {
   }
 }
 
-// Whether a call's failure is the master not reached, which is asked again, rather than its refusal.
+// Whether a call's failure is the master not reached, which is asked again, rather than its refusal or an empty slot.
 fn unreached(why: &UnitError) -> bool {
   match why {
     UnitError::Unreached { .. } => true,
     UnitError::Refused { status, .. } => *status == 502 || *status == 503,
+    UnitError::Unfilled { .. } => false,
   }
 }
 
@@ -130,7 +131,7 @@ fn tell(said: &mut Option<String>, why: String, waiting: &mut (dyn FnMut(&str) +
 // arrive may have been taken in, so before it is asked again the master's demands are read for one asked with the
 // line's work key.
 async fn asked(
-  arbiter: &Arbiter,
+  cards: &Cards,
   ledger: &Path,
   ask: &Ask,
   said: &mut Option<String>,
@@ -140,11 +141,11 @@ async fn asked(
 
   loop {
     if unanswered {
-      match taken_in(arbiter, ledger, ask).await {
+      match taken_in(cards, ledger, ask).await {
         Ok(Some(demand)) => return Ok(demand),
         Ok(None) => {}
         Err(why) if !unreached(&why) => {
-          return Err(format!("the arbiter's master refused to read its demands: {why}"));
+          return Err(format!("no card: the demands could not be read: {why}"));
         }
         Err(_) => {
           tell(said, UNREACHED.to_owned(), waiting);
@@ -155,14 +156,14 @@ async fn asked(
       }
     }
 
-    match arbiter.ask(ask).await {
+    match cards.ask(ask).await {
       Ok(demand) => {
         keep(ledger, demand.id);
 
         return Ok(demand);
       }
       Err(why) if !unreached(&why) => {
-        return Err(format!("the arbiter's master refused a demand for {}: {why}", ask.service_name));
+        return Err(format!("no card for {}: {why}", ask.service_name));
       }
       Err(_) => {
         unanswered = true;
@@ -175,11 +176,11 @@ async fn asked(
 
 // The demand of the line's work key the master took in from an ask whose answer did not arrive, kept in the ledger;
 // any beyond the first given back, so the line holds one. None where the master holds none, or the ask names no key.
-async fn taken_in(arbiter: &Arbiter, ledger: &Path, ask: &Ask) -> Result<Option<Demand>, UnitError> {
+async fn taken_in(cards: &Cards, ledger: &Path, ask: &Ask) -> Result<Option<Demand>, UnitError> {
   let Some(key) = &ask.work_key else {
     return Ok(None);
   };
-  let mut found = arbiter
+  let mut found = cards
     .demands()
     .await?
     .into_iter()
@@ -191,7 +192,7 @@ async fn taken_in(arbiter: &Arbiter, ledger: &Path, ask: &Ask) -> Result<Option<
   keep(ledger, first.id);
 
   for beyond in found {
-    give_back(arbiter, ledger, beyond.id).await;
+    give_back(cards, ledger, beyond.id).await;
   }
 
   Ok(Some(first))
@@ -201,7 +202,7 @@ async fn taken_in(arbiter: &Arbiter, ledger: &Path, ask: &Ask) -> Result<Option<
 // demand was given back): its place is let go as it is dropped, and the card given back where it was the last.
 struct Joining {
   shared: Shared,
-  arbiter: Arbiter,
+  cards: Cards,
   ledger: PathBuf,
   demand: Option<i64>,
 }
@@ -217,10 +218,10 @@ impl Drop for Joining {
     }
 
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-      let arbiter = self.arbiter.clone();
+      let cards = self.cards.clone();
       let ledger = std::mem::take(&mut self.ledger);
 
-      runtime.spawn(async move { give_back(&arbiter, &ledger, demand).await });
+      runtime.spawn(async move { give_back(&cards, &ledger, demand).await });
     }
   }
 }
@@ -228,7 +229,7 @@ impl Drop for Joining {
 // A demand read until a card is granted it, however long that takes. A demand the master answers `404` for, a
 // master restarted, is asked again; a refusal of the master's gives the demand back before it ends the wait.
 async fn granted(
-  arbiter: &Arbiter,
+  cards: &Cards,
   ledger: &Path,
   shared: &Shared,
   mut demand: Demand,
@@ -251,12 +252,12 @@ async fn granted(
     if let Some(joined) = shared.join() {
       let mut joining = Joining {
         shared: shared.clone(),
-        arbiter: arbiter.clone(),
+        cards: cards.clone(),
         ledger: ledger.to_path_buf(),
         demand: Some(joined.demand),
       };
 
-      give_back(arbiter, ledger, demand.id).await;
+      give_back(cards, ledger, demand.id).await;
       joining.demand = None;
 
       return Ok(joined);
@@ -264,16 +265,16 @@ async fn granted(
 
     tell(said, demand.waiting_on().unwrap_or_else(|| IN_LINE.to_owned()), waiting);
 
-    match arbiter.watched(demand.id).await {
+    match cards.watched(demand.id).await {
       Ok(Some(now)) => demand = now,
       Ok(None) => {
         forget(ledger, demand.id);
-        demand = asked(arbiter, ledger, ask, said, waiting).await?;
+        demand = asked(cards, ledger, ask, said, waiting).await?;
       }
       Err(why) if !unreached(&why) => {
-        give_back(arbiter, ledger, demand.id).await;
+        give_back(cards, ledger, demand.id).await;
 
-        return Err(format!("the arbiter's master refused to read the demand {}: {why}", demand.id));
+        return Err(format!("no card: the demand {} could not be read: {why}", demand.id));
       }
       Err(_) => {
         tell(said, UNREACHED.to_owned(), waiting);
@@ -284,11 +285,11 @@ async fn granted(
 }
 
 /// A card held for a line: a demand asked and waited on until it is granted, each reason it waits on handed to
-/// `waiting` as it changes. The card another line of `shared` holds is this line's with nothing asked of the arbiter,
+/// `waiting` as it changes. The card another line of `shared` holds is this line's with nothing asked of the cards,
 /// and so is one a line of `shared` comes to hold while this line's demand waits, the demand then given back. Only a
 /// refusal of the master's ends it short of a card. Whichever card it is, the line ends it with `Shared::leave`.
 pub async fn hold_shared(
-  arbiter: &Arbiter,
+  cards: &Cards,
   ledger: &Path,
   shared: &Shared,
   ask: &Ask,
@@ -299,21 +300,22 @@ pub async fn hold_shared(
   }
 
   let mut said = None;
-  let demand = asked(arbiter, ledger, ask, &mut said, waiting).await?;
+  let demand = asked(cards, ledger, ask, &mut said, waiting).await?;
 
-  granted(arbiter, ledger, shared, demand, ask, &mut said, waiting).await
+  granted(cards, ledger, shared, demand, ask, &mut said, waiting).await
 }
 
 /// A demand given back and taken out of the ledger, given back again while the master is not reached; one the
 /// master refuses to give back stays in the ledger for the next start.
-pub async fn give_back(arbiter: &Arbiter, ledger: &Path, demand: i64) {
+pub async fn give_back(cards: &Cards, ledger: &Path, demand: i64) {
   loop {
-    match arbiter.give_back(demand).await {
+    match cards.give_back(demand).await {
       Ok(()) => {
         forget(ledger, demand);
 
         return;
       }
+      Err(UnitError::Unfilled { .. }) => return,
       Err(why) if !unreached(&why) => {
         eprintln!("voice: the demand {demand} was not given back: {why}");
 
@@ -326,9 +328,10 @@ pub async fn give_back(arbiter: &Arbiter, ledger: &Path, demand: i64) {
 
 /// Every demand the master holds of one line's work key given back: a line stopped while it waited or spoke, whose own
 /// give-back never ran. One the master does not read or refuses to give back stays for the next start's sweep.
-pub async fn give_back_work(arbiter: &Arbiter, ledger: &Path, work_key: &str) {
-  let demands = match arbiter.demands().await {
+pub async fn give_back_work(cards: &Cards, ledger: &Path, work_key: &str) {
+  let demands = match cards.demands().await {
     Ok(demands) => demands,
+    Err(UnitError::Unfilled { .. }) => return,
     Err(why) => {
       eprintln!("voice: the master's demands were not read for a stopped line's: {why}");
 
@@ -337,14 +340,14 @@ pub async fn give_back_work(arbiter: &Arbiter, ledger: &Path, work_key: &str) {
   };
 
   for demand in demands.into_iter().filter(|demand| demand.work_key.as_deref() == Some(work_key)) {
-    give_back(arbiter, ledger, demand.id).await;
+    give_back(cards, ledger, demand.id).await;
   }
 }
 
 /// Every demand an earlier process left given back once: each the ledger holds, and each the master holds whose work
 /// key starts with one of `works`, since none of this process's lines holds one yet. It runs before any line asks. One the
 /// master refuses to give back stays in the ledger for the next start. Answers how many were given back.
-pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, works: &[&str]) -> usize {
+pub async fn give_back_left(cards: &Cards, ledger: &Path, works: &[&str]) -> usize {
   let mut left: BTreeSet<i64> = std::fs::read_dir(ledger)
     .map(|entries| {
       entries
@@ -354,7 +357,7 @@ pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, works: &[&str]) ->
     })
     .unwrap_or_default();
 
-  match arbiter.demands().await {
+  match cards.demands().await {
     Ok(demands) => left.extend(
       demands
         .into_iter()
@@ -366,6 +369,7 @@ pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, works: &[&str]) ->
         })
         .map(|demand| demand.id),
     ),
+    Err(UnitError::Unfilled { .. }) => return 0,
     Err(why) => {
       eprintln!("voice: the master's demands were not read for those an earlier process left: {why}")
     }
@@ -374,7 +378,7 @@ pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, works: &[&str]) ->
   let mut given = 0;
 
   for demand in left {
-    match arbiter.give_back(demand).await {
+    match cards.give_back(demand).await {
       Ok(()) => {
         forget(ledger, demand);
         given += 1;

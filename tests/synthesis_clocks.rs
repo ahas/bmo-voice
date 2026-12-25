@@ -83,7 +83,7 @@ pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
   }
 }
 
-/// A stand-in node service: every node is a hub node, reached through the hub at `hub` with the token in `token_file`.
+/// A stand-in machines service: every node is a hub node, reached through the hub at `hub` with the token in `token_file`.
 pub(crate) async fn hub_nodes(hub: SocketAddr, token_file: std::path::PathBuf) -> SocketAddr {
   use axum::extract::{Path, State};
   use axum::routing::get;

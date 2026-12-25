@@ -1,5 +1,5 @@
 // The speech server on the voice nodes, as `scripts/voice-speech.ts` builds, feeds, places and asks it (docs/voice-plan.md,
-// 「The speech server」): the script runs against a stand-in node service and hub whose commands run by bash in each
+// 「The speech server」): the script runs against a stand-in machines service and hub whose commands run by bash in each
 // node's home, where only the node's curl has a road to the address the settings name.
 
 import { Database } from "bun:sqlite";
@@ -81,6 +81,13 @@ async function speech(request: Request, node: string, path: string): Promise<Res
   return Response.json(path === "/v1/models" ? { data: [{ id: "supertonic-rvc" }] } : { voices: voicesOn(node) });
 }
 
+// The `slot` command as the scripts run it: the address of whoever keeps the machines, or the code for an empty slot.
+function machinesFilledBy(address: string | null): void {
+  const answer = address === null ? "exit 3" : `echo "${address}"`;
+
+  write(join(scratch, "home/.local/share/bmo-app/deploy/bin/bmo-app-declare"), `#!/bin/sh\n${answer}\n`, 0o755);
+}
+
 // A node's home with the stand-ins for what its commands run, its environment built where `built`.
 function makeNode(node: string, built: boolean): void {
   const at = home(node);
@@ -118,7 +125,7 @@ function voiceAt(folder: string, more = ""): void {
 
 async function run(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const ran = Bun.spawn([process.execPath, script, ...args], {
-    env: { ...process.env, BMO_VOICE_SETTINGS: join(scratch, "settings.toml"), HF_HUB_CACHE: join(scratch, "cache") },
+    env: { ...process.env, HOME: join(scratch, "home"), BMO_VOICE_SETTINGS: join(scratch, "settings.toml"), HF_HUB_CACHE: join(scratch, "cache") },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -159,12 +166,12 @@ beforeEach(() => {
     },
   });
 
+  write(join(scratch, "data/env/identity/voice.token"), "key-voice\n", 0o600);
+  machinesFilledBy(hub.url.origin);
   write(join(scratch, "hub.env"), "JAKE_CONTROL_TOKEN=hub-token\n");
   write(join(scratch, "settings.toml"), [
     `database = "sqlite://${join(scratch, "voice.db")}"`,
     `data_root = "${join(scratch, "data")}"`,
-    "[units.node]",
-    `address = "${hub.url.origin}"`,
     "[speech_server]",
     `address = "http://${address}"`,
     "",
@@ -423,4 +430,14 @@ test("the adapter starts a node placed again, answers its health and takes it of
   expect(read(join(home("n1"), "systemctl.log"))).toContain("disable --now bmo-voice-speech.service");
   expect(await answered("placed")).toMatchObject({ ok: true, nodes: [] });
   expect(await answered("health", "--node", "n1")).toMatchObject({ ok: true, state: "absent" });
+});
+
+test("with nothing keeping machines a sync does nothing and says nothing", async () => {
+  makeNode("n1", true);
+  machinesFilledBy(null);
+
+  const synced = await run("sync");
+
+  expect([synced.code, synced.stdout, synced.stderr]).toEqual([0, "", ""]);
+  expect(existsSync(join(home("n1"), "systemctl.log"))).toBe(false);
 });

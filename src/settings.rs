@@ -17,22 +17,16 @@ pub struct Unit {
   pub token_file: Option<String>,
 }
 
-/// The units the voice calls, each reached only through the routes `docs/boundary-api.md` names.
+/// The units of the core the voice calls, each reached only through the routes `docs/boundary-api.md` names; what
+/// fills a slot is found by the slot.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Units {
-  /// How each voice node is reached, and its login.
-  pub node: Unit,
-  /// The arbiter's master, which grants every forwarded speech line the card it is spoken on.
-  pub arbiter: Unit,
   /// The account service the script studio signs a person in against.
   pub web: Unit,
   /// The receiver a screen's rooms are asked of; none where the deployment names none.
   #[serde(default)]
   pub receiver: Option<Unit>,
-  /// The archive a document's narration is attached to; none where the deployment names none.
-  #[serde(default)]
-  pub artifact: Option<Unit>,
 }
 
 /// The speech server on every voice node, which the speech API forwards every model to (`docs/boundary-api.md`,
@@ -205,7 +199,7 @@ impl Settings {
     self.voice_folder().join("live/sounds.onnx")
   }
 
-  /// The ledger of the demands of the arbiter's master the service holds, one file each.
+  /// The ledger of the demands of the card master the service holds, one file each.
   pub fn demands_folder(&self) -> PathBuf {
     self.voice_folder().join("demands")
   }

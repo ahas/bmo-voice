@@ -1,4 +1,4 @@
-//! The card a line is spoken on (`docs/boundary-api.md`, 「The voice servers and the card」, 「bmo-arbiter」): a demand
+//! The card a line is spoken on (`docs/boundary-api.md`, 「The voice servers and the card」, 「The slots」): a demand
 //! for one card of `voice` granted at once, or waiting in the master's line however long it takes and then
 //! granted, each reason it waits on told once; read again by its id where a read of every demand does not hold it,
 //! and asked again only where the master answers `404` for it; found by its work key where its ask was not
@@ -16,19 +16,20 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use bmo_voice::attach;
 use bmo_voice::context::Clocks;
 use bmo_voice::http::router;
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::card::{self, Held};
 use bmo_voice::speech::node;
 use bmo_voice::units::Units;
-use bmo_voice::units::arbiter::{Arbiter, Ask};
+use bmo_voice::units::cards::{Ask, Cards};
 use serde_json::{Value, json};
 
 use super::briefings::{TOKEN, served_with};
 use super::scratch::Scratch;
 use super::speech_api::{asked_for, code, name_server, say};
-use super::support::{DataRoot, SettingsText};
+use super::support::{Accounts, DataRoot, SettingsText, accounts};
 
 const WAITING: &str = "Every card of voice is in use: song.";
 
@@ -272,14 +273,21 @@ pub(crate) async fn turning_down() -> SocketAddr {
   serve(stand, Answer::Granted, vec![]).await.1
 }
 
-/// A data root of this test's own, with settings naming the stand-in master and a node service nothing answers.
-fn settings(at: SocketAddr) -> (DataRoot, Settings) {
+/// A data root of this test's own, the stand-in master filling `agency/cards` and nothing else filled.
+fn filled(at: SocketAddr) -> (DataRoot, Accounts, Settings) {
   let root = DataRoot::new("demands_test");
+  let account = accounts(&root.0, &[("agency/cards", &format!("http://{at}"))]);
   let settings = SettingsText {
-    arbiter: &format!("http://{at}"),
+    web: &account.address,
     ..SettingsText::default()
   }
   .read(&root.0);
+
+  (root, account, settings)
+}
+
+fn settings(at: SocketAddr) -> (DataRoot, Settings) {
+  let (root, _, settings) = filled(at);
 
   (root, settings)
 }
@@ -310,12 +318,12 @@ fn ledger(settings: &Settings) -> Vec<String> {
 
 // A card held for a line that shares it with no other.
 async fn hold(
-  arbiter: &Arbiter,
+  cards: &Cards,
   ledger: &std::path::Path,
   ask: &Ask,
   waiting: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Held, String> {
-  card::hold_shared(arbiter, ledger, &card::Shared::default(), ask, waiting).await
+  card::hold_shared(cards, ledger, &card::Shared::default(), ask, waiting).await
 }
 
 #[tokio::test]
@@ -324,7 +332,7 @@ async fn a_demand_granted_at_once_names_its_node_stands_in_the_ledger_and_is_giv
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let mut told = vec![];
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |why| {
     told.push(why.to_owned())
   })
   .await
@@ -349,7 +357,7 @@ async fn a_demand_granted_at_once_names_its_node_stands_in_the_ledger_and_is_giv
     ]
   );
 
-  card::give_back(&units.arbiter, &settings.demands_folder(), held.demand).await;
+  card::give_back(&units.cards, &settings.demands_folder(), held.demand).await;
 
   assert_eq!(*stand.given.lock().unwrap(), [101]);
   assert!(ledger(&settings).is_empty());
@@ -365,7 +373,7 @@ async fn a_waiting_demand_tells_why_once_and_is_held_until_its_grant() {
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let mut told = vec![];
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |why| {
     told.push(why.to_owned())
   })
   .await
@@ -381,7 +389,7 @@ async fn a_demand_the_master_answers_404_for_by_its_id_is_asked_again() {
   let (stand, at) = master(Answer::Waiting, vec![Answer::Gone]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |_| {})
     .await
     .expect("a card is granted");
 
@@ -400,7 +408,7 @@ async fn a_read_of_every_demand_that_leaves_out_a_waiting_one_never_asks_a_secon
     serve(stand, Answer::Waiting, vec![Answer::Waiting, Answer::Waiting, Answer::Granted]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |_| {})
     .await
     .expect("a card is granted");
 
@@ -420,7 +428,7 @@ async fn an_ask_whose_answer_was_lost_is_found_by_its_work_key_not_asked_twice()
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let mut told = vec![];
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |why| {
     told.push(why.to_owned())
   })
   .await
@@ -442,7 +450,7 @@ async fn a_line_finding_two_demands_of_its_work_key_keeps_one() {
   let (stand, at) = serve(stand, Answer::Granted, vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |_| {})
     .await
     .expect("a card is granted");
 
@@ -460,7 +468,7 @@ async fn a_refused_read_gives_the_demand_back_before_the_line_fails() {
   let (stand, at) = serve(stand, Answer::Waiting, vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {}).await;
+  let held = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |_| {}).await;
 
   assert!(held.is_err(), "a refusal of the master's ends the wait: {held:?}");
   assert_eq!(*stand.given.lock().unwrap(), [101]);
@@ -516,7 +524,7 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
   std::fs::write(folder.join("41"), "").expect("a demand is left");
   std::fs::write(folder.join("42"), "").expect("a demand is left");
 
-  let given = card::give_back_left(&units.arbiter, &folder, &[node::WORK]).await;
+  let given = card::give_back_left(&units.cards, &folder, &[node::WORK]).await;
   let mut back = stand.given.lock().unwrap().clone();
 
   back.sort_unstable();
@@ -537,10 +545,10 @@ async fn a_line_that_comes_while_a_card_is_held_asks_nothing_and_the_last_to_end
   let units = Units::new(&settings).expect("the units are named");
   let ledger_folder = settings.demands_folder();
   let shared = card::Shared::default();
-  let first = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+  let first = card::hold_shared(&units.cards, &ledger_folder, &shared, &asking(), &mut |_| {})
     .await
     .expect("the first line is granted");
-  let second = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+  let second = card::hold_shared(&units.cards, &ledger_folder, &shared, &asking(), &mut |_| {})
     .await
     .expect("the second line uses the card of the first");
 
@@ -569,10 +577,10 @@ async fn a_line_waiting_as_another_is_granted_gives_its_demand_back_and_uses_tha
   let (mut waiting, ask) = (|_: &str| {}, asking());
   let later = async {
     has_asked(&stand).await;
-    card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {}).await
+    card::hold_shared(&units.cards, &ledger_folder, &shared, &asking(), &mut |_| {}).await
   };
   let (first, second) =
-    tokio::join!(card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut waiting), later);
+    tokio::join!(card::hold_shared(&units.cards, &ledger_folder, &shared, &ask, &mut waiting), later);
   let (first, second) = (first.expect("the waiting line joins"), second.expect("the line is granted"));
 
   assert_eq!(first, second);
@@ -597,7 +605,7 @@ async fn a_line_dropped_while_its_own_demand_is_given_back_leaves_the_shared_car
   let reached = async {
     has_asked(&stand).await;
 
-    let other = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+    let other = card::hold_shared(&units.cards, &ledger_folder, &shared, &asking(), &mut |_| {})
       .await
       .expect("the line is granted");
 
@@ -608,7 +616,7 @@ async fn a_line_dropped_while_its_own_demand_is_given_back_leaves_the_shared_car
     other
   };
   let other = tokio::select! {
-    _ = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut waiting) => {
+    _ = card::hold_shared(&units.cards, &ledger_folder, &shared, &ask, &mut waiting) => {
       panic!("the waiting line was handed the card while its give-back was held")
     }
     other = reached => other
@@ -631,12 +639,86 @@ async fn lines_that_ask_together_and_are_granted_at_once_each_keep_their_own_car
   let shared = card::Shared::default();
   let (mut one, mut two, ask) = (|_: &str| {}, |_: &str| {}, asking());
   let (first, second) = tokio::join!(
-    card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut one),
-    card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut two)
+    card::hold_shared(&units.cards, &ledger_folder, &shared, &ask, &mut one),
+    card::hold_shared(&units.cards, &ledger_folder, &shared, &ask, &mut two)
   );
   let (first, second) = (first.expect("a line is granted"), second.expect("a line is granted"));
 
   assert_ne!(second.demand, first.demand);
   assert!(shared.leave(second.demand), "a card of its own is given back as its line ends");
   assert!(shared.leave(first.demand));
+}
+
+// Every slot is read again on each call, so a test empties one without waiting.
+const AT_ONCE: Duration = Duration::ZERO;
+
+#[tokio::test]
+async fn with_nothing_granting_cards_a_line_is_refused_at_once_and_nothing_is_asked() {
+  let (stand, at) = master(Answer::Granted, vec![]).await;
+  let (_root, account, settings) = filled(at);
+  let units = Units::new(&settings).expect("the units are named");
+
+  account.fillers.lock().unwrap().clear();
+
+  let mut told = vec![];
+  let refused = hold(&units.cards, &settings.demands_folder(), &asking(), &mut |why| told.push(why.to_owned()))
+    .await
+    .expect_err("there is no card to be had");
+
+  assert!(refused.contains("nothing fills agency/cards"), "{refused}");
+  assert!(told.is_empty() && stand.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_line_waiting_for_its_card_ends_once_nothing_grants_cards() {
+  let (stand, at) = master(Answer::Waiting, vec![Answer::Waiting]).await;
+  let (_root, account, settings) = filled(at);
+  let units = Units::reading_slots_every(&settings, AT_ONCE).expect("the units are named");
+  let ledger_folder = settings.demands_folder();
+  let fillers = account.fillers.clone();
+  let mut empty = move |_: &str| fillers.lock().unwrap().clear();
+
+  let waited = tokio::time::timeout(
+    Duration::from_secs(20),
+    hold(&units.cards, &ledger_folder, &asking(), &mut empty),
+  )
+  .await
+  .expect("the wait ends");
+
+  assert!(waited.expect_err("no card").contains("nothing fills agency/cards"));
+  assert!(stand.given.lock().unwrap().is_empty());
+  assert_eq!(ledger(&settings), ["101"], "the demand is kept for whoever grants cards next");
+}
+
+#[tokio::test]
+async fn the_attachment_offers_speech_only_while_a_card_can_be_had() {
+  let (_stand, at) = master(Answer::Granted, vec![]).await;
+  let (_root, account, settings) = filled(at);
+  let units = Units::reading_slots_every(&settings, AT_ONCE).expect("the units are named");
+  let cards = format!("http://{at}");
+  let stating = bmo_app_attach::Account::new(&account.address, "", "key-voice");
+  let listening = "127.0.0.1:13108".parse().expect("an address");
+  let fills = async |count: usize| {
+    for _ in 0..1_000 {
+      if account.stated.lock().unwrap().len() >= count {
+        break;
+      }
+      tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    account.stated.lock().unwrap()[count - 1]["fills"].clone()
+  };
+  let kept = attach::keep(&stating, listening, units.cards.filler(), AT_ONCE, Duration::from_millis(10));
+  let moved = async {
+    assert_eq!(fills(1).await, json!([{ "slot": "receiver/speech" }]));
+    account.fillers.lock().unwrap().remove("agency/cards");
+    assert_eq!(fills(2).await.as_array().map_or(0, Vec::len), 0);
+    account.fillers.lock().unwrap().insert("agency/cards", cards.clone());
+    assert_eq!(fills(3).await, json!([{ "slot": "receiver/speech" }]));
+  };
+
+  tokio::select! {
+    ended = kept => panic!("the attachment is kept: {ended:?}"),
+    () = moved => {}
+  }
 }

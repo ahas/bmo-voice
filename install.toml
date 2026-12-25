@@ -64,7 +64,7 @@ file = "env/voice-node-ssh"
 
 [[input]]
 name = "voice.node-name"
-what = "The name the voice node is listed under in the node service: lowercase letters, digits and hyphens."
+what = "The name the voice node is listed under with the other machines: lowercase letters, digits and hyphens."
 file = "env/voice-node-name"
 default = "voice-1"
 
@@ -86,24 +86,12 @@ print_key_file = "voice-print.key"
 database = "postgres:///bmo_voice?host={{postgres.host}}&port={{postgres.port}}"
 data_root = "{{data_root}}"
 
-[units.node]
-address = "http://127.0.0.1:{{port.node.server}}"
-token_file = "node.token"
-
-[units.arbiter]
-address = "http://127.0.0.1:{{port.arbiter.master}}"
-token_file = "arbiter.token"
-
 [units.web]
 address = "{{value.web.address}}"
 token_file = "voice-web.token"
 
 [units.receiver]
 address = "http://127.0.0.1:{{port.receiver.server}}"
-
-[units.artifact]
-address = "http://127.0.0.1:{{port.artifact.server}}"
-token_file = "artifact.token"
 
 [narration]
 voice = "bmo"
@@ -226,63 +214,85 @@ done
 '''
 done = 'test -f "$BMO_DATA_DIR/voice/live/diarizer.onnx" && test -f "$BMO_DATA_DIR/voice/live/sounds.onnx"'
 
-# The machine the person gave, listed in the node service as an ssh node through its registry route, at the
-# address the voice's own settings name: under the voice's key, and with their token file where that is refused.
+# The machine the person gave, listed as an ssh node with whoever keeps the machines, at the address the voice's own
+# settings name, under the voice's key; passed over where nothing fills `agency/machines`.
 [[after]]
 id = "voice-node"
 inputs = ["voice.node-ssh", "voice.node-name"]
 run = """
+set -eu
+set +e
+ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/machines --namespace voice)"
+code=$?
+set -e
+[ "$code" = 3 ] && exit 0
+[ "$code" = 0 ] || exit "$code"
+export ADDRESS
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" "$BMO_INPUT_VOICE_NODE_SSH" <<'PY'
-import json, os, sys, tomllib
-sys.path.insert(0, "scripts/lib")
-from keyed import opened
+import json, os, sys, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
-node = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["node"]
-token = open(os.path.join(env, node["token_file"])).read().strip()
+key = open(os.path.join(env, "identity/voice.token")).read().strip()
+def ask(path, body=None):
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    data = None if body is None else json.dumps(body).encode()
+    return urllib.request.urlopen(urllib.request.Request(os.environ["ADDRESS"] + path, data=data, headers=headers))
 name = open(sys.argv[1]).read().strip()
 user, host = open(sys.argv[2]).read().strip().split("@", 1)
-body = json.dumps({"name": name, "host": host, "user": user}).encode()
-opened(node["address"] + "/nodes", token, data=body, headers={"Content-Type": "application/json"}, method="POST")
+ask("/nodes", {"name": name, "host": host, "user": user})
 PY
 """
 done = """
+set -eu
+set +e
+ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/machines --namespace voice)"
+code=$?
+set -e
+[ "$code" = 3 ] && exit 0
+[ "$code" = 0 ] || exit "$code"
+export ADDRESS
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
-import os, sys, tomllib, urllib.parse
-sys.path.insert(0, "scripts/lib")
-from keyed import opened
+import json, os, sys, urllib.parse, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
-node = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["node"]
-token = open(os.path.join(env, node["token_file"])).read().strip()
-name = urllib.parse.quote(open(sys.argv[1]).read().strip())
-opened(node["address"] + "/nodes/" + name, token)
+key = open(os.path.join(env, "identity/voice.token")).read().strip()
+def ask(path, body=None):
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    data = None if body is None else json.dumps(body).encode()
+    return urllib.request.urlopen(urllib.request.Request(os.environ["ADDRESS"] + path, data=data, headers=headers))
+ask("/nodes/" + urllib.parse.quote(open(sys.argv[1]).read().strip()))
 PY
 """
 
-# The voice placed on that node through the card master's placement route, which stands the node's card arbiter and
+# The voice placed on that node through the card service's placement route, which stands the node's card arbiter and
 # runs the voice's adapter: the speech server's environment built there, its voices carried and the server started
 # (docs/voice-plan.md, 「The speech server」). The placement is read until it ends, however long the node's build
-# takes.
+# takes; passed over where nothing fills `agency/cards`.
 [[after]]
 id = "place-voice"
 inputs = ["voice.node-name"]
 run = """
+set -eu
+set +e
+ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/cards --namespace voice)"
+code=$?
+set -e
+[ "$code" = 3 ] && exit 0
+[ "$code" = 0 ] || exit "$code"
+export ADDRESS
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
-import json, os, sys, time, tomllib
-sys.path.insert(0, "scripts/lib")
-from keyed import opened
+import json, os, sys, time, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
-master = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["arbiter"]
-token = open(os.path.join(env, master["token_file"])).read().strip()
+key = open(os.path.join(env, "identity/voice.token")).read().strip()
 def ask(path, body=None):
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
     data = None if body is None else json.dumps(body).encode()
-    return json.load(opened(master["address"] + path, token, data=data, headers={"Content-Type": "application/json"}, method="GET" if body is None else "POST"))
-placement = ask("/placements", {"kind": "place", "serviceName": "voice", "nodeName": open(sys.argv[1]).read().strip()})
+    return urllib.request.urlopen(urllib.request.Request(os.environ["ADDRESS"] + path, data=data, headers=headers))
+placement = json.load(ask("/placements", {"kind": "place", "serviceName": "voice", "nodeName": open(sys.argv[1]).read().strip()}))
 told = 0
 while True:
-    placement = ask("/placements/" + str(placement["id"]))
+    placement = json.load(ask("/placements/" + str(placement["id"])))
     for line in placement["lines"][told:]:
         print(line, flush=True)
     told = len(placement["lines"])
@@ -294,15 +304,24 @@ if placement["state"] == "failed":
 PY
 """
 done = """
+set -eu
+set +e
+ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/cards --namespace voice)"
+code=$?
+set -e
+[ "$code" = 3 ] && exit 0
+[ "$code" = 0 ] || exit "$code"
+export ADDRESS
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
-import json, os, sys, tomllib
-sys.path.insert(0, "scripts/lib")
-from keyed import opened
+import json, os, sys, urllib.request
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
-master = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["arbiter"]
-token = open(os.path.join(env, master["token_file"])).read().strip()
-cluster = json.load(opened(master["address"] + "/cluster", token))
+key = open(os.path.join(env, "identity/voice.token")).read().strip()
+def ask(path, body=None):
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    data = None if body is None else json.dumps(body).encode()
+    return urllib.request.urlopen(urllib.request.Request(os.environ["ADDRESS"] + path, data=data, headers=headers))
+cluster = json.load(ask("/cluster"))
 name = open(sys.argv[1]).read().strip()
 sys.exit(0 if any(one["serviceName"] == "voice" and name in one["nodeNames"] for one in cluster["services"]) else 1)
 PY

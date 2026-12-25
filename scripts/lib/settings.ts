@@ -3,19 +3,11 @@ import { join } from "node:path";
 
 // The settings the scripts read: the same file the service and the unit command read (docs/layout.md,
 // 「Settings」), the file `BMO_VOICE_SETTINGS` names or `settings.toml` at the top of the release the scripts stand
-// in. Every token stands in its own file under the data root's `env/`, and every file the voice keeps under the
-// data root's `voice/` folder; where the voices stand on this machine and on a node is `weights/checkpoints.toml`.
-
-// A unit the scripts call: its base address, and the file under the data root's `env/` its token stands in.
-export interface Unit {
-  address: string;
-  token_file?: string;
-}
+// in. Every file the voice keeps stands under the data root's `voice/` folder; where the voices stand on this machine and on a node is `weights/checkpoints.toml`.
 
 export interface Settings {
   database: string;
   data_root: string;
-  units: { node: Unit };
   // The speech server on every voice node, by the address each node sees its own at.
   speech_server?: { address: string };
 }
@@ -105,15 +97,4 @@ export function readTokenFile(path: string): string | null {
 // The voice's own key, which a call of another unit carries first; null where none stands.
 export function voiceKey(): string | null {
   return readTokenFile(join(settings().data_root, "env/identity/voice.token"));
-}
-
-// The token a unit is called with, where it names a file under the data root's `env/`.
-export function unitToken(unit: Unit): string | null {
-  if (unit.token_file === undefined) {
-    return null;
-  }
-
-  const token = readFileSync(join(settings().data_root, "env", unit.token_file), "utf8").trim();
-
-  return token === "" ? null : token;
 }

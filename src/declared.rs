@@ -6,10 +6,12 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use bmo_app_attach::Account;
 use bmo_chain::{Chain, Designed, identity_key, read_designed};
 
 use crate::attach;
 use crate::settings::Settings;
+use crate::units::Filler;
 
 /// The namespace the unit's objects and its key stand under.
 pub const NAMESPACE: &str = "voice";
@@ -48,22 +50,24 @@ pub async fn declare(settings: &Settings, pause: Duration) -> Result<(), String>
   chain.declare_when_answered(&key, &lines()?, pause).await.map_err(|why| why.to_string())
 }
 
-// The attachment of a service listening at `listening`, under the same account service the declaration goes to.
-async fn attach_to(settings: &Settings, listening: SocketAddr, pause: Duration) -> Result<(), String> {
+// The attachment of a service listening at `listening`, under the same account service the declaration goes to,
+// kept as the cards slot fills and empties.
+async fn attach_to(settings: &Settings, cards: Filler, listening: SocketAddr, pause: Duration) -> Result<(), String> {
   let web = &settings.units.web;
   let token = settings.unit_token(web).map_err(|why| why.to_string())?.unwrap_or_default();
   let key = identity_key(&settings.data_root, NAMESPACE)?;
+  let account = Account::new(&web.address, &token, &key);
 
-  attach::announce(&web.address, &token, &key, listening, pause).await
+  attach::keep(&account, listening, &cards, pause, attach::REREAD).await
 }
 
 /// The declaration made beside the serving, and the attachment stated after it: a failure is said once in the
 /// journal and the unit serves all the same.
-pub async fn keep_declared(settings: Settings, listening: SocketAddr, pause: Duration) {
+pub async fn keep_declared(settings: Settings, cards: Filler, listening: SocketAddr, pause: Duration) {
   if let Err(why) = declare(&settings, pause).await {
     eprintln!("voice-server: the relations were not declared: {why}");
   }
-  if let Err(why) = attach_to(&settings, listening, pause).await {
+  if let Err(why) = attach_to(&settings, cards, listening, pause).await {
     eprintln!("voice-server: the attachment was not stated: {why}");
   }
 }

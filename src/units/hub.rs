@@ -1,4 +1,4 @@
-//! A hub node's command run through its hub, as the node service's target names it (the node service's
+//! A hub node's command run through its hub, as the machines service's target names it (the machines service's
 //! `docs/api.md`, 「Registry routes」, a node's target): the hub's address, the agent the node is attached as, and
 //! the file holding the hub's control token, read for each request and kept nowhere else. The hub runs a command
 //! posted to its exec route and streams its output back as server-sent events.

@@ -7,7 +7,7 @@ import type { HubTarget, NodeTarget } from "./node";
 
 // A node's own shell, the one way the voice server on a node is built, fed and asked: a command run there as bash
 // runs it, with bytes on its standing input, and a whole file carried either way. An ssh node answers over the
-// batch login the node service gives for it, a hub node through its hub's exec and file transfer, so what stands
+// batch login the machines service gives for it, a hub node through its hub's exec and file transfer, so what stands
 // on a node never asks which kind it is on. A node whose login answers in PowerShell runs no bash command and is
 // out of reach.
 
@@ -54,7 +54,7 @@ interface SshRun {
 }
 
 class SshShell implements NodeShell {
-  // `login` is the node service's batch login, every argument ahead of the command.
+  // `login` is the machines service's batch login, every argument ahead of the command.
   constructor(private readonly login: readonly string[], private readonly host: string) {}
 
   // One batch login running `command` as bash reads it, whatever shell the account logs into, with `input` on its
@@ -182,7 +182,7 @@ class PowerShellNode implements NodeShell {
   }
 }
 
-// The shell of the node a name and its target name. An ssh node is reached over the batch login the node service
+// The shell of the node a name and its target name. An ssh node is reached over the batch login the machines service
 // gives for it; one it gives none for is out of reach.
 export async function nodeShell(name: string, target: NodeTarget): Promise<NodeShell> {
   if (target.kind === "hub") return new HubShell(target);

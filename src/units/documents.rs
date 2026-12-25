@@ -1,6 +1,5 @@
-//! bmo-artifact, the archive, as its `docs/api.md` states it (「Attachments」): a file attached to a document, or put
-//! in place of the one it keeps under the same name, for the account or the organisation unit the calling program
-//! acts for.
+//! Whoever fills `common/documents` (bmo-app-sdk's `docs/slots.md`): a file attached to a document, or put in place
+//! of the one it keeps under the same name, for the account or the organisation unit the calling program acts for.
 
 use base64::Engine;
 use reqwest::Method;
@@ -34,7 +33,7 @@ struct Page {
   more: bool,
 }
 
-/// What became of a file handed to [`Artifact::keep`]: attached anew, or put in place of the one of its name.
+/// What became of a file handed to [`Documents::keep`]: attached anew, or put in place of the one of its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
   Attached,
@@ -100,12 +99,12 @@ impl Owner {
 
 /// The archive, called for one owner.
 #[derive(Clone, Debug)]
-pub struct Artifact {
+pub struct Documents {
   caller: Caller,
   owner: Owner,
 }
 
-impl Artifact {
+impl Documents {
   pub fn new(caller: Caller, owner: Owner) -> Self {
     Self { caller, owner }
   }

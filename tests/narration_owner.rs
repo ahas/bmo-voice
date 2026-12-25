@@ -1,4 +1,4 @@
-//! Whom a narration's attachment acts for (`docs/boundary-api.md`, 「Narrating a document」, 「bmo-artifact」): the
+//! Whom a narration's attachment acts for (`docs/boundary-api.md`, 「Narrating a document」, 「Attachments of a document」): the
 //! account or unit of the calling program's environment, named to a stand-in archive by its own header, and a
 //! program that names neither refused before anything is asked; and a narration the document already keeps under
 //! its name put anew in place of that one.
@@ -6,15 +6,15 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use super::support::{DataRoot, SettingsText};
+use super::support::{DataRoot, SettingsText, accounts};
 use axum::extract::Path;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use bmo_voice::settings::Settings;
-use bmo_voice::units::Caller;
-use bmo_voice::units::artifact::{Artifact, Kept, NewAttachment, OWNER_ACCOUNT, OWNER_UNIT, Owner};
+use bmo_voice::units::Units;
+use bmo_voice::units::documents::{Documents, Kept, NewAttachment, OWNER_ACCOUNT, OWNER_UNIT, Owner};
 use serde_json::{Value, json};
 
 /// The owner headers each attachment came with, `Owner-Key` then `Owner-Unit`.
@@ -58,8 +58,9 @@ async fn archive() -> (DataRoot, Settings, Heard) {
   tokio::spawn(async move { axum::serve(listener, router).await });
 
   let root = DataRoot::new("narration_owner");
+  let account = accounts(&root.0, &[("common/documents", &format!("http://{at}"))]);
   let settings = SettingsText {
-    more: &format!("[units.artifact]\naddress = \"http://{at}\"\n"),
+    web: &account.address,
     ..SettingsText::default()
   }
   .read(&root.0);
@@ -77,10 +78,10 @@ fn environment(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
 #[tokio::test]
 async fn each_owner_is_named_to_the_archive_by_its_own_header_alone() {
   let (_root, settings, heard) = archive().await;
-  let unit = settings.units.artifact.clone().expect("the archive is named");
+  let units = Units::new(&settings).expect("the units are named");
 
   for owner in [Owner::Account(7), Owner::Unit(12)] {
-    let caller = Caller::new("artifact", &settings, &unit, reqwest::Client::new()).expect("a caller");
+    let caller = units.documents.caller().await.expect("documents are filed");
     let file = NewAttachment {
       name: "narration-en.ogg",
       media_type: "audio/ogg",
@@ -88,7 +89,7 @@ async fn each_owner_is_named_to_the_archive_by_its_own_header_alone() {
       content: b"sound",
     };
 
-    Artifact::new(caller, owner).attach(41, &file).await.expect("the archive takes it");
+    Documents::new(caller, owner).attach(41, &file).await.expect("the archive takes it");
   }
 
   assert_eq!(
@@ -100,9 +101,9 @@ async fn each_owner_is_named_to_the_archive_by_its_own_header_alone() {
 #[tokio::test]
 async fn a_narration_the_document_keeps_under_its_name_is_replaced_and_another_attached() {
   let (_root, settings, heard) = archive().await;
-  let unit = settings.units.artifact.clone().expect("the archive is named");
-  let caller = Caller::new("artifact", &settings, &unit, reqwest::Client::new()).expect("a caller");
-  let archive = Artifact::new(caller, Owner::Account(7));
+  let units = Units::new(&settings).expect("the units are named");
+  let caller = units.documents.caller().await.expect("documents are filed");
+  let archive = Documents::new(caller, Owner::Account(7));
   let file = |name| NewAttachment {
     name,
     media_type: "audio/ogg",

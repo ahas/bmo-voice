@@ -1,5 +1,5 @@
 //! The two routes of whole lines a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard
-//! by the speech server on the voice node of a card the arbiter's master grants,
+//! by the speech server on the voice node of a card the card master grants,
 //! and a line said in a voice by name, its written words made spoken words first, as bare samples from its first sound
 //! on. A hearing or a line that names a registered speech service is asked of that service, with no card.
 

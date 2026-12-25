@@ -1,4 +1,4 @@
-//! The arbiter's master, as its `docs/api.md` states it (「Demands」): a demand for cards of a service asked, read, and
+//! Whoever fills `agency/cards` (bmo-app-sdk's `docs/slots.md`), its master: a demand for cards of a service asked, read, and
 //! given back. Every waiting line takes its demand from one read of all the master holds, made once a second while any
 //! line waits, so no line holds a request of its own open; a demand that read does not hold is read again by its id,
 //! since the read may have been taken before it was asked. Which node answers a card is the master's to say.
@@ -14,15 +14,15 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Caller, UnitError};
+use super::{Filler, UnitError};
 
 /// How often the master's demands are read while any line waits on one.
 pub const READ_EVERY: Duration = Duration::from_secs(1);
 
-/// The arbiter's master.
+/// Whoever grants graphics cards.
 #[derive(Clone, Debug)]
-pub struct Arbiter {
-  caller: Caller,
+pub struct Cards {
+  filler: Filler,
   reads: Arc<Reads>,
 }
 
@@ -32,6 +32,8 @@ pub struct Arbiter {
 pub enum Reading {
   Held(Arc<HashMap<i64, Demand>>),
   Failed { unreached: bool, why: String },
+  /// Nothing grants cards any more.
+  Unfilled,
 }
 
 /// The reads every waiting line takes its demand from, and whether the loop that makes them stands.
@@ -116,10 +118,10 @@ impl Demand {
   }
 }
 
-impl Arbiter {
-  pub fn new(caller: Caller) -> Self {
+impl Cards {
+  pub fn new(filler: Filler) -> Self {
     Self {
-      caller,
+      filler,
       reads: Arc::new(Reads {
         latest: watch::Sender::new(None),
         started: AtomicBool::new(false),
@@ -127,10 +129,15 @@ impl Arbiter {
     }
   }
 
+  /// The slot these cards are asked of.
+  pub fn filler(&self) -> &Filler {
+    &self.filler
+  }
+
   /// Every demand the master holds, read once.
   pub async fn demands(&self) -> Result<Vec<Demand>, UnitError> {
-    let request = self.caller.request(Method::GET, &["demands"]);
-    let page: Page = self.caller.json(request).await?;
+    let caller = self.filler.caller().await?;
+    let page: Page = caller.json(caller.request(Method::GET, &["demands"])).await?;
 
     Ok(page.items)
   }
@@ -148,7 +155,7 @@ impl Arbiter {
 
     if next.changed().await.is_err() {
       return Err(UnitError::Unreached {
-        unit: "arbiter",
+        unit: self.filler.slot,
         why: "the reads of the master stopped".to_owned(),
       });
     }
@@ -164,14 +171,17 @@ impl Arbiter {
         unreached: true,
         why,
       }) => Err(UnitError::Unreached {
-        unit: "arbiter",
+        unit: self.filler.slot,
         why,
+      }),
+      Some(Reading::Unfilled) => Err(UnitError::Unfilled {
+        slot: self.filler.slot,
       }),
       Some(Reading::Failed {
         unreached: false,
         why,
       }) => Err(UnitError::Refused {
-        unit: "arbiter",
+        unit: self.filler.slot,
         status: 500,
         code: None,
         error: why,
@@ -186,15 +196,16 @@ impl Arbiter {
       return;
     }
 
-    let arbiter = self.clone();
+    let cards = self.clone();
 
     tokio::spawn(async move {
       loop {
-        if arbiter.reads.latest.receiver_count() > 0 {
-          let reading = match arbiter.demands().await {
+        if cards.reads.latest.receiver_count() > 0 {
+          let reading = match cards.demands().await {
             Ok(demands) => {
               Reading::Held(Arc::new(demands.into_iter().map(|demand| (demand.id, demand)).collect()))
             }
+            Err(UnitError::Unfilled { .. }) => Reading::Unfilled,
             Err(why) => Reading::Failed {
               unreached: matches!(
                 why,
@@ -208,7 +219,7 @@ impl Arbiter {
             },
           };
 
-          arbiter.reads.latest.send_replace(Some(reading));
+          cards.reads.latest.send_replace(Some(reading));
         }
 
         tokio::time::sleep(READ_EVERY).await;
@@ -218,16 +229,16 @@ impl Arbiter {
 
   /// A demand asked, answered as it stands: granted or waiting.
   pub async fn ask(&self, ask: &Ask) -> Result<Demand, UnitError> {
-    let request = self.caller.request(Method::POST, &["demands"]).json(ask);
+    let caller = self.filler.caller().await?;
 
-    self.caller.json(request).await
+    caller.json(caller.request(Method::POST, &["demands"]).json(ask)).await
   }
 
   /// A demand read as it stands; none where the master holds no such demand.
   pub async fn demand(&self, id: i64) -> Result<Option<Demand>, UnitError> {
-    let request = self.caller.request(Method::GET, &["demands", &id.to_string()]);
+    let caller = self.filler.caller().await?;
 
-    match self.caller.json(request).await {
+    match caller.json(caller.request(Method::GET, &["demands", &id.to_string()])).await {
       Ok(demand) => Ok(Some(demand)),
       Err(UnitError::Refused { status: 404, .. }) => Ok(None),
       Err(why) => Err(why),
@@ -236,9 +247,9 @@ impl Arbiter {
 
   /// A demand given back; one the master no longer holds is given back already.
   pub async fn give_back(&self, id: i64) -> Result<(), UnitError> {
-    let request = self.caller.request(Method::DELETE, &["demands", &id.to_string()]);
+    let caller = self.filler.caller().await?;
 
-    match self.caller.send(request).await {
+    match caller.send(caller.request(Method::DELETE, &["demands", &id.to_string()])).await {
       Ok(_) | Err(UnitError::Refused { status: 404, .. }) => Ok(()),
       Err(why) => Err(why),
     }

@@ -1,5 +1,5 @@
 //! The speech API, in the shape of OpenAI's (`docs/boundary-api.md`, 「The speech API」): every model forwarded to
-//! the speech server on the voice node of a card the arbiter's master grants the line, its sound handed on as the
+//! the speech server on the voice node of a card the card master grants the line, its sound handed on as the
 //! server makes it.
 
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use crate::context::Context;
 use crate::speech::node::{self, NodeShell, Piece};
 use crate::speech::{api, card};
 use crate::store::voices;
-use crate::units::arbiter::Ask;
+use crate::units::cards::Ask;
 use crate::wire::{ModelList, NewSpeech};
 
 /// `POST /v1/audio/speech`: a line's sound, OGG/Opus or bare samples, answered as one stream from its first sound on, the stages up to
@@ -119,12 +119,12 @@ impl Drop for Demanded {
     }
 
     runtime.spawn(async move {
-      let arbiter = &context.units.arbiter;
+      let cards = &context.units.cards;
       let ledger = context.settings.demands_folder();
 
       match demand {
-        Some(demand) => card::give_back(arbiter, &ledger, demand).await,
-        None => card::give_back_work(arbiter, &ledger, &work_key).await,
+        Some(demand) => card::give_back(cards, &ledger, demand).await,
+        None => card::give_back_work(cards, &ledger, &work_key).await,
       }
     });
   }
@@ -213,7 +213,7 @@ pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result
   };
   let ledger = context.settings.demands_folder();
   let waited = Instant::now();
-  let held = card::hold_shared(&context.units.arbiter, &ledger, &context.cards, &ask, &mut |why| {
+  let held = card::hold_shared(&context.units.cards, &ledger, &context.cards, &ask, &mut |why| {
     eprintln!("voice: the {} waits for its card: {why}", ask.reference.as_deref().unwrap_or_default());
   })
   .await

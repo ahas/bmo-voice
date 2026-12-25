@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use bmo_voice::client::VoiceClient;
 use bmo_voice::narration::{self, NARRATION_WAIT};
+use bmo_voice::retired::drop_settings;
 use bmo_voice::settings::Settings;
-use bmo_voice::units::Caller;
-use bmo_voice::units::artifact::{Artifact, NewAttachment, Owner};
+use bmo_voice::units::Units;
+use bmo_voice::units::documents::{Documents, NewAttachment, Owner};
 use bmo_voice::wire::{BriefingKind, NewBriefing, NewSynthesis, NewTranscription, SynthesisState};
 use clap::{Parser, Subcommand};
 
@@ -68,10 +69,10 @@ enum Word {
     #[arg(long)]
     json: bool,
   },
-  /// Speaks a text as a document's narration and attaches its sound to that document of the archive:
+  /// Speaks a text as a document's narration and attaches its sound to that document:
   /// `bmo brief-attach`.
   BriefAttach {
-    /// The archive's number of the document.
+    /// The document's number.
     document: i64,
     /// The file holding the text to speak, the written words.
     file: PathBuf,
@@ -103,6 +104,12 @@ enum Word {
   },
   /// Prints the OpenAPI document, as `docs/openapi.json` keeps it.
   Openapi,
+  /// Takes keys this release no longer reads out of the settings file, before the release reads it.
+  #[command(hide = true)]
+  DropSettings {
+    #[arg(required = true)]
+    keys: Vec<String>,
+  },
 }
 
 // How often a briefing still going is looked at again.
@@ -216,7 +223,7 @@ async fn brief(
   Ok(())
 }
 
-// The archive's number of a document and the file holding the words its narration says.
+// A document's number and the file holding the words its narration says.
 struct Narrated {
   document: i64,
   file: PathBuf,
@@ -235,17 +242,13 @@ async fn brief_attach(
     return Err("no voice: name one, or the settings' [narration] voice".to_owned());
   };
   let owner = Owner::of_program(|name| std::env::var(name).ok())?;
-  let Some(archive) = &settings.units.artifact else {
-    return Err("the settings name no archive to attach to, [units.artifact]".to_owned());
-  };
-  let archive = Caller::new(
-    "artifact",
-    settings,
-    archive,
-    bmo_voice::units::road_client(&archive.address).map_err(|why| why.to_string())?,
-  )
-  .map_err(|why| why.to_string())?;
-  let archive = Artifact::new(archive, owner);
+  let units = Units::new(settings).map_err(|why| why.to_string())?;
+  let filed = units
+    .documents
+    .caller()
+    .await
+    .map_err(|why| format!("there is no document to attach to: {why}"))?;
+  let documents = Documents::new(filed, owner);
   let text =
     std::fs::read_to_string(&narrated.file).map_err(|why| format!("{}: {why}", narrated.file.display()))?;
   let client = connect(settings)?;
@@ -270,7 +273,7 @@ async fn brief_attach(
     .map_err(|why| why.to_string())?;
   let sound = client.synthesis_sound(done.id, None).await.map_err(|why| why.to_string())?;
   let name = format!("narration-{language}.ogg");
-  let (kept, how) = archive
+  let (kept, how) = documents
     .keep(
       narrated.document,
       &NewAttachment {
@@ -372,6 +375,23 @@ async fn main() -> ExitCode {
     return if written.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
   }
 
+  if let Word::DropSettings { keys } = &command.word {
+    let dropped = Settings::path()
+      .map_err(|why| why.to_string())
+      .and_then(|file| drop_settings(&file, keys));
+
+    return match dropped {
+      Ok(dropped) => {
+        dropped.iter().for_each(|key| println!("drop-settings: {key} is taken out of the settings"));
+        ExitCode::SUCCESS
+      }
+      Err(why) => {
+        eprintln!("bmo-voice: {why}");
+        ExitCode::FAILURE
+      }
+    };
+  }
+
   let settings = match Settings::load() {
     Ok(settings) => settings,
     Err(why) => {
@@ -433,6 +453,7 @@ async fn main() -> ExitCode {
       }
     }
     Word::Openapi => Ok(()),
+    Word::DropSettings { .. } => unreachable!("the settings are rewritten before they are read"),
   };
 
   match done {

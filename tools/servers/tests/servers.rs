@@ -42,7 +42,7 @@ fn each_server_is_a_line_in_the_lists_order() {
       "n2: running; voices: alpha, beta",
       "n5: running; voices: none",
       "n3: absent; voices: none",
-      "Where a line is spoken now: on the voice server of the listed node the arbiter's master grants a card of voice.",
+      "Where a line is spoken now: on the voice server of the listed node the card master grants a card of voice.",
     ]
   );
 }
@@ -53,7 +53,7 @@ fn absent_servers_alone_still_name_the_listed_road() {
   let text = servers_text(&[server("n4", "absent", &[])]);
 
   assert!(text.starts_with("n4: absent; voices: none\n"), "{text}");
-  assert!(text.ends_with("the arbiter's master grants a card of voice."), "{text}");
+  assert!(text.ends_with("the card master grants a card of voice."), "{text}");
 }
 
 // "an empty list says a synthesis fails and nothing speaks on the operations machine's card"

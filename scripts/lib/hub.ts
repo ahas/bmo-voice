@@ -7,7 +7,7 @@ import { createParser } from "eventsource-parser";
 
 import type { HubTarget } from "./node";
 
-// A hub node's hub, asked from here, as the node service's target names it (the node service's `docs/api.md`,
+// A hub node's hub, asked from here, as the machines service's target names it (the machines service's `docs/api.md`,
 // 「Registry routes」): a command run on the node with its output streamed back as server-sent events, and a whole
 // file carried either way. Every call presents the hub's control token, read out of the hub's token file for that
 // one request and put nowhere else. This is the scripts' whole client of the hub.

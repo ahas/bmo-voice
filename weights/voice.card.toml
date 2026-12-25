@@ -1,5 +1,5 @@
 # The voice server as the card master places it: on every node its placement names, joining the reservation of
-# each, below every service that stands alone there, and sharing its card by its tier (the arbiter's
+# each, below every service that stands alone there, and sharing its card by its tier (the card master's
 # docs/placement.md, 「A service declares itself」; docs/voice-plan.md, 「The voice nodes」). The adapter runs from
 # this folder and is the node scripts' own (docs/layout.md), run by the Bun the release carries where it carries one
 # (an artifact's runtime/bun), else the account's own.
@@ -11,7 +11,7 @@ priority = 40
 spread = "many"
 alone = false
 # The server keeps its weights on the card between lines and asks no master-side unload: it yields the card by its
-# process, through the adapter's stop and start (the arbiter's docs/placement.md, 「Yielding by the process」). With
+# process, through the adapter's stop and start (the card master's docs/placement.md, 「Yielding by the process」). With
 # the default `turn` the master would restart the image service the moment the voice rests, and the voice could
 # never stay on the card.
 yield_by = "process"

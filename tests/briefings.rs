@@ -90,10 +90,10 @@ pub(crate) async fn served_with(
 ) -> Served {
   let master = master.map_or_else(|| NOWHERE.to_owned(), |at| format!("http://{at}"));
   let node = node.map_or_else(|| NOWHERE.to_owned(), |at| format!("http://{at}"));
+  let account = accounts(&scratch.root, &[("agency/machines", &node), ("agency/cards", &master)]);
   let settings = SettingsText {
     database: &address_of(&scratch.name),
-    node: &node,
-    arbiter: &master,
+    web: &account.address,
     ..SettingsText::default()
   }
   .read(&scratch.root);
@@ -156,7 +156,7 @@ pub(crate) async fn served_with(
   }
 }
 
-use super::support::{NOWHERE, SettingsText};
+use super::support::{NOWHERE, SettingsText, accounts};
 use sea_orm::ConnectionTrait;
 
 pub(crate) async fn call(

@@ -134,7 +134,7 @@ relation = "viewer"
 object = "voice/console:root"
 why = "The console reads the manifest and the bundle of the voice's screens."
 
-# The console and the face play the briefings.
+# The console plays the briefings.
 [[relation]]
 subject = "service:web"
 relation = "act_for"
@@ -153,31 +153,6 @@ relation = "viewer"
 object = "voice/route:events"
 why = "The console hears a briefing change and end."
 
-[[relation]]
-subject = "service:face"
-relation = "viewer"
-object = "voice/route:briefings"
-why = "The face plays a briefing's sound."
-
-[[relation]]
-subject = "service:face"
-relation = "viewer"
-object = "voice/route:events"
-why = "The face hears which briefing to play."
-
-# The research unit has a finished run's words spoken.
-[[relation]]
-subject = "service:research"
-relation = "viewer"
-object = "voice/route:voices"
-why = "The research unit picks a served voice."
-
-[[relation]]
-subject = "service:research"
-relation = "editor"
-object = "voice/route:syntheses"
-why = "The research unit has a text spoken and reads how it stands."
-
 # The script studio's screen holds the sign-in, so anyone is served it; its API asks for a session.
 [[relation]]
 subject = "public:anyone"
@@ -195,8 +170,8 @@ why = "The testbed probes the unit's health."
 # no relation: no unit calls `POST /transcriptions`, `/encodings`, `/script-readings` or the speech API under `/v1`
 #   under a key, and the agency's calls no briefing: the command, the harness plugin and a person's operator reach them with the voice's own token.
 # no relation: the unit command's words (`listen`, `brief`, `brief-attach`, `mcp`) and the deployment's `health`
-#   command run on this machine and reach the voice itself with its own token; `brief-attach` calls the artifact
-#   service under the voice's key first.
+#   command run on this machine and reach the voice itself with its own token; `brief-attach` files the sound
+#   with whoever fills `common/documents`, under the voice's key.
 # no relation: a voice node's server is the voice's own program on that node and takes the node token
 #   (`voice/speech.token`), which no other unit holds.
 # no relation: a jake hub is a program outside the platform that judges no caller, so its control token is no
@@ -204,8 +179,8 @@ why = "The testbed probes the unit's health."
 # no relation: the script studio's sign-in posts a person's own name and password under the account service's
 #   token, and its sign-out ends that session the same way; a refusal there is the answer to the password, so no
 #   second try is made under a key.
-# no relation: the voice's calls of the node, arbiter and artifact services are calls on those
-#   units' objects, which they declare and judge.
+# no relation: what the voice asks of whoever fills a slot is a call on that service's objects, which it declares
+#   and judges.
 
 # What the core gives this service today, asked for by itself (bmo-app-sdk's docs/attach.md).
 

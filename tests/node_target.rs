@@ -1,8 +1,8 @@
-//! A node's target as the node service answers it (`docs/boundary-api.md`, 「bmo-node」): a hub node by its hub's
+//! A node's target as the machines service answers it (`docs/boundary-api.md`, 「The slots」): a hub node by its hub's
 //! address, the file its token is kept in and the name its agent attaches as, and an ssh node by its login, each
 //! read beside the fields the engine does not use.
 
-use bmo_voice::units::node::{Reach, Target};
+use bmo_voice::units::machines::{Reach, Target};
 use serde_json::json;
 
 #[test]

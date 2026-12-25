@@ -29,19 +29,28 @@ struct Stand {
   down: Mutex<bool>,
 }
 
-/// Whether the unit holds the relation: the voice's own lines, and the acting for people the test gives
-/// `service:acting` and `service:research`.
+// The facets of the slot two of the test's units ask for, as their own files would.
+const ASKED: [(&str, &[&str]); 2] = [("listener", &["briefings", "events"]), ("speaking", &["voices", "syntheses"])];
+
+/// Whether the unit holds the relation: the voice's own lines, those opened to a facet it asks for, and the acting for
+/// people the test gives `service:acting` and `service:speaking`.
 fn holds(unit: &str, relation: &str, object: &str) -> bool {
   let subject = format!("service:{unit}");
 
-  if relation == "act_for" && ["acting", "research"].contains(&unit) {
+  if relation == "act_for" && ["acting", "speaking"].contains(&unit) {
     return object.starts_with("voice/user:");
   }
   // A line on a whole kind covers each of its objects.
   let kind = object.rsplit_once(':').map(|(kind, _)| format!("{kind}:*")).unwrap_or_default();
 
+  let asks = |opened: &str| {
+    ASKED.iter().any(|(asking, facets)| {
+      *asking == unit && facets.iter().any(|facet| opened == format!("receiver/speech:{facet}"))
+    })
+  };
+
   lines().expect("relations.toml reads").iter().any(|line| {
-    line.subject == subject
+    (line.subject == subject || asks(&line.subject))
       && (line.object == object || line.object == kind)
       && (line.relation == relation || (line.relation == "editor" && relation == "viewer"))
   })
@@ -157,10 +166,10 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   keep_key(&scratch.root, "voice", "key-voice");
   let (engine, stand) = engine(&scratch).await;
   let table: [(&str, &str, &[&str]); 32] = [
-    ("GET", "/voices", &["agency", "research"]),
-    ("POST", "/syntheses", &["agency", "research"]),
+    ("GET", "/voices", &["agency", "speaking"]),
+    ("POST", "/syntheses", &["agency", "speaking"]),
     ("POST", "/briefings", &["receiver"]),
-    ("GET", "/briefings", &["receiver", "web", "face"]),
+    ("GET", "/briefings", &["receiver", "web", "listener"]),
     ("POST", "/transcriptions", &[]),
     ("POST", "/hearings", &["receiver"]),
     ("POST", "/speech-streams", &["web"]),
@@ -190,7 +199,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
     ("DELETE", "/org-units/3", &["web"]),
     ("POST", "/speech-providers", &[]),
   ];
-  let units = ["agency", "receiver", "web", "face", "research", "testbed", "other"];
+  let units = ["agency", "receiver", "web", "listener", "speaking", "testbed", "other"];
 
   for (method, path, allowed) in table {
     for unit in units {
@@ -203,7 +212,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   }
   // The events a console and the face hear, and a path no route answers.
   assert!(
-    passes(&engine, "GET", "/events", "web").await && passes(&engine, "GET", "/events", "face").await
+    passes(&engine, "GET", "/events", "web").await && passes(&engine, "GET", "/events", "listener").await
   );
   assert!(!passes(&engine, "GET", "/events", "receiver").await);
   assert!(!passes(&engine, "GET", "/nothing", "agency").await);
@@ -218,7 +227,7 @@ async fn a_key_naming_a_person_holds_both_the_route_and_the_acting_for_them() {
     ask(&engine, "GET", "/voices", &format!("key-{unit}"), Some(owner)).await.0
   };
 
-  assert_eq!(asked("research", "7").await, StatusCode::OK);
+  assert_eq!(asked("speaking", "7").await, StatusCode::OK);
   // The console's relay names the reader on a briefing it hands on.
   assert_eq!(ask(&engine, "GET", "/briefings", "key-web", Some("7")).await.0, StatusCode::OK);
   // The receiver names who spoke.
@@ -227,7 +236,7 @@ async fn a_key_naming_a_person_holds_both_the_route_and_the_acting_for_them() {
   // Acting for the person with no line on the route, and the line with no acting for them.
   assert_eq!(asked("acting", "7").await, StatusCode::FORBIDDEN);
   assert_eq!(asked("agency", "7").await, StatusCode::FORBIDDEN);
-  assert_eq!(asked("research", "someone").await, StatusCode::FORBIDDEN);
+  assert_eq!(asked("speaking", "someone").await, StatusCode::FORBIDDEN);
   assert!(
     stand
       .heard

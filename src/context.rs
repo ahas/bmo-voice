@@ -179,7 +179,7 @@ pub struct Clocks {
   pub caller_gone: Duration,
   /// How long a transcription may take from its turn coming.
   pub transcription: Duration,
-  /// How long the node service may take to say how a voice node is reached, and one command on the node may take.
+  /// How long the machines service may take to say how a voice node is reached, and one command on the node may take.
   pub node_answer: Duration,
   /// How long a speech API may take to answer a line.
   pub speech_answer: Duration,

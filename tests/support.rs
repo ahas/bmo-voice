@@ -1,10 +1,15 @@
 //! What tests share: a data root of a test's own, the keys kept in it, and the Python tests' interpreter.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, Once};
 
+use axum::extract::State;
+use axum::routing::get;
+use axum::{Json, Router};
 use bmo_voice::settings::Settings;
+use serde_json::{Value, json};
 
 static MADE: AtomicU32 = AtomicU32::new(0);
 
@@ -38,9 +43,6 @@ pub(crate) struct SettingsText<'a> {
   pub(crate) database: &'a str,
   /// Further lines above the tables.
   pub(crate) top: &'a str,
-  pub(crate) node: &'a str,
-  pub(crate) node_token: Option<&'a str>,
-  pub(crate) arbiter: &'a str,
   pub(crate) web: &'a str,
   pub(crate) web_token: Option<&'a str>,
   /// Further tables.
@@ -54,9 +56,6 @@ impl Default for SettingsText<'_> {
       token_file: "voice.token",
       database: "postgres:///unused",
       top: "",
-      node: NOWHERE,
-      node_token: None,
-      arbiter: NOWHERE,
       web: NOWHERE,
       web_token: None,
       more: "",
@@ -81,12 +80,6 @@ token_file = "{}"
 database = "{}"
 data_root = "{}"
 {}
-[units.node]
-address = "{}"
-{}
-[units.arbiter]
-address = "{}"
-
 [units.web]
 address = "{}"
 {}
@@ -96,9 +89,6 @@ address = "{}"
       self.database,
       data_root.display(),
       self.top,
-      self.node,
-      token(self.node_token),
-      self.arbiter,
       self.web,
       token(self.web_token),
       self.more,
@@ -143,4 +133,59 @@ pub(crate) fn keep_key(root: &Path, unit: &str, key: &str) {
 
   std::fs::create_dir_all(&folder).expect("the folder is made");
   std::fs::write(folder.join(format!("{unit}.token")), key).expect("the key is kept");
+}
+
+/// Who fills each slot as the stand-in account service lists it, which a test empties and fills as it goes.
+pub(crate) type Fillers = Arc<Mutex<BTreeMap<&'static str, String>>>;
+
+/// A stand-in account service: its address, who fills each slot, and every attachment stated to it.
+#[derive(Clone, Default)]
+pub(crate) struct Accounts {
+  pub(crate) address: String,
+  pub(crate) fillers: Fillers,
+  pub(crate) stated: Arc<Mutex<Vec<Value>>>,
+}
+
+async fn listed(State(accounts): State<Accounts>) -> Json<Value> {
+  let attachments: Vec<Value> = accounts
+    .fillers
+    .lock()
+    .expect("the fillers")
+    .iter()
+    .map(|(slot, address)| {
+      json!({ "service": slot, "address": address, "name": {}, "icon": "", "fills": [{ "slot": slot }] })
+    })
+    .collect();
+
+  Json(json!({ "attachments": attachments }))
+}
+
+async fn state(State(accounts): State<Accounts>, Json(body): Json<Value>) -> Json<Value> {
+  accounts.stated.lock().expect("the statements").push(body);
+
+  Json(json!({}))
+}
+
+/// The stand-in account service listing `fillers`, and the voice's key kept in `root`, which every slot is asked
+/// under.
+pub(crate) fn accounts(root: &Path, fillers: &[(&'static str, &str)]) -> Accounts {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+
+  listener.set_nonblocking(true).expect("the port does not block");
+
+  let accounts = Accounts {
+    address: format!("http://{}", listener.local_addr().expect("its address")),
+    ..Accounts::default()
+  };
+
+  *accounts.fillers.lock().expect("the fillers") =
+    fillers.iter().map(|(slot, at)| (*slot, (*at).to_owned())).collect();
+
+  let router = Router::new().route("/attachments", get(listed).put(state)).with_state(accounts.clone());
+  let listener = tokio::net::TcpListener::from_std(listener).expect("the listener");
+
+  tokio::spawn(async move { axum::serve(listener, router).await });
+  keep_key(root, "voice", "key-voice");
+
+  accounts
 }
