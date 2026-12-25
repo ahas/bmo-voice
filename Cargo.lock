@@ -349,6 +349,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmo-app-call"
+version = "0.0.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "bmo-app-manifest"
 version = "0.0.0"
 dependencies = [
@@ -382,6 +392,14 @@ dependencies = [
  "config",
  "serde",
  "toml_edit",
+]
+
+[[package]]
+name = "bmo-app-store"
+version = "0.0.0"
+dependencies = [
+ "sea-orm",
+ "sqlx",
 ]
 
 [[package]]
@@ -445,6 +463,7 @@ dependencies = [
  "bmo-app-mcp",
  "bmo-app-openapi",
  "bmo-app-settings",
+ "bmo-app-store",
  "bmo-app-transport",
  "bmo-chain",
  "bmo-console-face",
@@ -4354,6 +4373,7 @@ name = "voice-servers-tool"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "bmo-app-call",
  "bmo-app-transport",
  "bmo-voice",
  "serde",
