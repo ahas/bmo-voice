@@ -203,11 +203,17 @@ pub(crate) async fn speech_server(server: Arc<Server>) -> SocketAddr {
   .await
 }
 
-/// A port bound and let go, so nothing answers on it.
+/// A port held bound with nobody listening, so a call to it is refused for as long as the tests run.
 async fn nobody_at() -> SocketAddr {
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
 
-  listener.local_addr().expect("its address")
+  socket.bind("127.0.0.1:0".parse().expect("an address")).expect("a port");
+
+  let at = socket.local_addr().expect("its address");
+
+  std::mem::forget(socket);
+
+  at
 }
 
 /// The engine's settings read again with the speech server at `at`.
@@ -487,6 +493,8 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
   })
   .await;
 
+  until("a call left its files on the node", async || left_on(&node).is_empty()).await;
+
   let asked = stand.asked.lock().unwrap().clone();
   let keys: BTreeSet<&str> = asked.iter().filter_map(|ask| ask["workKey"].as_str()).collect();
 
@@ -514,10 +522,6 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
     commands.iter().all(|(_, command)| !command.contains(NODE_KEY)),
     "a token travelled with a call"
   );
-
-  let left = left_on(&node);
-
-  assert!(left.is_empty(), "{left:?}");
 }
 
 /// Ends once `holds` does, looked at again for a bounded while.
