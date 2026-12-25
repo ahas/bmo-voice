@@ -103,12 +103,6 @@ address = "http://127.0.0.1:13120"
 port = {{port.voice.studio}}
 """
 
-# The deploy tree is a declaration root of the card master, which reads weights/voice.card.toml from it.
-[[line]]
-file = "~/.config/bmo-arbiter/env"
-key = "CARD_DECLARATIONS"
-value = "{{prefix}}/bmo-voice/deploy"
-
 # The voice environment on this machine, bmo-voice/.venv under the home: the encoder every road ends in and the
 # transcriber, installed from the frozen list as it stands (docs/voice-plan.md, 「The environments」).
 [[after]]

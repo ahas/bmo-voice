@@ -63,7 +63,9 @@ async fn attach_to(
   let key = identity_key(&settings.data_root, NAMESPACE)?;
   let account = Account::new(&web.address, &token, &key);
 
-  attach::keep(&account, listening, &cards, pause, attach::REREAD).await
+  let declarations = std::env::var(attach::DECLARATIONS_VARIABLE).ok();
+
+  attach::keep(&account, listening, &cards, declarations.as_deref(), pause, attach::REREAD).await
 }
 
 /// The declaration made beside the serving, and the attachment stated after it: a failure is said once in the

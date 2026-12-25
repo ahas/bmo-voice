@@ -11,6 +11,8 @@ ConditionPathExists=%h/.local/share/bmo/data/env/voice.toml
 # env/voice.toml.
 Type=simple
 WorkingDirectory=%h/.local/share/bmo-voice/deploy
+# Where the card declarations are read from, through the link that stands across releases (docs/deploy.md).
+Environment=BMO_VOICE_CARD_DECLARATIONS=%h/.local/share/bmo-voice/deploy
 ExecStart=%h/.local/share/bmo-voice/deploy/bin/voice-server
 Restart=always
 RestartSec=2

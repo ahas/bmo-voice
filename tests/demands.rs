@@ -693,7 +693,7 @@ async fn a_line_waiting_for_its_card_ends_once_nothing_grants_cards() {
 }
 
 #[tokio::test]
-async fn the_attachment_offers_speech_only_while_a_card_can_be_had() {
+async fn the_attachment_offers_speech_only_while_a_card_can_be_had_and_always_names_its_declarations() {
   let (_stand, at) = master(Answer::Granted, vec![]).await;
   let (_root, account, settings) = filled(at);
   let units = Units::reading_slots_every(&settings, AT_ONCE).expect("the units are named");
@@ -710,13 +710,16 @@ async fn the_attachment_offers_speech_only_while_a_card_can_be_had() {
 
     account.stated.lock().unwrap()[count - 1]["fills"].clone()
   };
-  let kept = attach::keep(&stating, listening, units.cards.filler(), AT_ONCE, Duration::from_millis(10));
+  let filler = units.cards.filler();
+  let kept = attach::keep(&stating, listening, filler, Some("/srv/voice"), AT_ONCE, Duration::from_millis(10));
+  let speech = json!({ "slot": "receiver/speech" });
+  let declared = json!({ "slot": "agency/card-declarations", "settings": { "root": "/srv/voice" } });
   let moved = async {
-    assert_eq!(fills(1).await, json!([{ "slot": "receiver/speech" }]));
+    assert_eq!(fills(1).await, json!([speech, declared]));
     account.fillers.lock().unwrap().remove("agency/cards");
-    assert_eq!(fills(2).await.as_array().map_or(0, Vec::len), 0);
+    assert_eq!(fills(2).await, json!([declared]));
     account.fillers.lock().unwrap().insert("agency/cards", cards.clone());
-    assert_eq!(fills(3).await, json!([{ "slot": "receiver/speech" }]));
+    assert_eq!(fills(3).await, json!([speech, declared]));
   };
 
   tokio::select! {
