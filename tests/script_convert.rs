@@ -424,6 +424,7 @@ fn the_words_the_rules_write_stand_to_the_check_of_spoken_words() {
     "f1ddc8b를 올렸어요",
     "5000원을 냈어요",
     "3.5%를 12시에 냈어요",
+    "Job#5650으로 넘겼어요",
   ] {
     let conversion = convert::convert(written, Language::Ko, &[]).expect("the figure templates fill");
 
@@ -508,4 +509,55 @@ fn only_a_word_of_capital_letters_alone_is_said_by_its_letters() {
   let english = convert::convert("open the PR now", Language::En, &[]).expect("fills");
 
   assert_eq!(english.line, "open the PR now", "an English line's abbreviations are English's to say");
+}
+
+/// Converts a Korean line against the seeded table and expects every word of it said.
+fn said_whole(written: &str, expected: &str) {
+  let conversion =
+    convert::convert(written, Language::Ko, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, expected, "{written}");
+  assert_eq!(left(&conversion), Vec::<String>::new(), "{written}");
+}
+
+#[test]
+fn an_item_number_is_said_with_what_it_numbers_and_the_particle_it_asks() {
+  said_whole("Job#5650으로", "작업 오천육백 오십번으로");
+  said_whole("Job#5650은", "작업 오천육백 오십번은");
+  said_whole("Job#5483을", "작업 오천사백 팔십삼번을");
+  said_whole("Job#5642는", "작업 오천육백 사십이번은");
+  said_whole("Job#5642를", "작업 오천육백 사십이번을");
+  said_whole("Job#5642로는", "작업 오천육백 사십이번으로는");
+}
+
+#[test]
+fn an_item_number_is_read_spaced_bracketed_listed_and_after_an_abbreviation() {
+  said_whole("Job #5650으로", "작업 오천육백 오십번으로");
+  said_whole("(Job#5650)", "(작업 오천육백 오십번)");
+  said_whole("Job#5650, Job#5651", "작업 오천육백 오십번, 작업 오천육백 오십일번");
+  said_whole("PR#12는", "피알 십이번은");
+  said_whole("PR #12는", "피알 십이번은");
+  said_whole("#5653 PR", "오천육백 오십삼번 피알");
+  said_whole("#5650.", "오천육백 오십번.");
+  said_whole("#5650, #5651", "오천육백 오십번, 오천육백 오십일번");
+}
+
+#[test]
+fn an_item_number_is_read_apart_from_a_name_nothing_says() {
+  let conversion =
+    convert::convert("Qwen#3은", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, "Qwen 삼번은");
+  assert_eq!(left(&conversion), vec!["Qwen:no-rule"]);
+}
+
+#[test]
+fn a_name_with_no_item_number_and_a_path_are_read_as_before() {
+  said_whole("Job 시작", "잡 시작");
+
+  let path =
+    convert::convert("docs/a#12", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(path.line, "docs/a#12");
+  assert_eq!(left(&path), vec!["docs/a#12:mark"]);
 }

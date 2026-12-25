@@ -69,6 +69,7 @@ pub struct FigureWords {
   pub month: String,
   pub months_counted: String,
   pub item: String,
+  pub item_names: BTreeMap<String, String>,
   pub date: String,
   pub hours: String,
   pub minutes: String,
