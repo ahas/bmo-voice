@@ -15,6 +15,7 @@ use bmo_voice::declared::lines;
 use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
 use bmo_voice::units::Units;
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -166,7 +167,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   let scratch = Scratch::new().await;
   keep_key(&scratch.root, "voice", "key-voice");
   let (engine, stand) = engine(&scratch).await;
-  let table: [(&str, &str, &[&str]); 32] = [
+  let table: [(&str, &str, &[&str]); 33] = [
     ("GET", "/voices", &["agency", "speaking"]),
     ("POST", "/syntheses", &["agency", "speaking"]),
     ("POST", "/briefings", &["receiver"]),
@@ -194,6 +195,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
     ("PATCH", "/speech-services/1", &["web"]),
     ("DELETE", "/speech-services/1", &["web"]),
     ("POST", "/speech-services/tests", &["web"]),
+    ("GET", "/room-holdings/7", &["receiver"]),
     ("GET", "/accounts/7/removal", &["web"]),
     ("DELETE", "/accounts/7", &["web"]),
     ("GET", "/org-units/3/removal", &["web"]),
@@ -218,6 +220,27 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   assert!(!passes(&engine, "GET", "/events", "receiver").await);
   assert!(!passes(&engine, "GET", "/nothing", "agency").await);
   assert!(stand.heard.lock().expect("the ledger").iter().all(|(key, _)| key == "key-voice"));
+}
+
+#[tokio::test]
+async fn a_room_holding_answers_how_many_briefings_name_the_room() {
+  let scratch = Scratch::new().await;
+  keep_key(&scratch.root, "voice", "key-voice");
+  let (engine, _) = engine(&scratch).await;
+  let db = sea_orm::Database::connect(scratch.address()).await.expect("the database");
+
+  for chat in [-100, -100, 5] {
+    db.execute_unprepared(&format!(r#"INSERT INTO "voice_briefings" ("chat_id") VALUES ({chat})"#))
+      .await
+      .expect("a briefing");
+  }
+
+  for (room, rows) in [(-100, 2), (5, 1), (6, 0)] {
+    let (status, body) =
+      ask(&engine, "GET", &format!("/room-holdings/{room}"), "key-receiver", None).await;
+
+    assert_eq!((status, body), (StatusCode::OK, json!({ "rows": rows })), "{room}");
+  }
 }
 
 #[tokio::test]

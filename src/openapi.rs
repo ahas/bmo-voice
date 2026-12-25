@@ -18,6 +18,7 @@ use crate::wire::{
   NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpeechProvider,
   SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested,
   SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
+  RoomHeld,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -76,6 +77,16 @@ fn service_key() -> Value {
 }
 
 /// The path's account.
+fn room_key() -> Value {
+  json!({
+    "name": "room",
+    "in": "path",
+    "required": true,
+    "description": "The room's chat id.",
+    "schema": { "type": "integer", "format": "int64" },
+  })
+}
+
 fn account_key() -> Value {
   json!({
     "name": "account",
@@ -964,6 +975,22 @@ pub fn openapi() -> Value {
     ),
   );
   path(
+    "/room-holdings/{room}",
+    "get",
+    operation(
+      "readRoomHolding",
+      "rooms",
+      "How many of the voice's records name a room.",
+      Asked {
+        parameters: vec![room_key()],
+        body: None,
+      },
+      200,
+      json_answer::<RoomHeld>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
     "/accounts/{account}/removal",
     "get",
     operation(
@@ -1041,6 +1068,7 @@ pub fn openapi() -> Value {
       { "name": "speech" },
       { "name": "speech-services" },
       { "name": "accounts" },
+      { "name": "rooms" },
     ],
     "paths": paths,
     "x-events": KINDS,

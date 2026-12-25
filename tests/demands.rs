@@ -692,6 +692,19 @@ async fn a_line_waiting_for_its_card_ends_once_nothing_grants_cards() {
   assert_eq!(ledger(&settings), ["101"], "the demand is kept for whoever grants cards next");
 }
 
+#[test]
+fn the_attachment_states_every_removal_kind_in_every_language() {
+  let words = attach::offer(false, None).words;
+  let counted = serde_json::to_value(bmo_voice::wire::AccountHeld { speech_services: 0 }).expect("counts");
+  let kinds = counted.as_object().expect("kinds").keys().map(|kind| format!("removal.kind.{kind}"));
+
+  for key in kinds.chain(["removal.unit".to_owned()]) {
+    let said = words.get(&key).unwrap_or_else(|| panic!("{key} is stated"));
+
+    assert_eq!(said.keys().collect::<Vec<_>>(), ["en", "ja", "ko", "zh-CN"], "{key}");
+  }
+}
+
 #[tokio::test]
 async fn the_attachment_offers_speech_only_while_a_card_can_be_had_and_always_names_its_declarations() {
   let (_stand, at) = master(Answer::Granted, vec![]).await;
@@ -715,12 +728,13 @@ async fn the_attachment_offers_speech_only_while_a_card_can_be_had_and_always_na
     attach::keep(&stating, listening, filler, Some("/srv/voice"), AT_ONCE, Duration::from_millis(10));
   let speech = json!({ "slot": "receiver/speech" });
   let declared = json!({ "slot": "agency/card-declarations", "settings": { "root": "/srv/voice" } });
+  let rooms = json!({ "slot": "receiver/room-holder" });
   let moved = async {
-    assert_eq!(fills(1).await, json!([speech, declared]));
+    assert_eq!(fills(1).await, json!([speech, declared, rooms]));
     account.fillers.lock().unwrap().remove("agency/cards");
-    assert_eq!(fills(2).await, json!([declared]));
+    assert_eq!(fills(2).await, json!([declared, rooms]));
     account.fillers.lock().unwrap().insert("agency/cards", cards.clone());
-    assert_eq!(fills(3).await, json!([speech, declared]));
+    assert_eq!(fills(3).await, json!([speech, declared, rooms]));
   };
 
   tokio::select! {

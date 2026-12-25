@@ -74,6 +74,13 @@ relation = "editor"
 object = "voice/route:hearing-corrections"
 why = "The receiver writes what the transcriber mishears, as a person corrects it in a talk."
 
+# The receiver asks what names a room before it gives the room another number.
+[[relation]]
+subject = "service:receiver"
+relation = "viewer"
+object = "voice/route:room-holdings"
+why = "The receiver counts the voice's records that name a room before it moves the room."
+
 # The console registers the speech services of a talk and takes a removed account's with it.
 [[relation]]
 subject = "service:web"

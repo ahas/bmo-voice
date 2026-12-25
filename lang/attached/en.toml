@@ -1,0 +1,4 @@
+# What the console shows of this service, stated in its attachment (bmo-app-sdk's `docs/attach.md`).
+[words]
+"removal.unit" = "Voice"
+"removal.kind.speechServices" = "Speech services"

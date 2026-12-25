@@ -151,6 +151,19 @@ pub async fn of_synthesis(db: &DatabaseConnection, synthesis_id: i64) -> Result<
   .transpose()
 }
 
+/// How many briefings name the room.
+pub async fn count_in_room(db: &DatabaseConnection, room: i64) -> Result<u64, StoreError> {
+  let counted = one(
+    db,
+    r#"SELECT count(*) AS "held" FROM "voice_briefings" WHERE CAST("chat_id" AS TEXT) = $1"#,
+    vec![room.to_string().into()],
+  )
+  .await?
+  .ok_or_else(|| StoreError("the voice's database: the room's briefings were not counted".to_owned()))?;
+
+  Ok(counted.try_get::<i64>("", "held")?.unsigned_abs())
+}
+
 /// A briefing's end: when, and where it is done, how long its sound runs and where the sound is kept. Only a briefing
 /// not yet ended takes it; answers whether it did, which it does not once it was stopped.
 pub async fn ended(

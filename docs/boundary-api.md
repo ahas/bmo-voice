@@ -62,6 +62,9 @@ a call of the account service carries that token as its bearer and the key in `C
 it is sent. The hosted tool is run by the tool host, so its calls, of the engine and of the receiver, carry
 `env/identity/agency.token` first in the same way.
 
+The service's attachment fills `receiver/room-holder` whether or not a card can be had, and states the
+sentences the console shows of the voice, from the packs under `lang/attached/`.
+
 ## A screen's calls
 
 A call naming `Owner-Role` is one a console makes for a person's screen, and names that person in `Owner-Key`,
@@ -811,6 +814,7 @@ The hearing and speech services registered for a talk, a person's own or the pla
 | `PATCH /speech-services/{serviceId}` | any of the fields but `kind` | 200, the service |
 | `DELETE /speech-services/{serviceId}` | | 204 |
 | `POST /speech-services/tests` | `id?`, `kind`, `provider`, `address`, `model`, `voice`, `key`, `sound`, `text`, `language` | 200, `{ms, text?, sound?}` |
+| `GET /room-holdings/{room}` | | `rows`, how many briefings name the room (bmo-app-sdk's `docs/slots.md`, 「receiver/room-holder」) |
 | `GET /accounts/{account}/removal` | | `counts.speechServices`, the account's own |
 | `DELETE /accounts/{account}` | | `removed.speechServices`, the account's own deleted |
 | `GET /org-units/{unit}/removal`, `DELETE /org-units/{unit}` | `company` | empty `counts` and `removed`: the voice keeps nothing of an organisation unit's |

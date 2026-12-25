@@ -202,6 +202,7 @@ pub fn router(served: Served) -> Router {
       "/speech-services/{serviceId}",
       patch(speech_services::change).delete(speech_services::remove),
     )
+    .route("/room-holdings/{room}", get(briefings::room_holding))
     .route("/accounts/{account}", delete(speech_services::remove_account))
     .route("/accounts/{account}/removal", get(speech_services::account_holds))
     .route("/org-units/{unit}", delete(speech_services::remove_unit))

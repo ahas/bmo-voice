@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -30,6 +30,7 @@ use crate::store::{self, StoreError, voices};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, SpeechKind,
   SynthesisState,
+  RoomHeld,
 };
 
 // The briefing whose synthesis holds a key, answered 200; a key a synthesis that speaks no briefing holds is a
@@ -490,4 +491,15 @@ pub(super) async fn briefing_sound(
   }
 
   sound_file(&kept, format!("briefing {id} has no sound"), request).await
+}
+
+/// `GET /room-holdings/{room}`.
+pub(super) async fn room_holding(
+  State(served): State<Served>,
+  room: Result<Path<i64>, PathRejection>,
+) -> Result<Json<RoomHeld>, Refused> {
+  let Path(room) = room.map_err(|why| Refused::bad_request(format!("the room is no chat id: {why}")))?;
+  let rows = store::briefings::count_in_room(&served.context.db, room).await?;
+
+  Ok(Json(RoomHeld { rows }))
 }

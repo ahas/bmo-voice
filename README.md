@@ -42,6 +42,7 @@ The repository holds no weights. A voice node needs:
 
 | Folder | What it holds |
 |---|---|
+| `lang/` | The sentences the console shows of the service, by language, as the attachment states them |
 | `data/` | Language material the code reads by language, `data/<language>/`; every Korean line of it is in `korean-ledger.json` |
 | `client/` | The console bundle: the briefing's player and the hearing corrections a console draws |
 | `deploy/` | The units the testbed's deployment keeps, the voice service and the script studio |

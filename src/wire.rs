@@ -991,6 +991,12 @@ pub struct SpeechServiceQuery {
   pub kind: Option<SpeechKind>,
 }
 
+/// How many of the voice's records name a room.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoomHeld {
+  pub rows: u64,
+}
+
 /// What an account's permanent removal would take from the voice, by kind.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AccountCounts {
