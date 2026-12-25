@@ -583,3 +583,13 @@ fn an_english_line_says_an_item_number_in_english_words() {
   said_in_english("I closed PR#12.", "I closed PR twelve.");
   said_in_english("Job#5650's build passed.", "Job five thousand six hundred fifty's build passed.");
 }
+
+#[test]
+fn an_english_line_leaves_whole_an_item_number_with_a_korean_particle() {
+  let written = "Check Job#5650을 before the next release today.";
+  let conversion =
+    convert::convert(written, Language::En, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, written);
+  assert_eq!(left(&conversion), vec!["#5650을:mark"]);
+}

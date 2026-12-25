@@ -401,14 +401,16 @@ fn part_from_name(characters: &[char], word: &Word, out: &mut String) {
 }
 
 // An item number of an English line said in English words, what the sentence writes onto it kept. None where the word
-// is no item number, or writes a further figure or a mark onto it, which would be left unsaid.
+// is no item number, or writes a further figure, a mark or a Korean letter onto it, which would be left unsaid.
 fn english_item_number(word: &str) -> Result<Option<String>, Unfilled> {
   let Some(rest) = word.strip_prefix('#') else {
     return Ok(None);
   };
   let (figures, tail) = rest.split_at(rest.find(|next: char| !next.is_ascii_digit()).unwrap_or(rest.len()));
 
-  if figures.is_empty() || tail.chars().any(|next| next.is_numeric() || is_mark(next)) {
+  let unsaid = |next: char| next.is_numeric() || is_mark(next) || Language::En.foreign_letter(next);
+
+  if figures.is_empty() || tail.chars().any(unsaid) {
     return Ok(None);
   }
 
