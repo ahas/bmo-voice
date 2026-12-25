@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use bmo_app_settings::drop_settings;
 use bmo_voice::client::VoiceClient;
 use bmo_voice::narration::{self, NARRATION_WAIT};
-use bmo_voice::retired::drop_settings;
 use bmo_voice::settings::Settings;
 use bmo_voice::units::Units;
 use bmo_voice::units::documents::{Documents, NewAttachment, Owner};

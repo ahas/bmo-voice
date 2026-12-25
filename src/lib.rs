@@ -13,7 +13,6 @@ pub mod mcp;
 pub mod narration;
 pub mod openapi;
 pub mod policy;
-pub mod retired;
 pub mod script;
 pub mod service;
 pub mod settings;

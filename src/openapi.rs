@@ -4,12 +4,13 @@
 //! redesign moved out under `x-moved-out`. The repository keeps it as `docs/openapi.json`, which
 //! `bmo-voice openapi` prints.
 
+use bmo_app_openapi::generator;
 use schemars::JsonSchema;
-use schemars::generate::SchemaGenerator;
+use schemars::generate::{Contract, SchemaGenerator};
 use serde_json::{Map, Value, json};
 
 use crate::events::KINDS;
-use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
+use crate::mcp::{ENTRY, MCP, PLUGIN, tools};
 use crate::speech::services::{BAD_ANSWER, KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE};
 use crate::wire::{
   AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
@@ -237,7 +238,7 @@ fn operation(
 
 /// The OpenAPI document.
 pub fn openapi() -> Value {
-  let mut generator = generator(SCHEMAS);
+  let mut generator = generator(SCHEMAS, Contract::Deserialize);
   let error = generator.subschema_for::<WireError>();
   let mut paths: Map<String, Value> = Map::new();
   let mut path = |name: &str, method: &str, operation: Value| {
