@@ -4,7 +4,7 @@
 # in a bundle.
 
 name = "voice"
-display_name = "Voice"
+display_name = { en = "Voice", ko = "음성", ja = "音声", "zh-CN" = "语音" }
 publisher = "bmo"
 description = "Turns words into a sound in a served voice, lists the voice nodes and the voices each holds, and transcribes a recording."
 icon_name = "i-material-symbols-record-voice-over-outline"
