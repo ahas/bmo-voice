@@ -691,7 +691,7 @@ a written line as it is made.
   holds at most 1 MiB.
 - **The lines said before** come in as a text message `{"lines": [<line>, …]}`, what was said to the speaker just
   before, at most 3 of at most 200 characters each; the latest such message stands, and an empty list leaves none. Any
-  other text is passed over. The talk holds them in memory only, and writes them in no journal and no URL. A sound of up
+  other text is passed over. The talk holds them in memory, puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is removed as the call ends. A sound of up
   to 3 s goes to the speech server with them (`docs/voice-plan.md`, 「The speech server」), and one that refuses them hears
   it again without them; a longer sound, and a talk heard by a `service`, goes without.
 - **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), up to `step_most_ms` of whole steps in one
