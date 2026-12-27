@@ -61,8 +61,12 @@ async fn converted_words(context: &Context, id: i64, words: &Words) -> Result<St
     context.waits.set(id, Wait::words(why));
   };
   let conversion =
-    crate::speech::spoken::converted_again(context, words.language, &words.text, &mut told).await?;
+    crate::speech::spoken::converted_again(context, words.language, &words.text, &words.noises, &mut told)
+      .await?;
   let made = crate::speech::spoken::mechanical(&conversion, words.language).map_err(|why| match why {
+    crate::speech::spoken::Unspeakable::NothingSaid => {
+      "the line holds only laughter or crying, which is not said".to_owned()
+    }
     crate::speech::spoken::Unspeakable::TooLong => {
       format!("the converted words run past {} characters", crate::speech::spoken::MOST_SPOKEN)
     }

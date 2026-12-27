@@ -40,6 +40,7 @@ async fn conversion(State(engine): State<Arc<Engine>>, Json(body): Json<Value>) 
       "changed": [
         { "written": "BMO가", "said": "비모가", "rule": "name" },
         { "written": "PR", "said": "피알", "rule": "letters" },
+        { "written": "hehehe", "said": "", "rule": "laughter" },
       ],
       "left": [{ "written": "Kubernetes", "reason": "no_rule" }],
       "found": null,
@@ -139,7 +140,7 @@ async fn a_conversion_is_said_as_text() {
   assert!(!answer.is_error, "{said}");
   assert_eq!(
     said,
-    "language: ko\nconverted: 비모가 피알을 열었다\nchanged: BMO가 -> 비모가 (name); PR -> 피알 (letters)\n\
+    "language: ko\nconverted: 비모가 피알을 열었다\nchanged: BMO가 -> 비모가 (name); PR -> 피알 (letters); hehehe -> not said (laughter)\n\
      left: Kubernetes (no_rule)\nfound: nothing\nspoken: 비모가 피알을 열었다"
   );
   assert_eq!(

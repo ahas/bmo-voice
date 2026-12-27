@@ -2940,6 +2940,26 @@
             ],
             "description": "Who asks the line, an opaque name kept with the line as given.",
             "default": null
+          },
+          "laughs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid."
+          },
+          "cries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of the line that write crying, as `laughs`."
           }
         },
         "required": [
@@ -3345,6 +3365,26 @@
               "$ref": "#/components/schemas/BriefingAlert"
             },
             "description": "The alert sounds heard in the line, at most 8; none where absent, and none in a line a registered service says."
+          },
+          "laughs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid."
+          },
+          "cries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of the line that write crying, as `laughs`."
           }
         },
         "required": [
@@ -3753,6 +3793,26 @@
             ],
             "description": "The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in.\nA line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.",
             "default": null
+          },
+          "laughs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid."
+          },
+          "cries": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of the line that write crying, as `laughs`."
           }
         },
         "required": [
@@ -3847,6 +3907,11 @@
             "type": "string",
             "const": "letters",
             "description": "A capital-letter abbreviation the table has no row for, said by the names of its letters\n(`docs/voice-plan.md`, 「The mechanical conversion」)."
+          },
+          {
+            "type": "string",
+            "const": "laughter",
+            "description": "Written laughter or crying, which is not said (`docs/voice-plan.md`, 「Written laughter and crying」)."
           }
         ],
         "description": "Which of the conversion's rules said a word of the line."

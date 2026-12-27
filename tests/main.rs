@@ -24,6 +24,7 @@ mod scratch;
 mod screen;
 mod script_convert;
 mod script_figures;
+mod script_laughter;
 mod script_sentences;
 mod service_token;
 mod sounding;

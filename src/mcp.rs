@@ -187,6 +187,8 @@ pub fn tools() -> Vec<VoiceTool> {
       "POST /syntheses",
       |client, asked: Speaking| async move {
         let synthesis = NewSynthesis {
+          laughs: None,
+          cries: None,
           voice_name: asked.voice_name,
           text: asked.text,
           spoken: asked.spoken,

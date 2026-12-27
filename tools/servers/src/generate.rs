@@ -177,6 +177,8 @@ pub async fn generate_at(ground: &Ground, settings: &Path, asked: &Asked, pace: 
   };
   let taken = client
     .create_synthesis(&NewSynthesis {
+      laughs: None,
+      cries: None,
       voice_name: asked.voice_name.clone(),
       text: asked.text.clone(),
       spoken: asked.spoken.clone(),

@@ -10,9 +10,10 @@ use rustfft::num_complex::Complex;
 use serde::Deserialize;
 
 use crate::script::convert;
+use crate::script::laughter::Noises;
 use crate::script::reading::{Language, VoiceName};
 use crate::script::spoken::{finished_script, script_in};
-use crate::speech::spoken::mechanical;
+use crate::speech::spoken::{Unspeakable, mechanical};
 
 /// The rate of an alert's samples, that of the bare samples a speech API answers.
 pub const RATE: u32 = 24_000;
@@ -420,11 +421,16 @@ pub fn place_in_text(
   spoken: &str,
   language: Language,
   names: &[VoiceName],
+  noises: &Noises,
 ) -> Option<usize> {
   let (cut, _) = text.char_indices().nth(at)?;
   let script = finished_script(&script_in(&text[..cut], Some(language), None));
-  let conversion = convert::convert(&script, language, names).ok()?;
-  let before = mechanical(&conversion, language).ok()?.words;
+  let conversion = convert::convert(&script, language, names, noises).ok()?;
+  let before = match mechanical(&conversion, language) {
+    Ok(made) => made.words,
+    Err(Unspeakable::NothingSaid) => String::new(),
+    Err(_) => return None,
+  };
 
   if spoken.starts_with(&before) { opening(spoken, before.len()) } else { None }
 }

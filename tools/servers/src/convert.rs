@@ -71,7 +71,11 @@ pub fn conversion_text(made: &SpokenConversion) -> String {
     made
       .changed
       .iter()
-      .map(|change| format!("{} -> {} ({})", change.written, change.said, rule_name(change)))
+      .map(|change| {
+        let said = if change.said.is_empty() { "not said" } else { &change.said };
+
+        format!("{} -> {said} ({})", change.written, rule_name(change))
+      })
       .collect::<Vec<_>>()
       .join("; ")
   };
@@ -119,6 +123,8 @@ pub async fn convert(settings: &Path, asked: &ConvertAsked) -> Answer {
   };
   let made = client
     .convert_spoken(&NewSpokenConversion {
+      laughs: None,
+      cries: None,
       voice_name: None,
       text: asked.text.clone(),
       spoken: asked.spoken.clone(),

@@ -537,6 +537,13 @@ pub struct NewSynthesis {
   /// Who asks the line, an opaque name kept with the line as given.
   #[serde(default)]
   pub asked_by: Option<String>,
+  /// The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list
+  /// naming none. Where both are absent, what has the shape of laughter or crying is left unsaid.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub laughs: Option<Vec<String>>,
+  /// The words of the line that write crying, as `laughs`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cries: Option<Vec<String>>,
 }
 
 /// One transcription.
@@ -619,6 +626,13 @@ pub struct NewSpokenConversion {
   /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
   #[serde(default)]
   pub language: Option<String>,
+  /// The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list
+  /// naming none. Where both are absent, what has the shape of laughter or crying is left unsaid.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub laughs: Option<Vec<String>>,
+  /// The words of the line that write crying, as `laughs`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cries: Option<Vec<String>>,
 }
 
 /// What the mechanical conversion made of a line and the words the voice would be handed.
@@ -822,6 +836,13 @@ pub struct NewBriefing {
   /// The alert sounds heard in the line, at most 8; none where absent, and none in a line a registered service says.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub alerts: Vec<BriefingAlert>,
+  /// The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list
+  /// naming none. Where both are absent, what has the shape of laughter or crying is left unsaid.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub laughs: Option<Vec<String>>,
+  /// The words of the line that write crying, as `laughs`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cries: Option<Vec<String>>,
 }
 
 /// A page of briefings, narrowed.

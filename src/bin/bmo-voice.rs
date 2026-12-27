@@ -177,6 +177,8 @@ async fn brief(
   let client = connect(settings)?;
   let mut held = client
     .create_briefing(&NewBriefing {
+      laughs: None,
+      cries: None,
       voice_name: voice,
       text: words.text,
       spoken: words.spoken,
@@ -255,6 +257,8 @@ async fn brief_attach(
   let language = client.voice(&voice).await.map_err(|why| why.to_string())?.language;
   let taken = client
     .create_synthesis(&NewSynthesis {
+      laughs: None,
+      cries: None,
       voice_name: voice,
       text: text.trim().to_owned(),
       spoken: None,

@@ -192,6 +192,8 @@ async fn measure(
   let began = Instant::now();
   let mut held = client
     .create_synthesis(&NewSynthesis {
+      laughs: None,
+      cries: None,
       voice_name: voice.to_owned(),
       text: line.text.clone(),
       spoken: None,

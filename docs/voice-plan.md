@@ -236,9 +236,11 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 ## The mechanical conversion
 
-- **It reads Korean and English.** A line of any other language comes through as written, with no name table read;
-  every part no voice can read is listed as left, and its caller writes the whole line in `spoken`
-  (`docs/boundary-api.md`, 「A language with no reading rules」).
+- **It reads Korean and English.** A line of any other language comes through as written but for its laughter and
+  crying, with no name table read; every part no voice can read is listed as left, and its caller writes the whole
+  line in `spoken` (`docs/boundary-api.md`, 「A language with no reading rules」).
+- **It takes the line's laughter and crying out first** (「Written laughter and crying」), each a change that says
+  nothing, told by its own rule, `laughter`.
 - **What it takes and what it gives back:** the written words of a line, the language it is said in and the rows of
   `voice_names`. It gives the converted line, every word it changed with the words it put in and the rule that said
   them, and every word it left with the reason it left it. Code does all of it; no model is asked, and nothing here
@@ -296,6 +298,20 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   A row of the table wins over the rule, so `BMO` is 비모 and never the letters' names. A word with a small letter, a
   figure or a mark inside it, or a mark between the letters and a particle, is no such abbreviation and is left as
   written. The change is told by its own rule, `letters`.
+
+## Written laughter and crying
+
+Laughter and crying written in a line are read by people and never said by a voice. The line's `text` keeps them; the
+words the voice is handed, a caller's own `spoken` among them, do not.
+
+- **Where the caller names them** (`laughs`, `cries`, either one, empty too), exactly the named words are taken out,
+  the longest first. A named word that is part of a longer word of a script that parts its words with spaces stays. A
+  run of one Korean letter is taken whole.
+- **Where the caller names none,** only a shape tells them, in any language: one Korean letter twice or more in a
+  row, and a word of letters, not all capitals, that is a unit of one to three letters three times or more.
+- **What held them is tidied:** the spaces, commas and brackets around them, and a sentence left with no letter or
+  figure goes whole.
+- **A line of which nothing is left is not said** (`docs/boundary-api.md`, 「The spoken words」).
 
 ## The voices
 

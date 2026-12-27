@@ -8,6 +8,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::rejection::{BytesRejection, JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::IntoResponse;
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,12 +23,14 @@ use super::{Refused, Served, body_of, query_of};
 use crate::callers;
 use crate::context::{Clocks, Context};
 use crate::policy::POLICY;
+use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
 use crate::speech::away::Silence;
 use crate::speech::correction;
 use crate::speech::speaker::{Enrolled, Rules, Who, long_enough};
+use crate::speech::spoken::Unspeakable;
 use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::{hearing_corrections, voices};
 use crate::wire::{Hearing, NewSpeechStream, Speaker, SpeechKind};
@@ -299,9 +302,14 @@ pub(super) async fn speech_streams(
   within_bounds(&asked.text, None)?;
   within_passage(asked.passage.as_deref())?;
 
-  let (answering, clocks) = match asked.service {
+  let said = match asked.service {
     Some(id) => said_by_a_service(&served, callers::owner(&headers)?, id, &asked).await?,
-    None => (said_by_a_voice(&served.context, &asked).await?, served.context.clocks.clone()),
+    None => said_by_a_voice(&served.context, &asked)
+      .await?
+      .map(|said| (said, served.context.clocks.clone())),
+  };
+  let Some((answering, clocks)) = said else {
+    return Ok(([(header::CONTENT_TYPE, "audio/pcm")], Body::empty()).into_response());
   };
   let timing = answering.timing.as_deref().and_then(|said| HeaderValue::from_str(said).ok());
   let mut answer = Response::new(Body::from_stream(handed_on(clocks, answering)));
@@ -321,8 +329,11 @@ async fn named_voice(context: &Context, name: &str) -> Result<voices::VoiceRow, 
     .ok_or_else(|| Refused::not_found(format!("there is no voice {name}")))
 }
 
-// The line as the speech API of the voice named says it.
-async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<api::Answering, Refused> {
+// The line as the speech API of the voice named says it; none where nothing of it is said.
+async fn said_by_a_voice(
+  context: &Context,
+  asked: &NewSpeechStream,
+) -> Result<Option<api::Answering>, Refused> {
   let Some(name) = &asked.voice_name else {
     return Err(Refused::bad_request("a speech stream names its voice or a service"));
   };
@@ -331,11 +342,13 @@ async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<a
   served_voice(&row)?;
 
   let script = script(&asked.text, asked.language.as_deref(), Some(&row))?;
-  let language = line_language(asked.language.as_deref(), &script, &row)?;
+  let language = line_language(asked.language.as_deref(), &Noises::Shaped.stripped(&script).line, &row)?;
 
   sounded_by(context, &row, language)?;
 
-  let words = converted(context, language, &script).await?;
+  let Some(words) = converted(context, language, &script).await? else {
+    return Ok(None);
+  };
   let speech = api::of(&row).map_err(Refused::failed)?;
   let key = speech.key(&context.settings).map_err(|why| Refused::failed(why.to_string()))?;
 
@@ -348,14 +361,16 @@ async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<a
   };
   let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, SoundFormat::Pcm);
 
-  context
+  let answering = context
     .away
     .first_sound(&context.clocks, Some(context.clocks.line_wait), call)
     .await
     .map_err(|why| match why {
       Silence::Away(why) => speech_api::refused_by(Some(StatusCode::SERVICE_UNAVAILABLE), why),
       Silence::Failed(why) => speech_api::refused_by(why.status, why.why),
-    })
+    })?;
+
+  Ok(Some(answering))
 }
 
 // The line as the registered service says it, and the clocks its sound goes on by. A voice named beside it only says
@@ -365,7 +380,7 @@ async fn said_by_a_service(
   person: Option<i64>,
   id: i64,
   asked: &NewSpeechStream,
-) -> Result<(api::Answering, Clocks), Refused> {
+) -> Result<Option<(api::Answering, Clocks)>, Refused> {
   let context = &served.context;
   let reached = speech_services::used(served, person, id, SpeechKind::Speech).await?;
   let row = match &asked.voice_name {
@@ -378,11 +393,17 @@ async fn said_by_a_service(
       Language::parse(named)
         .ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))?,
     ),
-    None => Language::of_line(&script).or_else(|| row.and_then(|row| Language::parse(&row.language))),
+    None => Language::of_line(&Noises::Shaped.stripped(&script).line)
+      .or_else(|| row.and_then(|row| Language::parse(&row.language))),
   };
   let words = match language {
     Some(language) => converted(context, language, &script).await?,
-    None => script,
+    None => Some(Noises::Shaped.stripped(&script))
+      .filter(|said| !said.silent())
+      .map(|said| said.line),
+  };
+  let Some(words) = words else {
+    return Ok(None);
   };
   let answering = reached
     .provider
@@ -390,7 +411,7 @@ async fn said_by_a_service(
     .await
     .map_err(|why| reached.failed(why))?;
 
-  Ok((answering, reached.clocks))
+  Ok(Some((answering, reached.clocks)))
 }
 
 // The written line as a script for the ear.
@@ -405,11 +426,15 @@ fn script(text: &str, named: Option<&str>, row: Option<&voices::VoiceRow>) -> Re
   Ok(script)
 }
 
-// A script converted as a synthesis's words are.
-async fn converted(context: &Context, language: Language, script: &str) -> Result<String, Refused> {
-  let conversion = crate::speech::spoken::converted(context, language, script).await?;
+// A script converted as a synthesis's words are; none where nothing of it is said.
+async fn converted(context: &Context, language: Language, script: &str) -> Result<Option<String>, Refused> {
+  let conversion = crate::speech::spoken::converted(context, language, script, &Noises::Shaped).await?;
 
-  Ok(crate::speech::spoken::mechanical(&conversion, language).map_err(unspeakable)?.words)
+  match crate::speech::spoken::mechanical(&conversion, language) {
+    Ok(made) => Ok(Some(made.words)),
+    Err(Unspeakable::NothingSaid) => Ok(None),
+    Err(why) => Err(unspeakable(why)),
+  }
 }
 
 // The samples handed on as they come; a sound that breaks off or stands still fails the stream, so no part of a line

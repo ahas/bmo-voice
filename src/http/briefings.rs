@@ -24,6 +24,7 @@ use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
   SYNTHESIS_ENDED,
 };
+use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::speech::alerts::{Placed, place_in_spoken, place_in_text};
 use crate::store::{self, StoreError, voices};
@@ -70,10 +71,11 @@ async fn placed_alerts(context: &Context, asked: &NewBriefing, words: &Words) ->
   } else {
     vec![]
   };
-  let place = |at: usize| match (&words.spoken, &asked.spoken) {
+  let given = asked.spoken.as_deref().map(|given| words.noises.stripped(given));
+  let place = |at: usize| match (&words.spoken, &given) {
     _ if at == 0 => Some(0),
-    (Some(_), Some(given)) => place_in_spoken(given, at),
-    (Some(spoken), None) => place_in_text(&asked.text, at, spoken, words.language, &names),
+    (Some(_), Some(given)) => place_in_spoken(&given.line, given.moved(at)),
+    (Some(spoken), None) => place_in_text(&asked.text, at, spoken, words.language, &names, &words.noises),
     (None, _) => None,
   };
 
@@ -148,15 +150,23 @@ pub(super) async fn create_briefing(
   let db = &served.context.db;
   let named = asked.language.as_deref().and_then(Language::parse);
   let script = script_of(&asked.text, named, Language::parse(&voice.language));
-  let language = line_language(asked.language.as_deref(), &script, &voice)?;
+  let noises = Noises::of(asked.laughs.as_deref(), asked.cries.as_deref());
+  let language = line_language(asked.language.as_deref(), &noises.stripped(&script).line, &voice)?;
 
   // A registered service says its line with its own engine.
   if by.is_none() {
     sounded_by(&served.context, &voice, language)?;
   }
 
-  let words =
-    words_of(&served.context, script, asked.spoken.as_deref(), language, asked.asked_by.clone()).await?;
+  let words = words_of(
+    &served.context,
+    script,
+    asked.spoken.as_deref(),
+    language,
+    asked.asked_by.clone(),
+    noises,
+  )
+  .await?;
   let alerts = placed_alerts(&served.context, &asked, &words).await;
   let at = crate::now_ms();
   // Held from the rows' insert to their events, so no change told of them, a stop's above all, is numbered before
@@ -282,6 +292,8 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
       from: row.record.spoken_from,
       by: None,
       alerts: vec![],
+      // What its author named is not kept, and its spoken words, where they stand, are already without it.
+      noises: Noises::default(),
     };
 
     speak_apart(Arc::clone(&context), events.clone(), id, briefing, voice, words);

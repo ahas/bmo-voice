@@ -6,7 +6,8 @@
 //! the policy paces it.
 
 use crate::context::Context;
-use crate::script::convert::{self, Converted};
+use crate::script::convert::{self, Converted, Rule};
+use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::script::unconverted::{Finding, found, quoted};
 use crate::script::words::Unfilled;
@@ -27,6 +28,7 @@ pub async fn converted(
   context: &Context,
   language: Language,
   text: &str,
+  noises: &Noises,
 ) -> Result<Converted, NotConverted> {
   let names = if language.has_rules() {
     voices::said_names(&context.db)
@@ -36,7 +38,7 @@ pub async fn converted(
     vec![]
   };
 
-  convert::convert(text, language, &names).map_err(NotConverted::Unfilled)
+  convert::convert(text, language, &names, noises).map_err(NotConverted::Unfilled)
 }
 
 /// Why a line was not converted.
@@ -54,6 +56,7 @@ pub async fn converted_again(
   context: &Context,
   language: Language,
   text: &str,
+  noises: &Noises,
   told: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Converted, String> {
   let pacing = context.clocks.names;
@@ -62,7 +65,7 @@ pub async fn converted_again(
   loop {
     tried += 1;
 
-    let why = match converted(context, language, text).await {
+    let why = match converted(context, language, text, noises).await {
       Ok(made) => return Ok(made),
       Err(NotConverted::Unfilled(why)) => {
         return Err(format!("the spoken words could not be converted: {why}"));
@@ -91,6 +94,8 @@ pub struct Mechanical {
 /// Why a line's converted words are not spoken.
 #[derive(Debug)]
 pub enum Unspeakable {
+  /// The line held only laughter or crying, so nothing of it is said.
+  NothingSaid,
   /// They run past [`MOST_SPOKEN`] characters.
   TooLong,
   /// A template the check names a reading with does not fill.
@@ -127,6 +132,12 @@ impl std::fmt::Display for SpokenNeeded {
 /// found and still spoken.
 pub fn mechanical(conversion: &Converted, language: Language) -> Result<Mechanical, Unspeakable> {
   let words = conversion.line.trim();
+
+  if !words.contains(char::is_alphanumeric)
+    && conversion.changed.iter().any(|change| change.rule == Rule::Laughter)
+  {
+    return Err(Unspeakable::NothingSaid);
+  }
 
   if words.chars().count() > MOST_SPOKEN {
     return Err(Unspeakable::TooLong);

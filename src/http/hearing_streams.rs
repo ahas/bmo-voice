@@ -24,6 +24,7 @@ use crate::callers;
 use crate::context::Context;
 use crate::policy::{POLICY, TalkPolicy};
 use crate::script::convert;
+use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
@@ -78,7 +79,7 @@ async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<Stri
   for name in given {
     let said = match &table {
       Some((language, rows)) => {
-        convert::convert(name, *language, rows)
+        convert::convert(name, *language, rows, &Noises::Named(vec![]))
           .map_err(|why| Refused::failed(format!("a name was not said: {why}")))?
           .line
       }

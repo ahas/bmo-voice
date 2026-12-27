@@ -11,6 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use bmo_voice::script::convert::convert;
+use bmo_voice::script::laughter::Noises;
 use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::spoken::{finished_script, spoken_script};
 use bmo_voice::speech::alerts::{
@@ -272,9 +273,14 @@ fn a_voice_that_names_no_alerts_gives_none() {
 fn heard_before(text: &str, marked: &str, language: Language, names: &[VoiceName]) -> Option<String> {
   let at = text[..text.find(marked).expect("the words stand in the line")].chars().count();
   let script = finished_script(&spoken_script(text));
-  let spoken = convert(&script, language, names).expect("the line converts").line.trim().to_owned();
+  let spoken = convert(&script, language, names, &Noises::default())
+    .expect("the line converts")
+    .line
+    .trim()
+    .to_owned();
 
-  place_in_text(text, at, &spoken, language, names).map(|place| spoken[place..].to_owned())
+  place_in_text(text, at, &spoken, language, names, &Noises::default())
+    .map(|place| spoken[place..].to_owned())
 }
 
 #[test]
@@ -307,7 +313,7 @@ fn a_place_the_words_before_do_not_settle_is_none() {
   );
   // A title takes its particle from what follows it, so the part before ends inside the word said.
   assert_eq!(after("**결과:** 다 됐습니다.", "다", Language::Ko), None);
-  assert_eq!(place_in_text("Done.", 5, "Done.", Language::En, &[]), None);
+  assert_eq!(place_in_text("Done.", 5, "Done.", Language::En, &[], &Noises::default()), None);
   assert_eq!(after("U.S. 시장", "S.", Language::Ko), None);
 }
 
@@ -412,4 +418,12 @@ fn a_place_at_the_signs_closing_a_word_is_the_next_words() {
   for marked in ["배포할까요|?", "Done.| ...", "Done|"] {
     assert_eq!(spoken_after(marked), None, "{marked}");
   }
+}
+
+#[test]
+fn a_place_after_written_laughter_is_found_in_the_words_said_without_it() {
+  let after = |text, marked| heard_before(text, marked, Language::Ko, &[]);
+
+  assert_eq!(after("다 됐습니다 ㅎㅎ. 지금 배포할까요?", "지금").as_deref(), Some("지금 배포할까요?"));
+  assert_eq!(after("ㅎㅎㅎ 다 됐습니다.", "다").as_deref(), Some("다 됐습니다."));
 }

@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 
 use super::syntheses::{asked_voice, checked_spoken, sounded_by, unspeakable};
 use super::{Refused, Served, body_of, page, page_size, query_of};
+use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::script::sentences::sentences_of;
 use crate::script::spoken;
@@ -43,17 +44,22 @@ pub(super) async fn create_spoken_conversion(
   let asked = body_of(read)?;
   let named = named_language(asked.language.as_deref())?;
   let script = script_of(&asked.text, named, None);
-  let language = named.or_else(|| Language::of_line(&script)).unwrap_or(Language::Ko);
+  let noises = Noises::of(asked.laughs.as_deref(), asked.cries.as_deref());
+  let language = named
+    .or_else(|| Language::of_line(&noises.stripped(&script).line))
+    .unwrap_or(Language::Ko);
   if let Some(name) = &asked.voice_name {
     sounded_by(&served.context, &asked_voice(&served, name, None).await?, language)?;
   }
 
-  let conversion = crate::speech::spoken::converted(&served.context, language, &script).await?;
+  let conversion = crate::speech::spoken::converted(&served.context, language, &script, &noises).await?;
   let (said, found) =
     match (crate::speech::spoken::mechanical(&conversion, language), asked.spoken.as_deref()) {
-      (Ok(made), Some(given)) => (checked_spoken(&script, Some(&conversion), given, language)?, made.found),
-      (Err(Unspeakable::SpokenNeeded(_)), Some(given)) => {
-        (checked_spoken(&script, Some(&conversion), given, language)?, None)
+      (Ok(made), Some(given)) => {
+        (checked_spoken(&script, Some(&conversion), given, language, &noises)?, made.found)
+      }
+      (Err(Unspeakable::SpokenNeeded(_) | Unspeakable::NothingSaid), Some(given)) => {
+        (checked_spoken(&script, Some(&conversion), given, language, &noises)?, None)
       }
       (Ok(made), None) => (made.words, made.found),
       (Err(why), _) => return Err(unspeakable(why)),

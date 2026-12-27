@@ -16,6 +16,7 @@ use crate::context::Context;
 use crate::events::SYNTHESIS_CREATED;
 use crate::policy::POLICY;
 use crate::script::convert::Converted;
+use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::script::unconverted;
 use crate::speech::alerts::Placed;
@@ -45,13 +46,20 @@ pub(super) async fn create_synthesis(
 
   let row = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
-  let language = line_language(asked.language.as_deref(), &asked.text, &row)?;
+  let noises = Noises::of(asked.laughs.as_deref(), asked.cries.as_deref());
+  let language = line_language(asked.language.as_deref(), &noises.stripped(&asked.text).line, &row)?;
 
   sounded_by(&served.context, &row, language)?;
 
-  let words =
-    words_of(&served.context, asked.text, asked.spoken.as_deref(), language, asked.asked_by.clone())
-      .await?;
+  let words = words_of(
+    &served.context,
+    asked.text,
+    asked.spoken.as_deref(),
+    language,
+    asked.asked_by.clone(),
+    noises,
+  )
+  .await?;
 
   match take_in(&served, row, words, asked.emotion, key).await? {
     Took::New(synthesis) => {
@@ -246,7 +254,7 @@ pub(super) fn sounded_by(
   ))
 }
 
-// The spoken words a caller gave, held before anything is taken in to the same check the converted words stand to,
+// The spoken words a caller gave, their laughter and crying taken out as the written words' are, held before anything is taken in to the same check the converted words stand to,
 // against the line as the mechanical conversion gave it (docs/boundary-api.md, 「The spoken words」): no caller speaks
 // a word the owner's row or the figure rules settle otherwise than they settle it. Never mended: refused naming the
 // first word that failed, and naming the caller's own word wherever its own written words are what failed.
@@ -255,7 +263,17 @@ pub(super) fn checked_spoken(
   conversion: Option<&Converted>,
   given: &str,
   language: Language,
+  noises: &Noises,
 ) -> Result<String, Refused> {
+  let said = noises.stripped(given);
+
+  if said.silent() {
+    return Err(unspeakable(crate::speech::spoken::Unspeakable::NothingSaid));
+  }
+
+  let given = said.line.as_str();
+  let written = noises.stripped(written).line;
+  let written = written.as_str();
   let basis = conversion.map_or(written, |held| held.line.as_str());
   let failed = match unconverted::found(basis, given, language).map_err(Refused::failed)? {
     None => return Ok(given.trim().to_owned()),
@@ -279,15 +297,21 @@ pub(super) async fn words_of(
   given: Option<&str>,
   language: Language,
   asked_by: Option<String>,
+  noises: Noises,
 ) -> Result<Words, Refused> {
-  let conversion = match crate::speech::spoken::converted(context, language, &text).await {
+  // Settled with no name table, so a line of which nothing is said is never taken in.
+  if given.is_none() && noises.stripped(&text).silent() {
+    return Err(unspeakable(crate::speech::spoken::Unspeakable::NothingSaid));
+  }
+
+  let conversion = match crate::speech::spoken::converted(context, language, &text, &noises).await {
     Ok(made) => Some(made),
     Err(crate::speech::spoken::NotConverted::Table(_)) => None,
     Err(crate::speech::spoken::NotConverted::Unfilled(why)) => return Err(Refused::failed(why)),
   };
   let (spoken, found, from) = match (given, &conversion) {
     (Some(given), _) => (
-      Some(checked_spoken(&text, conversion.as_ref(), given, language)?),
+      Some(checked_spoken(&text, conversion.as_ref(), given, language, &noises)?),
       None,
       Some(SpokenFrom::Caller),
     ),
@@ -309,6 +333,7 @@ pub(super) async fn words_of(
     from,
     by: None,
     alerts: vec![],
+    noises,
   })
 }
 
@@ -317,6 +342,11 @@ pub(super) fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
   use crate::speech::spoken::{MOST_SPOKEN, Unspeakable};
 
   match why {
+    Unspeakable::NothingSaid => Refused::new(
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "nothing-said",
+      "the line holds only laughter or crying, which is not said",
+    ),
     Unspeakable::TooLong => Refused::new(
       StatusCode::UNPROCESSABLE_ENTITY,
       "spoken-too-long",
@@ -343,6 +373,7 @@ pub(super) struct Words {
   pub(super) from: Option<SpokenFrom>,
   pub(super) by: Option<ByService>,
   pub(super) alerts: Vec<Placed>,
+  pub(super) noises: Noises,
 }
 
 // What the conversion gave for a line, as its row keeps it (`docs/store.md`, `voice_syntheses`), and what the check

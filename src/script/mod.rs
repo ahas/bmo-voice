@@ -5,6 +5,7 @@
 pub mod convert;
 pub mod dropped;
 pub mod figures;
+pub mod laughter;
 pub mod numbers;
 pub mod reading;
 pub mod sentences;

@@ -5,6 +5,7 @@
 //! matching of a spelling itself is `tests/script_figures.rs`; nothing here looks at it again.
 
 use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
+use bmo_voice::script::laughter::Noises;
 use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::spoken::{CODE_CLOSE, CODE_OPEN};
 use bmo_voice::script::unconverted::found;
@@ -43,6 +44,7 @@ fn name_of(change: &Change) -> &'static str {
     Rule::Particle => "particle",
     Rule::Figure => "figure",
     Rule::Letters => "letters",
+    Rule::Laughter => "laughter",
   }
 }
 
@@ -61,8 +63,8 @@ fn reason_name(left: &Left) -> &'static str {
 fn a_row_is_put_in_where_it_says_the_whole_word() {
   let names = [row("OpenAI", "오픈아이", "")];
 
-  let conversion =
-    convert::convert("OpenAI 모델을 봤어요", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("OpenAI 모델을 봤어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "오픈아이 모델을 봤어요");
   assert_eq!(changed(&conversion), vec!["OpenAI→오픈아이:name"]);
@@ -77,8 +79,8 @@ fn a_row_is_read_whatever_case_the_line_spells_its_spelling_in() {
     row("S2-Pro", "에스투프로", ""),
   ];
 
-  let conversion =
-    convert::convert("openai의 GPT-4와 s2-pro", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("openai의 GPT-4와 s2-pro", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "오픈아이의 지피티포와 에스투프로");
   assert_eq!(
@@ -93,8 +95,8 @@ fn a_row_is_read_whatever_case_the_line_spells_its_spelling_in() {
 fn a_word_only_partly_said_is_left_whole_and_never_half_written() {
   let names = [row("bmo", "비모에옴", "")];
 
-  let conversion =
-    convert::convert("bmo-voice를 켰어요", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("bmo-voice를 켰어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     conversion.line, "bmo-voice를 켰어요",
@@ -112,7 +114,8 @@ fn a_word_only_partly_said_is_left_whole_and_never_half_written() {
 fn the_particle_after_a_name_follows_the_reading_put_in() {
   let names = [row("GPT-4", "지피티사", ""), row("S2-Pro", "에스투프로", "")];
 
-  let open = convert::convert("GPT-4을 씁니다", Language::Ko, &names).expect("the figure templates fill");
+  let open = convert::convert("GPT-4을 씁니다", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(open.line, "지피티사를 씁니다", "an open reading takes the open form");
   assert_eq!(
@@ -121,8 +124,8 @@ fn the_particle_after_a_name_follows_the_reading_put_in() {
     "the particle is a change of its own, told by its own rule"
   );
 
-  let liquid =
-    convert::convert("S2-Pro으로 갑니다", Language::Ko, &names).expect("the figure templates fill");
+  let liquid = convert::convert("S2-Pro으로 갑니다", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     liquid.line, "에스투프로로 갑니다",
@@ -130,8 +133,9 @@ fn the_particle_after_a_name_follows_the_reading_put_in() {
   );
   assert_eq!(changed(&liquid), vec!["S2-Pro→에스투프로:name", "으로→로:particle"]);
 
-  let already = convert::convert("AI을 불렀어요", Language::Ko, &[row("AI", "인공지능", "")])
-    .expect("the figure templates fill");
+  let already =
+    convert::convert("AI을 불렀어요", Language::Ko, &[row("AI", "인공지능", "")], &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(already.line, "인공지능을 불렀어요");
   assert_eq!(
@@ -148,8 +152,8 @@ fn a_reading_is_put_in_as_the_row_writes_it_spaces_and_all() {
     row("Microsoft Research", "마이크로소프트 리서치", ""),
   ];
 
-  let spaced =
-    convert::convert("WWW2027에서 만났어요", Language::Ko, &names).expect("the figure templates fill");
+  let spaced = convert::convert("WWW2027에서 만났어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(spaced.line, "더블류 더블류 이천이십칠에서 만났어요");
   assert_eq!(
@@ -158,7 +162,7 @@ fn a_reading_is_put_in_as_the_row_writes_it_spaces_and_all() {
     "a reading of two runs is no reason to leave the word"
   );
 
-  let across = convert::convert("Microsoft Research에서 왔어요", Language::Ko, &names)
+  let across = convert::convert("Microsoft Research에서 왔어요", Language::Ko, &names, &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(across.line, "마이크로소프트 리서치에서 왔어요");
@@ -170,8 +174,8 @@ fn a_reading_is_put_in_as_the_row_writes_it_spaces_and_all() {
 fn a_row_that_says_nothing_in_the_lines_language_leaves_the_word() {
   let names = [row("NYU", "", "N Y U")];
 
-  let korean =
-    convert::convert("NYU에서 만났어요", Language::Ko, &names).expect("the figure templates fill");
+  let korean = convert::convert("NYU에서 만났어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(korean.line, "NYU에서 만났어요");
   assert_eq!(
@@ -180,7 +184,8 @@ fn a_row_that_says_nothing_in_the_lines_language_leaves_the_word() {
     "a row keyed to a spelling the table gives no Korean reading for is no reading to put in"
   );
 
-  let english = convert::convert("NYU said so", Language::En, &names).expect("the figure templates fill");
+  let english = convert::convert("NYU said so", Language::En, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(english.line, "N Y U said so", "the same row says it in the language it does hold");
   assert_eq!(
@@ -194,8 +199,8 @@ fn a_row_that_says_nothing_in_the_lines_language_leaves_the_word() {
 fn two_rows_agreeing_different_readings_leave_the_word_unread() {
   let names = [row("Ais", "아이에스", ""), row("AIS", "에이아이에스", "")];
 
-  let conversion =
-    convert::convert("Ais를 불렀어요", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("Ais를 불렀어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     conversion.line, "Ais를 불렀어요",
@@ -208,8 +213,8 @@ fn two_rows_agreeing_different_readings_leave_the_word_unread() {
 fn a_reading_the_check_refuses_is_not_put_in() {
   let names = [row("ahas", "ahas 에이치", "")];
 
-  let conversion =
-    convert::convert("ahas를 불렀어요", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("ahas를 불렀어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "ahas를 불렀어요");
   assert_eq!(
@@ -223,14 +228,20 @@ fn a_reading_the_check_refuses_is_not_put_in() {
 fn a_word_of_an_address_a_path_or_code_is_left_whole() {
   let names = [row("example", "예제", "")];
 
-  let address = convert::convert("https://example.com에서 열었다", Language::Ko, &names)
-    .expect("the figure templates fill");
+  let address =
+    convert::convert("https://example.com에서 열었다", Language::Ko, &names, &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(address.line, "https://example.com에서 열었다");
   assert_eq!(left(&address), vec!["https://example.com에서:mark"]);
 
-  let code = convert::convert(&format!("{CODE_OPEN}bmo{CODE_CLOSE}를 켰어요"), Language::Ko, &names)
-    .expect("the figure templates fill");
+  let code = convert::convert(
+    &format!("{CODE_OPEN}bmo{CODE_CLOSE}를 켰어요"),
+    Language::Ko,
+    &names,
+    &Noises::default(),
+  )
+  .expect("the figure templates fill");
 
   assert_eq!(code.line, format!("{CODE_OPEN}bmo{CODE_CLOSE}를 켰어요"));
   assert_eq!(
@@ -244,8 +255,9 @@ fn a_word_of_an_address_a_path_or_code_is_left_whole() {
 fn a_word_nothing_says_is_left_and_named_once() {
   let names = [row("OpenAI", "오픈아이", "")];
 
-  let conversion = convert::convert("HY-MT3와 Vl을 OpenAI가 올렸다", Language::Ko, &names)
-    .expect("the figure templates fill");
+  let conversion =
+    convert::convert("HY-MT3와 Vl을 OpenAI가 올렸다", Language::Ko, &names, &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "HY-MT3와 Vl을 오픈아이가 올렸다");
   assert_eq!(
@@ -268,6 +280,7 @@ fn a_line_with_nothing_to_say_needs_nothing() {
     "오늘 아침 브리핑입니다. 시장은 어제보다 조금 안정을 되찾았습니다.",
     Language::Ko,
     &names,
+    &Noises::default(),
   )
   .expect("the figure templates fill");
 
@@ -280,8 +293,8 @@ fn a_line_with_nothing_to_say_needs_nothing() {
 fn the_readings_the_table_seeds_are_put_in_by_the_table_rule() {
   let names = voices::seeds();
 
-  let conversion =
-    convert::convert("11월 5일에 만났어요", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("11월 5일에 만났어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "십일월 오일에 만났어요");
   assert_eq!(
@@ -294,8 +307,9 @@ fn the_readings_the_table_seeds_are_put_in_by_the_table_rule() {
 
 #[test]
 fn a_figure_with_its_unit_is_said_in_one_breath() {
-  let conversion = convert::convert("61%가 올랐고 6개를 쌓았습니다.", Language::Ko, &[])
-    .expect("the figure templates fill");
+  let conversion =
+    convert::convert("61%가 올랐고 6개를 쌓았습니다.", Language::Ko, &[], &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "육십일퍼센트가 올랐고 여섯개를 쌓았습니다.");
   assert_eq!(
@@ -305,14 +319,16 @@ fn a_figure_with_its_unit_is_said_in_one_breath() {
   );
   assert_eq!(left(&conversion), Vec::<String>::new());
 
-  let won = convert::convert("5000원을 냈어요", Language::Ko, &[]).expect("the figure templates fill");
+  let won = convert::convert("5000원을 냈어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(won.line, "오천원을 냈어요", "a long round number is short enough for one run");
 }
 
 #[test]
 fn a_long_number_is_broken_after_its_hundreds_once() {
-  let item = convert::convert("#4429를 열었어요", Language::Ko, &[]).expect("the figure templates fill");
+  let item = convert::convert("#4429를 열었어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     item.line, "사천사백 이십구번을 열었어요",
@@ -320,48 +336,53 @@ fn a_long_number_is_broken_after_its_hundreds_once() {
   );
   assert_eq!(changed(&item), vec!["#4429를→사천사백 이십구번을:figure"]);
 
-  let written =
-    convert::convert("4429번을 열었어요", Language::Ko, &[]).expect("the figure templates fill");
+  let written = convert::convert("4429번을 열었어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     written.line, "사천사백 이십구번을 열었어요",
     "a counter the line already writes is not said twice"
   );
 
-  let plain = convert::convert("4429가 남았어요", Language::Ko, &[]).expect("the figure templates fill");
+  let plain = convert::convert("4429가 남았어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(plain.line, "사천사백 이십구가 남았어요");
 }
 
 #[test]
 fn a_decimal_and_a_version_are_one_run_with_the_point_tensed() {
-  let decimal = convert::convert("99.5초 걸렸어요", Language::Ko, &[]).expect("the figure templates fill");
+  let decimal = convert::convert("99.5초 걸렸어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     decimal.line, "구십구쩌모초 걸렸어요",
     "the point is tensed and its final consonant carried onto the figure after it"
   );
 
-  let version = convert::convert("0.5.5가 나왔어요", Language::Ko, &[]).expect("the figure templates fill");
+  let version = convert::convert("0.5.5가 나왔어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(version.line, "영쩌모쩌모가 나왔어요", "the parts of a version are one run");
 }
 
 #[test]
 fn the_parts_of_a_date_and_of_a_time_are_each_a_run() {
-  let date =
-    convert::convert("2026-12-03에 만났어요", Language::Ko, &[]).expect("the figure templates fill");
+  let date = convert::convert("2026-12-03에 만났어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(date.line, "이천이십육년 십이월 삼일에 만났어요");
 
-  let clock = convert::convert("03:47에 알렸어요", Language::Ko, &[]).expect("the figure templates fill");
+  let clock = convert::convert("03:47에 알렸어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(clock.line, "세시 사십칠분에 알렸어요", "each part carries its own counter");
 }
 
 #[test]
 fn an_identifier_is_said_by_its_first_four_characters() {
-  let hash = convert::convert("f1ddc8b를 올렸어요", Language::Ko, &[]).expect("the figure templates fill");
+  let hash = convert::convert("f1ddc8b를 올렸어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     hash.line, "에프일디디를 올렸어요",
@@ -369,7 +390,8 @@ fn an_identifier_is_said_by_its_first_four_characters() {
   );
   assert_eq!(changed(&hash), vec!["f1ddc8b를→에프일디디를:figure"]);
 
-  let digest = convert::convert("7cb61f8가 그 커밋", Language::Ko, &[]).expect("the figure templates fill");
+  let digest = convert::convert("7cb61f8가 그 커밋", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(
     digest.line, "칠시비육이 그 커밋",
@@ -379,7 +401,8 @@ fn an_identifier_is_said_by_its_first_four_characters() {
 
 #[test]
 fn a_figure_with_several_readings_right_is_left() {
-  let conversion = convert::convert("42를 불렀어요", Language::Ko, &[]).expect("the figure templates fill");
+  let conversion = convert::convert("42를 불렀어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "42를 불렀어요");
   assert_eq!(
@@ -389,7 +412,8 @@ fn a_figure_with_several_readings_right_is_left() {
   );
   assert_eq!(changed(&conversion), Vec::<String>::new());
 
-  let beside = convert::convert("Qwen 3이 나왔어요", Language::Ko, &[]).expect("the figure templates fill");
+  let beside = convert::convert("Qwen 3이 나왔어요", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(beside.line, "Qwen 3이 나왔어요");
   assert_eq!(
@@ -401,8 +425,9 @@ fn a_figure_with_several_readings_right_is_left() {
 
 #[test]
 fn a_word_holding_a_mark_the_rules_do_not_say_is_left_whole() {
-  let conversion = convert::convert("1.1.0-0.nightly.20261202이 그 빌드", Language::Ko, &[])
-    .expect("the figure templates fill");
+  let conversion =
+    convert::convert("1.1.0-0.nightly.20261202이 그 빌드", Language::Ko, &[], &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(
     conversion.line, "1.1.0-0.nightly.20261202이 그 빌드",
@@ -426,7 +451,8 @@ fn the_words_the_rules_write_stand_to_the_check_of_spoken_words() {
     "3.5%를 12시에 냈어요",
     "Job#5650으로 넘겼어요",
   ] {
-    let conversion = convert::convert(written, Language::Ko, &[]).expect("the figure templates fill");
+    let conversion =
+      convert::convert(written, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
 
     assert!(
       conversion.left.is_empty(),
@@ -444,8 +470,13 @@ fn the_words_the_rules_write_stand_to_the_check_of_spoken_words() {
 
 #[test]
 fn an_english_line_leaves_its_figures_to_the_review() {
-  let conversion = convert::convert("The build 4429 took 61% longer, see docs/layout.", Language::En, &[])
-    .expect("the figure templates fill");
+  let conversion = convert::convert(
+    "The build 4429 took 61% longer, see docs/layout.",
+    Language::En,
+    &[],
+    &Noises::default(),
+  )
+  .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "The build 4429 took 61% longer, see docs/layout.");
   assert_eq!(
@@ -460,8 +491,8 @@ fn an_english_line_leaves_its_figures_to_the_review() {
 fn a_spelling_inside_a_longer_word_is_no_name() {
   let names = [row("OpenAI", "오픈아이", "")];
 
-  let conversion =
-    convert::convert("OpenAIModel을 불렀어요", Language::Ko, &names).expect("the figure templates fill");
+  let conversion = convert::convert("OpenAIModel을 불렀어요", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "OpenAIModel을 불렀어요");
   assert_eq!(left(&conversion), vec!["OpenAIModel을:no-rule"]);
@@ -469,15 +500,15 @@ fn a_spelling_inside_a_longer_word_is_no_name() {
 
 #[test]
 fn a_capital_letter_abbreviation_the_table_has_no_row_for_is_said_by_the_names_of_its_letters() {
-  let conversion =
-    convert::convert("PR 올렸어", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+  let conversion = convert::convert("PR 올렸어", Language::Ko, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "피알 올렸어");
   assert_eq!(changed(&conversion), vec!["PR→피알:letters"]);
   assert_eq!(left(&conversion), Vec::<String>::new());
 
-  let conversion =
-    convert::convert("API를 쓰고 CI가 돌아요.", Language::Ko, &[]).expect("the figure templates fill");
+  let conversion = convert::convert("API를 쓰고 CI가 돌아요.", Language::Ko, &[], &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "에이피아이를 쓰고 시아이가 돌아요.");
   assert_eq!(changed(&conversion), vec!["API→에이피아이:letters", "CI→시아이:letters"]);
@@ -485,13 +516,15 @@ fn a_capital_letter_abbreviation_the_table_has_no_row_for_is_said_by_the_names_o
 
 #[test]
 fn the_platforms_own_name_is_the_tables_reading_and_never_its_letters() {
-  let conversion =
-    convert::convert("BMO가 말해요", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+  let conversion = convert::convert("BMO가 말해요", Language::Ko, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "비모가 말해요");
   assert_eq!(changed(&conversion), vec!["BMO→비모:name"]);
 
-  let conversion = convert::convert("ahas에게 보냈어요", Language::Ko, &voices::seeds()).expect("fills");
+  let conversion =
+    convert::convert("ahas에게 보냈어요", Language::Ko, &voices::seeds(), &Noises::default())
+      .expect("fills");
 
   assert_eq!(conversion.line, "하스에게 보냈어요");
 }
@@ -500,21 +533,22 @@ fn the_platforms_own_name_is_the_tables_reading_and_never_its_letters() {
 fn only_a_word_of_capital_letters_alone_is_said_by_its_letters() {
   for line in ["Qwen 모델", "A 항목", "PR2 열기", "CI/CD 켜기", "iOS 앱", "PRs 열기", "PR리뷰 열기"]
   {
-    let conversion = convert::convert(line, Language::Ko, &[]).expect("the figure templates fill");
+    let conversion =
+      convert::convert(line, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
 
     assert_eq!(conversion.line, line, "{line} stands as written");
     assert!(conversion.changed.iter().all(|change| change.rule != Rule::Letters), "{line}");
   }
 
-  let english = convert::convert("open the PR now", Language::En, &[]).expect("fills");
+  let english = convert::convert("open the PR now", Language::En, &[], &Noises::default()).expect("fills");
 
   assert_eq!(english.line, "open the PR now", "an English line's abbreviations are English's to say");
 }
 
 /// Converts a Korean line against the seeded table and expects every word of it said.
 fn said_whole(written: &str, expected: &str) {
-  let conversion =
-    convert::convert(written, Language::Ko, &voices::seeds()).expect("the figure templates fill");
+  let conversion = convert::convert(written, Language::Ko, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, expected, "{written}");
   assert_eq!(left(&conversion), Vec::<String>::new(), "{written}");
@@ -544,8 +578,8 @@ fn an_item_number_is_read_spaced_bracketed_listed_and_after_an_abbreviation() {
 
 #[test]
 fn an_item_number_is_read_apart_from_a_name_nothing_says() {
-  let conversion =
-    convert::convert("Qwen#3은", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+  let conversion = convert::convert("Qwen#3은", Language::Ko, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "Qwen 삼번은");
   assert_eq!(left(&conversion), vec!["Qwen:no-rule"]);
@@ -555,8 +589,8 @@ fn an_item_number_is_read_apart_from_a_name_nothing_says() {
 fn a_name_with_no_item_number_and_a_path_are_read_as_before() {
   said_whole("Job 시작", "잡 시작");
 
-  let path =
-    convert::convert("docs/a#12", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+  let path = convert::convert("docs/a#12", Language::Ko, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(path.line, "docs/a#12");
   assert_eq!(left(&path), vec!["docs/a#12:mark"]);
@@ -564,8 +598,8 @@ fn a_name_with_no_item_number_and_a_path_are_read_as_before() {
 
 /// Converts an English line against the seeded table and expects every word of it said and held by the check.
 fn said_in_english(written: &str, expected: &str) {
-  let conversion =
-    convert::convert(written, Language::En, &voices::seeds()).expect("the figure templates fill");
+  let conversion = convert::convert(written, Language::En, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, expected, "{written}");
   assert_eq!(left(&conversion), Vec::<String>::new(), "{written}");
@@ -587,9 +621,26 @@ fn an_english_line_says_an_item_number_in_english_words() {
 #[test]
 fn an_english_line_leaves_whole_an_item_number_with_a_korean_particle() {
   let written = "Check Job#5650을 before the next release today.";
-  let conversion =
-    convert::convert(written, Language::En, &voices::seeds()).expect("the figure templates fill");
+  let conversion = convert::convert(written, Language::En, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
 
   assert_eq!(conversion.line, written);
   assert_eq!(left(&conversion), vec!["#5650을:mark"]);
+}
+
+#[test]
+fn written_laughter_is_a_change_that_says_nothing_in_a_language_with_rules_and_without() {
+  let names = [row("OpenAI", "오픈아이", "")];
+  let korean = convert::convert("OpenAI ㅎㅎ OpenAI", Language::Ko, &names, &Noises::default())
+    .expect("the figure templates fill");
+
+  assert_eq!(korean.line, "오픈아이 오픈아이");
+  assert_eq!(changed(&korean), vec!["OpenAI→오픈아이:name", "ㅎㅎ→:laughter", "OpenAI→오픈아이:name"]);
+
+  let german = Language::parse("de").expect("a language");
+  let other = convert::convert("Gut hahaha.", german, &[], &Noises::default()).expect("no template");
+
+  assert_eq!(other.line, "Gut.");
+  assert_eq!(changed(&other), vec!["hahaha→:laughter"]);
+  assert_eq!(left(&other), Vec::<String>::new());
 }

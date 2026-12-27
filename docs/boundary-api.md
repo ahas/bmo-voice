@@ -186,7 +186,7 @@ account's, everyone's among them, is 404 `not-found`.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /syntheses` | `voiceName`, `text`, `spoken?`, `language?`, `emotion?`, `style?`, `seed?`, `key?`, `askedBy?` | 201, the synthesis; 200, the one its `key` already names |
+| `POST /syntheses` | `voiceName`, `text`, `spoken?`, `laughs?`, `cries?`, `language?`, `emotion?`, `style?`, `seed?`, `key?`, `askedBy?` | 201, the synthesis; 200, the one its `key` already names |
 | `GET /syntheses/{synthesisId}` | | one synthesis |
 | `GET /syntheses/{synthesisId}/sound` | | the sound, OGG/Opus, with `Range` once the synthesis is done; while it is being made, the whole sound from its start, on as it grows (「Hearing a line while it is made」) |
 
@@ -414,6 +414,11 @@ any other way.
   conversion put in its place. The conversion's own words are the one line the check refuses nothing in: what it finds
   there is kept with the line's record and the line is spoken as it stands.
 
+- **Written laughter and crying are not spoken words.** A line's request may name them in `laughs` and `cries`, lists
+  of words as `text` writes them; they are taken out of the converted words and of a caller's `spoken` before its check
+  (`docs/voice-plan.md`, 「Written laughter and crying」). `text` keeps them. A line of which nothing is left to say is
+  refused 422 `nothing-said`.
+
 ### A language with no reading rules
 
 - **One way for every such language,** with no table or rule of its own: the caller that speaks the language writes the
@@ -466,7 +471,7 @@ any other way.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
+| `POST /briefings` | `voiceName`, `text`, `spoken?`, `laughs?`, `cries?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
 | `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `after`, `limit` | a page of briefings, newest first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
@@ -744,7 +749,7 @@ a written line as it is made.
   the talk waits for one; a talk that names a service asks none.
 - **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
   The words are made as below, in `language`, else the one they are written in, else that of the voice
-  `voiceName` names where one is given; where none of these says it, the script is handed on unconverted. An
+  `voiceName` names where one is given; where none of these says it, the script is handed on unconverted but for its laughter and crying. An
   unknown `voiceName` is 404 `not-found`.
 - **A speech stream that names no service** needs `voiceName`, else it is 400 `bad-request`. It says `text` in the
   voice of the table `voiceName` names, by the speech API its `voice.toml`
@@ -754,6 +759,8 @@ a written line as it is made.
   `unspoken-language`. Its first sound is waited for on the line clock, 503 `reader-away` past it (「The clocks」).
   Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
   caller that goes away closes the call of the speech API.
+- **A speech stream of laughter or crying alone** (`docs/voice-plan.md`, 「Written laughter and crying」), of a voice or
+  a service, is answered 200 with an empty `audio/pcm`; nothing is asked to say it.
 
 ## Voice prints
 
@@ -827,14 +834,14 @@ off. A `language` that is no language code is answered 400 `bad-request`.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /spoken-conversions` | `text`, `spoken?`, `language?`, `voiceName?` | 200, the conversion |
+| `POST /spoken-conversions` | `text`, `spoken?`, `language?`, `voiceName?`, `laughs?`, `cries?` | 200, the conversion |
 | `GET /voice-names` | `after`, `limit` | a page of rows, in the order of their `written` |
 | `PUT /voice-names/{written}` | `ko`, `en` | 200, the row |
 | `DELETE /voice-names/{written}` | | 204 |
 
 - **A conversion** is what a line is made into before it is spoken, as a briefing's script is made: `language`, the
   line's `converted` words, `changed` (each `written`, `said` and the `rule` that said it: `name`, `particle`,
-  `figure` or `letters`), `left` (each `written` and the `reason` it was left: `no_rule`, `partial`, `no_reading`,
+  `figure`, `letters` or `laughter`, whose `said` is empty), `left` (each `written` and the `reason` it was left: `no_rule`, `partial`, `no_reading`,
   `refused`, `several` or `mark`), `found` (the first thing the check finds in the converted words, null where it finds
   nothing) and `spoken`, the words the voice would be handed: the caller's own `spoken` held to the check as a
   synthesis's is, else the converted words. It speaks nothing, takes no card and keeps nothing. In a language with no
@@ -967,6 +974,7 @@ its `GET /v1/voices` through its node's shell with no card.
 | `unreadable-source` | 422 | an encoding's wav is not a file the engine can read |
 | `unconverted-run` | 422 | the spoken words given hold nothing, or hold what the check finds; the sentence names the first word that failed, every part in a language with no reading rules |
 | `spoken-needed` | 422 | a line in a language with no reading rules came without `spoken` and holds what must be written out; the sentence names each part |
+| `nothing-said` | 422 | the line holds only laughter or crying, which is not said |
 | `unspoken-language` | 422 | no engine of the voice can sound the line's language |
 | `refused-reading` | 422 | a reading set for a name holds a letter or a script its language does not, or none at all |
 | `spoken-too-long` | 422 | the converted words run past 30,000 characters |

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
@@ -20,6 +20,8 @@ use sqlx::{Connection, Executor};
 use tower::ServiceExt;
 
 use super::scratch::{Scratch, address_of};
+use super::speech_api::{body_of, posted, speech_server};
+use super::speech_road::{NAMED, voice};
 
 pub(crate) const TOKEN: &str = "a-test-token";
 const ROOM: i64 = -500;
@@ -485,8 +487,8 @@ async fn a_line_is_taken_in_within_its_bounds_and_refused_past_them() {
   let scratch = Scratch::new().await;
   let engine = engine(&scratch).await;
   let words = |count: usize| "가".repeat(count);
-  let synthesis = |text: String, spoken: String| json!({ "voiceName": "voice-b", "text": text, "spoken": spoken, "language": "ko" });
-  let briefing = |text: String, spoken: String| json!({ "voiceName": "voice-a", "text": text, "spoken": spoken, "language": "ko", "chatId": ROOM, "kind": "summary" });
+  let synthesis = |text: String, spoken: String| json!({ "voiceName": "voice-b", "text": text, "spoken": spoken, "language": "ko", "laughs": [] });
+  let briefing = |text: String, spoken: String| json!({ "voiceName": "voice-a", "text": text, "spoken": spoken, "language": "ko", "chatId": ROOM, "kind": "summary", "laughs": [] });
 
   // At the bounds, a synthesis and a briefing are taken in.
   let (status, taken) =
@@ -919,4 +921,76 @@ async fn a_line_taken_up_with_no_language_or_an_unknown_one_fails_naming_it() {
     assert_eq!(row.state, bmo_voice::wire::SynthesisState::Failed, "synthesis {id}");
     assert!(row.failure.as_deref().is_some_and(|why| why.contains(expected)), "{:?}", row.failure);
   }
+}
+
+#[tokio::test]
+async fn written_laughter_is_shown_and_never_handed_to_the_voice() {
+  let scratch = Scratch::new().await;
+  let server = Arc::default();
+  let at = speech_server(Arc::clone(&server)).await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+
+  voice(&served.context, "talker", &super::speech_road::declaration(at, NAMED)).await;
+
+  let engine = router(served);
+  let briefing = |text: &str| json!({ "voiceName": "talker", "text": text, "language": "ko", "chatId": ROOM, "kind": "summary" });
+  let mut named = briefing("다 됐어요 hehe ㅎㅎㅎ");
+  named["laughs"] = json!(["hehe", "ㅎㅎㅎ"]);
+  let (status, taken) = call(&engine, "POST", "/briefings", Some(named)).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{taken}");
+  assert_eq!(taken["text"], "다 됐어요 hehe ㅎㅎㅎ");
+
+  ended(&engine, taken["id"].as_i64().expect("an id")).await;
+  assert_eq!(server.asked.lock().unwrap().last().expect("asked").1["input"], "다 됐어요");
+
+  // The caller's own words say the line without it, and keep their check.
+  let mut given = briefing("다 됐어요 ㅎㅎ");
+  given["spoken"] = json!("다 됐어요");
+
+  let (status, converted) = call(
+    &engine,
+    "POST",
+    "/spoken-conversions",
+    Some(json!({ "text": "다 됐어요 ㅎㅎ", "spoken": "다 됐어요 ㅎㅎ" })),
+  )
+  .await;
+
+  assert_eq!((status, &converted["spoken"]), (StatusCode::OK, &json!("다 됐어요")), "{converted}");
+
+  let (status, taken) = call(&engine, "POST", "/briefings", Some(given)).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{taken}");
+
+  ended(&engine, taken["id"].as_i64().expect("an id")).await;
+
+  let asked = server.asked.lock().unwrap().len();
+
+  assert_eq!(server.asked.lock().unwrap().last().expect("asked").1["input"], "다 됐어요");
+
+  for road in ["/briefings", "/syntheses", "/spoken-conversions"] {
+    let mut body = briefing("ㅎㅎㅎ");
+
+    if road != "/briefings" {
+      let fields = body.as_object_mut().expect("an object");
+      fields.remove("chatId");
+      fields.remove("kind");
+    }
+
+    let (status, refused) = call(&engine, "POST", road, Some(body)).await;
+
+    assert_eq!(
+      (status, refused["code"].as_str()),
+      (StatusCode::UNPROCESSABLE_ENTITY, Some("nothing-said")),
+      "{road}: {refused}"
+    );
+  }
+
+  let stream = json!({ "voiceName": "talker", "text": "ㅎㅎㅎ" }).to_string().into_bytes();
+  let answer = posted(&engine, "/speech-streams", "application/json", stream).await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+  assert_eq!(answer.headers()[header::CONTENT_TYPE], "audio/pcm");
+  assert!(body_of(answer).await.is_empty());
+  assert_eq!(server.asked.lock().unwrap().len(), asked, "no line of laughter alone reaches the voice");
 }

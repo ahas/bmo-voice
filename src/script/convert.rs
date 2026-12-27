@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::figures::{Settled, is_figure_mark, said_word, spelled_out};
+use super::laughter::{Noises, Removed};
 use super::numbers::said_in_english;
 use super::reading::{Found, Language, VoiceName, attached_number, item_name, places};
 use super::spoken::{fitted_particle, standing_particle};
@@ -31,6 +32,8 @@ pub enum Rule {
   /// A capital-letter abbreviation the table has no row for, said by the names of its letters
   /// (`docs/voice-plan.md`, 「The mechanical conversion」).
   Letters,
+  /// Written laughter or crying, which is not said (`docs/voice-plan.md`, 「Written laughter and crying」).
+  Laughter,
 }
 
 /// Why the conversion left a word as the line wrote it.
@@ -264,12 +267,30 @@ fn reason(
 
 /// A line's written words with every reading the table agrees put in where it says a whole word, the particle after
 /// each name fitted to the reading it now stands on, and every word the code cannot say whole left as the line wrote
-/// it (`docs/voice-plan.md`, 「The mechanical conversion」). A word that is left is left whole and named once: no
+/// it (`docs/voice-plan.md`, 「The mechanical conversion」). The line's laughter and crying, as `noises` tells them, are
+/// taken out first, in every language, each a change that says nothing. A word that is left is left whole and named once: no
 /// reading is ever written into part of a word, and nothing left is echoed with a part of itself. A template a
 /// figure's reading is filled into that does not fill is an error, and no line is converted.
-pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Converted, Unfilled> {
+pub fn convert(
+  line: &str,
+  language: Language,
+  names: &[VoiceName],
+  noises: &Noises,
+) -> Result<Converted, Unfilled> {
+  let stripped = noises.stripped(line);
+  let line = stripped.line.as_str();
+  let mut removed = stripped.removed.into_iter().peekable();
+  let unsaid_noise = |noise: Removed| Change {
+    written: noise.written,
+    said: String::new(),
+    rule: Rule::Laughter,
+  };
+
   if !language.has_rules() {
-    return Ok(as_written(line));
+    let mut conversion = as_written(line);
+    conversion.changed = removed.map(unsaid_noise).collect();
+
+    return Ok(conversion);
   }
 
   let agreed = readings(names, language);
@@ -287,6 +308,10 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
   for word in words(&characters, &found) {
     out.extend(characters[at..word.start].iter());
     at = word.end;
+
+    while let Some(noise) = removed.next_if(|noise| noise.at <= word.start) {
+      changed.push(unsaid_noise(noise));
+    }
 
     let written = js::text(&characters[word.start..word.end]);
     let held: Vec<&Found> = found
@@ -389,6 +414,7 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
   }
 
   out.extend(characters[at..].iter());
+  changed.extend(removed.map(unsaid_noise));
 
   Ok(Converted {
     line: out,

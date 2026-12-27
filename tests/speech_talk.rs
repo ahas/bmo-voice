@@ -161,6 +161,15 @@ async fn a_line_is_handed_to_the_service_as_spoken_words_and_its_failures_are_to
   // Where nothing says the language, the script goes on unconverted; a named one converts it.
   assert_eq!(said(&engine, None, json!({ "text": "40%", "service": id })).await.0, StatusCode::OK);
   assert_eq!(words(), "40%");
+
+  // A line of laughter alone is an empty sound, whether or not its language is told, and the service is not asked.
+  for laughter in ["hahaha", "哈哈哈"] {
+    assert_eq!(
+      said(&engine, None, json!({ "text": laughter, "service": id })).await,
+      (StatusCode::OK, Ok(vec![]))
+    );
+    assert_eq!(words(), "40%");
+  }
   assert_eq!(
     said(&engine, None, json!({ "text": "40%", "language": "ko", "service": id })).await.0,
     StatusCode::OK
