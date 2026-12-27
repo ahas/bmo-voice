@@ -119,6 +119,7 @@ pub async fn convert(settings: &Path, asked: &ConvertAsked) -> Answer {
   };
   let made = client
     .convert_spoken(&NewSpokenConversion {
+      voice_name: None,
       text: asked.text.clone(),
       spoken: asked.spoken.clone(),
       language: asked.language.clone(),
