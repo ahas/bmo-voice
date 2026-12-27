@@ -607,7 +607,7 @@ pub struct ScriptReading {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewSpokenConversion {
   /// The voice that would say the line, so a language none of its engines can sound is refused.
-  #[serde(default)]
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub voice_name: Option<String>,
   /// The written words, read into a script for the ear as a briefing's are.
   pub text: String,

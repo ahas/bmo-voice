@@ -3731,8 +3731,7 @@
               "string",
               "null"
             ],
-            "description": "The voice that would say the line, so a language none of its engines can sound is refused.",
-            "default": null
+            "description": "The voice that would say the line, so a language none of its engines can sound is refused."
           },
           "text": {
             "type": "string",
