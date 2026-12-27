@@ -14,7 +14,10 @@ Every request carries the server's bearer token:
 - `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>`: a WAV body answered as
   `{text, seconds, timings}`, the text empty where the sound holds nothing to hear; a `prefix`, taken with a
   `language` alone, is what was heard of the sound's start, which the text goes on from; `names`, taken with a
-  `language` alone, are names to listen for in a sound of up to 3 s, written only where the sound bears them;
+  `language` alone, are names to listen for in a sound of up to 3 s, written only where the sound bears them; a sound
+  of up to 3 s heard in a `language` without a `prefix` is answered empty where the model hears no words in it. The body
+  may also be JSON, `{audio, lines}`: the WAV in base64 and up to 3 lines of up to 200 characters said just before,
+  taken with a `language` alone, which a sound of up to 3 s is heard after and nothing keeps;
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
@@ -51,11 +54,13 @@ usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> -
 """
 
 import argparse
+import base64
 import copy
 import gc
 import hmac
 import io
 import json
+import math
 import os
 import re
 import select
@@ -103,8 +108,18 @@ PREFIX_HEARD_AGAIN = 5
 # without them; less for an answer of names alone, which a sound that holds no words is apt to draw.
 NAMED_SHORT = 15.0
 NAMES_ALONE_SHORT = 9.0
-# The longest sound names are listened for in: the answer made with them costs a longer one too much time.
-NAMED_SECONDS = 3
+# The most it may fall short where the answer follows the lines said before; past this it recites them.
+LINES_SHORT = 7.0
+# The least the log probability of an answer must stand above that of ending at once for a short sound to hold words.
+WORDS_AT_LEAST = 12.5
+# The longest sound that is short: only such a one is heard after lines and names, which costs a longer one too much
+# time, and may be taken to hold no words.
+SHORT_SECONDS = 3
+# The most lines a sound is heard after, and the most characters of each.
+MOST_LINES = 3
+MOST_LINE = 200
+# The tokens an answer ends on.
+END_TOKEN, TEXT_END_TOKEN = "<|im_end|>", "<|endoftext|>"
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
 PIECE_PAUSE = 0.25
@@ -448,6 +463,30 @@ def heard_sound(raw: bytes):
     return sound if rate == HEAR_RATE else soxr.resample(sound, rate, HEAR_RATE)
 
 
+def heard_body(raw: bytes) -> tuple[bytes, list[str]]:
+    """A hearing's JSON body as its WAV and the lines said before, each made one line free of the model's marks."""
+    refused = Refused(400, "bad-request", f"a JSON hearing is {{audio, lines}}: a WAV in base64 and up to {MOST_LINES} "
+                                          f"lines of up to {MOST_LINE} characters")
+
+    try:
+        body = json.loads(raw)
+
+        if not isinstance(body, dict) or set(body) != {"audio", "lines"}:
+            raise refused
+
+        sound, lines = base64.b64decode(body["audio"], validate=True), body["lines"]
+    except (ValueError, TypeError):
+        raise refused from None
+
+    if not isinstance(lines, list) or len(lines) > MOST_LINES \
+            or not all(isinstance(line, str) and len(line) <= MOST_LINE for line in lines):
+        raise refused
+
+    lines = [" ".join(line.split()).replace("<|", "<") for line in lines]
+
+    return sound, [line for line in lines if line]
+
+
 def names_heard(text: str, names: list[str]) -> list[str]:
     """The words of a text that are a listened-for name, a particle written onto it or not."""
     heads = tuple(head for name in names for head in re.findall(r"\w+", name))
@@ -491,6 +530,8 @@ class Hearer:
         self.cutter = copy.deepcopy(self.reader.tokenizer)
         # The turn that carries a sound, up to where the answer starts; the same for every sound.
         self.turn = self._turn()
+        self.end = self.reader.tokenizer.convert_tokens_to_ids(END_TOKEN)
+        self.ends = {self.end, self.reader.tokenizer.convert_tokens_to_ids(TEXT_END_TOKEN)}
         self.processor_copy = AutoModelForMultimodalLM.from_pretrained(folder, dtype=torch.float32)
         self.card_copy = AutoModelForMultimodalLM.from_pretrained(folder, dtype=torch.float16)
 
@@ -525,13 +566,13 @@ class Hearer:
                 self.card_copy.to("cpu")
                 self.on_card = False
 
-    def hear(self, sound, language: str | None, prefix: str | None = None,
-             names: list[str] | None = None) -> tuple[str, str]:
+    def hear(self, sound, language: str | None, prefix: str | None = None, names: list[str] | None = None,
+             lines: list[str] | None = None) -> tuple[str, str]:
         """The sound's words and the device they were heard on. A held card is asked to carry on first, as before a
         piece, so a resting turn is not taken for an idle one. A language given starts the answer in it, and the model
         names one itself otherwise. A prefix is what was heard of the sound's start: the answer goes on from it, and
-        the words handed back are both. Names to listen for in a short sound are given to a second answer made beside
-        the first."""
+        the words handed back are both. A short sound is answered empty where no words are heard in it, and where lines
+        said before or names to listen for are given, a second answer is made after them beside the first."""
         said = ""
         start = ""
         kept = []
@@ -541,21 +582,39 @@ class Hearer:
 
             said = f"language {resolve_language(language)}<asr_text>"
 
-        if len(sound) > NAMED_SECONDS * HEAR_RATE:
-            names = None
+        short = len(sound) <= SHORT_SECONDS * HEAR_RATE
+        names = (names or []) if short else []
+        context = [*(lines or []), *([f"Vocabulary: {', '.join(names)}."] if names else [])] if short else []
+        # Where words were heard of the sound's start, the sound holds words.
+        may_be_wordless = short and language is not None and not prefix
 
         if prefix:
             kept = self._kept(prefix)
             start = self.cutter.decode(kept)
 
-        turns = [self.turn] + ([self._turn(f"Vocabulary: {', '.join(names)}.")] if names else [])
-        # The answer with the names is made from the sound's start, so a name an earlier answer missed is not held to.
-        prompts = [turns[0] + said + start] + [turn + said for turn in turns[1:]]
+        asked = self.turn + said
+        after = self._turn("\n".join(context)) + said if context else None
 
         def heard(model) -> str:
-            answers = self._take_down(model, sound, prompts, kept)
+            if after is None:
+                (answer,), logits = self._take_down(model, sound, [asked + start])
 
-            return self._named(model, sound, self.turn + said, answers, names) if names else answers[0]
+                if may_be_wordless and self._wordless(logits, answer):
+                    return ""
+
+                return self._words([kept + answer])[0]
+
+            # The answer made after the context goes on from no prefix, so a name an earlier answer missed is not
+            # held to; the second row follows it without the context, to be weighed against the first.
+            answers, logits = self._take_down(model, sound, [asked, asked, after], Following(kept, self.ends, self.end))
+
+            if may_be_wordless and self._wordless(logits, answers[0]):
+                return ""
+
+            plain, followed = self._words(answers[:2])
+            short_by = self._likelihood(logits, 0, answers[0]) - self._likelihood(logits, 1, answers[1])
+
+            return followed if short_by <= most_short(plain, followed, names, bool(lines)) else plain
 
         if self.card.ready() and self.card.keep(0.0):
             with self.card_lock:
@@ -581,54 +640,102 @@ class Hearer:
 
         return kept
 
-    def _named(self, model, sound, asked: str, answers: list[str], names: list[str]) -> str:
-        """The answer made with the names, where it brings one in and the sound bears it, else the one made without.
-        `asked` is the prompt without them, under which both are weighed."""
-        plain, named = answers
-        already = names_heard(plain, names)
-        brought = names_heard(named, names)
+    def _wordless(self, logits, answer: list[int]) -> bool:
+        ending = float(logits[0][0].float().log_softmax(-1)[self.end])
 
-        if all(word in already for word in brought):
-            return plain
+        return self._likelihood(logits, 0, answer) - ending < WORDS_AT_LEAST
 
-        alone = len(brought) == len(re.findall(r"\w+", named))
-        short = self._likelihood(model, sound, asked, plain) - self._likelihood(model, sound, asked, named)
+    def _likelihood(self, logits, row: int, answer: list[int]) -> float:
+        """The log probability one row of a decoding gives an answer, its end included."""
+        total = 0.0
 
-        return named if short <= (NAMES_ALONE_SHORT if alone else NAMED_SHORT) else plain
+        for step, token in zip(logits, answer):
+            total += float(step[row].float().log_softmax(-1)[token])
 
-    def _likelihood(self, model, sound, asked: str, answer: str) -> float:
-        """The log probability the model gives an answer to a prompt."""
-        import torch
+            if token in self.ends:
+                break
 
-        start = self.reader(text=[asked], audio=[sound], sampling_rate=HEAR_RATE,
-                            return_tensors="pt")["input_ids"].shape[1]
-        inputs = self.reader(text=[asked + answer], audio=[sound], sampling_rate=HEAR_RATE,
-                             return_tensors="pt").to(model.device, model.dtype)
-        ids = inputs["input_ids"][0]
+        return total
 
-        with torch.inference_mode():
-            chances = model(**inputs).logits[0].float().log_softmax(-1)
-
-        return float(chances[list(range(start - 1, len(ids) - 1)), ids[start:]].sum())
-
-    def _take_down(self, model, sound, prompts: list[str], kept: list[int] | None = None) -> list[str]:
+    def _take_down(self, model, sound, prompts: list[str], following=None) -> tuple[list[list[int]], tuple | None]:
+        """The tokens answered to each prompt, and for a short sound each step's logits."""
         import torch
 
         inputs = self.reader(text=prompts, audio=[sound] * len(prompts), sampling_rate=HEAR_RATE,
                              return_tensors="pt", padding=True).to(model.device, model.dtype)
-        most = HEAR_TOKENS_BASE + HEAR_TOKENS_PER_SECOND * len(sound) // HEAR_RATE
+        width = inputs["input_ids"].shape[1]
+        options = {"max_new_tokens": HEAR_TOKENS_BASE + HEAR_TOKENS_PER_SECOND * len(sound) // HEAR_RATE}
+
+        if following is not None:
+            following.width = width
+            options["max_new_tokens"] += len(following.kept)
+            options["logits_processor"] = [following]
+
+        # A long sound's logits would take gigabytes, and nothing is weighed of one.
+        scored = len(sound) <= SHORT_SECONDS * HEAR_RATE
 
         with torch.inference_mode():
-            heard = model.generate(**inputs, max_new_tokens=most)
+            heard = model.generate(**inputs, **options, output_logits=scored, return_dict_in_generate=True)
 
-        new = heard[:, inputs["input_ids"].shape[1]:]
+        return heard.sequences[:, width:].tolist(), heard.logits if scored else None
 
-        # Decoded in one, so no space or character is lost where the answer goes on from the prefix.
-        if kept:
-            plain, *others = new.tolist()
-            new = [kept + plain, *others]
+    def _words(self, answers: list[list[int]]) -> list[str]:
+        # Each is decoded whole, so no space or character is lost where the answer goes on from a prefix.
+        return [text.strip() for text in self.reader.decode(answers, return_format="transcription_only")]
 
-        return [text.strip() for text in self.reader.decode(new, return_format="transcription_only")]
+
+class Following:
+    """What a decoding of three rows picks its tokens by: the first goes through a prefix's tokens and on by its own
+    scores, and the second takes the third's, which ends once nothing lets it be taken any more: a recital of the
+    context would otherwise go on far longer than the answer."""
+
+    def __init__(self, kept: list[int], ends: set[int], end: int) -> None:
+        self.kept = kept
+        self.ends = ends
+        self.end = end
+        self.width = 0
+        # The log probabilities so far of the first two rows' answers, and the last step's to add to them.
+        self.totals = [0.0, 0.0]
+        self.chances = None
+        self.plain_ended = False
+
+    def __call__(self, ids, scores):
+        import torch
+
+        plain, followed, after = scores
+        step = ids.shape[1] - self.width
+
+        if step:
+            first, second = int(ids[0, -1]), int(ids[1, -1])
+            self.totals[1] += float(self.chances[1][second])
+
+            if not self.plain_ended:
+                self.totals[0] += float(self.chances[0][first])
+                self.plain_ended = first in self.ends
+
+        self.chances = [plain.float().log_softmax(-1), followed.float().log_softmax(-1)]
+
+        # An answer's log probability only falls, and no answer is taken past the widest shortfall.
+        if self.plain_ended and self.totals[0] - self.totals[1] > NAMED_SHORT:
+            after = torch.full_like(after, float("-inf"))
+            after[self.end] = 0
+
+        if step < len(self.kept):
+            plain = torch.full_like(plain, float("-inf"))
+            plain[self.kept[step]] = 0
+
+        return torch.stack([plain, after, after])
+
+
+def most_short(plain: str, followed: str, names: list[str], after_lines: bool) -> float:
+    """The most the followed answer may fall short of the plain one and still be taken: less than nothing where
+    nothing it follows gives a reason to take it."""
+    brought = names_heard(followed, names)
+
+    if all(word in names_heard(plain, names) for word in brought):
+        return LINES_SHORT if after_lines else -math.inf
+
+    return NAMES_ALONE_SHORT if len(brought) == len(re.findall(r"\w+", followed)) else NAMED_SHORT
 
 
 class Job:
@@ -1251,7 +1358,7 @@ class Service:
         else:
             self.card.forbid()
 
-    def hear(self, raw: bytes, query: str) -> dict:
+    def hear(self, raw: bytes, query: str, kind: str) -> dict:
         fields = urllib.parse.parse_qs(query, keep_blank_values=True)
 
         if set(fields) - {"language", "prefix", "names"}:
@@ -1267,6 +1374,11 @@ class Service:
         if names and language is None:
             raise Refused(400, "bad-request", "a hearing with names names its language")
 
+        raw, lines = heard_body(raw) if kind == "application/json" else (raw, [])
+
+        if lines and language is None:
+            raise Refused(400, "bad-request", "a hearing with lines names its language")
+
         sound = heard_sound(raw)
         text, device, began = "", "none", time.monotonic()
 
@@ -1275,7 +1387,7 @@ class Service:
                 self.card.want()
 
             try:
-                text, device = self.hearer.hear(sound, language, prefix, names)
+                text, device = self.hearer.hear(sound, language, prefix, names, lines)
             except ValueError as why:
                 raise Refused(400, "bad-request", str(why)) from None
             except Exception as failure:
@@ -1500,7 +1612,7 @@ def handler(service: Service):
 
             if hearing:
                 try:
-                    return self.answer_json(200, service.hear(raw, url.query))
+                    return self.answer_json(200, service.hear(raw, url.query, self.headers.get_content_type()))
                 except Refused as refused:
                     return self.refuse(refused)
 

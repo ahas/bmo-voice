@@ -19,6 +19,7 @@ Run on the Python tests' own interpreter, which carries numpy, soundfile, soxr, 
 `tests/speech_server.rs` runs it.
 """
 
+import base64
 import fcntl
 import http.client
 import http.server
@@ -284,8 +285,11 @@ class InferenceSession:
 TORCH = """
 import contextlib
 
+import numpy
+
 float32, float16 = "float32", "float16"
 inference_mode = contextlib.nullcontext
+full_like, stack = numpy.full_like, numpy.stack
 
 
 class cuda:
@@ -322,6 +326,9 @@ def said(**entry):
 
 # A token no byte and no count of samples takes.
 PAD = 10**9
+# The tokens an answer ends on, which no byte and no count of samples takes either.
+ENDS = {"<|im_end|>": 256, "<|endoftext|>": 257}
+END = ENDS["<|im_end|>"]
 
 
 class Features(dict):
@@ -332,11 +339,18 @@ class Features(dict):
 class Tokenizer:
     # A token for each byte, so a text cut by tokens can be left with part of a character.
 
+    def convert_tokens_to_ids(self, token):
+        return ENDS[token]
+
     def encode(self, text, add_special_tokens):
         return list(text.encode())
 
     def decode(self, ids):
         return bytes(ids).decode(errors="replace")
+
+
+def spoken(ids):
+    return bytes(one for one in ids if one < 256).decode()
 
 
 class AutoProcessor:
@@ -360,17 +374,25 @@ class AutoProcessor:
 
     def decode(self, new, return_format):
         if os.path.exists("hearer-says"):
-            return [bytes(one for one in row if one < 256).decode() for row in new]
+            return [spoken(row) for row in new]
 
         texts = []
 
         for row in new:
             # Below 256 a token is a byte of a prefix; the one the model made is the count of the samples it heard.
-            said = bytes(one for one in row if one < 256).decode()
-            heard = next(one for one in row if one >= 256 and one != PAD)
+            said = spoken(row)
+            heard = next(one for one in row if one > max(ENDS.values()))
             texts.append(f" {said} heard {heard} samples " if said else f" heard {heard} samples ")
 
         return texts
+
+
+class Scores(np.ndarray):
+    def float(self):
+        return self
+
+    def log_softmax(self, dim):
+        return self
 
 
 class Logits:
@@ -384,9 +406,17 @@ class Logits:
         return self.chances
 
 
-class Answer:
+class Step:
     def __init__(self, chances):
-        self.logits = [Logits(chances)]
+        self.chances = chances
+
+    def __getitem__(self, row):
+        return Logits(self.chances[row])
+
+
+class Heard:
+    def __init__(self, sequences, logits):
+        self.sequences, self.logits = sequences, logits
 
 
 class AutoModelForMultimodalLM:
@@ -401,33 +431,55 @@ class AutoModelForMultimodalLM:
         said(hearer_moved=device)
         self.device = device
 
-    def __call__(self, input_ids, prompt, prompts, samples):
-        # The chances of an answer's tokens, all of its log probability on the last one.
-        with open("hearer-says") as told:
-            likelihood = json.load(told)["likelihood"][prompt.split("<asr_text>", 1)[1]]
-
-        ids = input_ids[0]
-        chances = np.zeros((len(ids), 256))
-        chances[len(ids) - 2, ids[-1]] = likelihood
-
-        return Answer(chances)
-
-    def generate(self, input_ids, prompt, prompts, samples, max_new_tokens):
+    def generate(self, input_ids, prompt, prompts, samples, max_new_tokens, output_logits, return_dict_in_generate,
+                 logits_processor=()):
         if self.device == "cuda" and os.path.exists("hearer-full"):
             raise RuntimeError("CUDA out of memory")
 
         said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompt, prompts=prompts, most=max_new_tokens)
+        says = {}
 
         if os.path.exists("hearer-says"):
             with open("hearer-says") as told:
                 says = json.load(told)
 
-            rows = [list(says["named" if "<turn Vocabulary:" in one else "plain"].encode()) for one in prompts]
-            width = max(map(len, rows))
+        # A prompt after some context is answered "named", one without "plain".
+        wanted = [list(says["named" if one.startswith("<turn ") else "plain"].encode()) if says else [samples]
+                  for one in prompts]
+        rows = [[] for _ in prompts]
+        logits = []
+        ids = input_ids
 
-            return np.array([[*ids, *row, *[PAD] * (width - len(row))] for ids, row in zip(input_ids, rows)])
+        while not all(END in row for row in rows):
+            step = len(logits)
+            # A row finds another's token unlikelier than its own by "astray".
+            scores = np.full((len(rows), max(samples, END) + 1), -says.get("astray", 0.001)).view(Scores)
 
-        return np.array([[*ids, samples] for ids in input_ids])
+            for r, want in enumerate(wanted):
+                scores[r, want[step] if step < len(want) else END] = 0.0
+
+            raw = scores.copy()
+
+            for processor in logits_processor:
+                scores = processor(ids, scores).view(Scores)
+
+            picked = [END if END in row else int(scores[r].argmax()) for r, row in enumerate(rows)]
+            # The chances a row gives what was picked for it, the whole of an answer's on its end.
+            chances = np.full(scores.shape, -1000.0)
+
+            for r, token in enumerate(picked):
+                rows[r].append(token)
+                chances[r, token] = says.get("likelihood", {}).get(spoken(rows[r]), 0.0) if token == END else raw[r, token]
+
+            if step == 0 and picked[0] != END:
+                chances[0, END] = says.get("ending", -100.0)
+
+            logits.append(Step(chances))
+            ids = np.array([[*before, token] for before, token in zip(ids, picked)])
+
+        said(steps=len(logits))
+
+        return Heard(ids, logits if output_logits else None)
 """
 
 PREDICTOR = """
@@ -1359,9 +1411,10 @@ class ServerCase(unittest.TestCase):
         self.assertTrue(until(lambda: any(one.get("card") for one in self.loads())),
                         "the server never took the card")
 
-    def hear(self, sound: bytes, query: str = "?language=ko", token: str = TOKEN) -> tuple[int, dict]:
+    def hear(self, sound: bytes, query: str = "?language=ko", token: str = TOKEN,
+             kind: str = "audio/wav") -> tuple[int, dict]:
         request = urllib.request.Request(f"{self.address}/v1/audio/transcriptions{query}", data=sound,
-                                         headers={"Content-Type": "audio/wav", "Authorization": f"Bearer {token}"})
+                                         headers={"Content-Type": kind, "Authorization": f"Bearer {token}"})
 
         try:
             with urllib.request.urlopen(request) as answer:
@@ -1369,6 +1422,12 @@ class ServerCase(unittest.TestCase):
         except urllib.error.HTTPError as refused:
             with refused:
                 return refused.code, json.loads(refused.read())
+
+    def hear_after(self, lines: list[str], sound: bytes, query: str = "?language=ko") -> tuple[int, dict]:
+        """A sound heard after these lines, sent as the JSON body."""
+        body = json.dumps({"audio": base64.b64encode(sound).decode(), "lines": lines})
+
+        return self.hear(body.encode(), query, kind="application/json")
 
     def spoken(self, seconds: float = 1.5, level: float = 0.2) -> bytes:
         """A stereo 48 kHz WAV of this length and level, so the server has to mix and resample it."""
@@ -2187,7 +2246,8 @@ class HearingTest(ServerCase):
         try:
             self.assertEqual(heard("Ovin can you hear", "Tovin can you hear", -3.0, -8.0), "Tovin can you hear")
             self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
-                "<turn>language Korean<asr_text>", "<turn Vocabulary: Tovin, Marl.>language Korean<asr_text>"])
+                "<turn>language Korean<asr_text>", "<turn>language Korean<asr_text>",
+                "<turn Vocabulary: Tovin, Marl.>language Korean<asr_text>"])
             self.assertEqual(heard("So then", "Tovin then", -3.0, -23.0), "So then")
             # A name brought nowhere leaves the other words of that answer unused.
             self.assertEqual(heard("go away", "come back"), "go away")
@@ -2203,12 +2263,105 @@ class HearingTest(ServerCase):
 
                 return [one for one in self.asked() if "hearing" in one][-1]["prompts"]
 
-            # The answer with the names goes on from no prefix.
-            self.assertEqual(prompts(1.5, f"{query}&prefix=go+on+over+there"), [
-                "<turn>language Korean<asr_text>go on over ",
+            # The answer with the names goes on from no prefix; the plain one is taken through the prefix's tokens.
+            says.write_text(json.dumps({"plain": "xxxxxxxxxxxthere", "named": "xxxxxxxxxxxthere"}))
+            answer = self.hear(self.spoken(), f"{query}&prefix=go+on+over+there")
+            self.assertEqual(answer[1]["text"], "go on over there", answer)
+            self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
+                "<turn>language Korean<asr_text>", "<turn>language Korean<asr_text>",
                 "<turn Vocabulary: Tovin, Marl.>language Korean<asr_text>"])
             # A sound over the longest names are listened for in is heard without them.
             self.assertEqual(prompts(3.5, query), ["<turn>language Korean<asr_text>"])
+        finally:
+            says.unlink(missing_ok=True)
+
+    def test_the_lines_said_before_reach_the_recognizer_of_a_short_sound(self) -> None:
+        self.start()
+        self.wait_hearer()
+
+        def prompts() -> list[str]:
+            return [one for one in self.asked() if "hearing" in one][-1]["prompts"]
+
+        lines = ["The lantern is by the door.", "Take the\nblue one.", "a" * 200]
+        status, heard = self.hear_after(lines, self.spoken(), "?language=ko&names=Tovin")
+
+        self.assertEqual((status, heard["text"]), (200, "heard 24000 samples"), heard)
+        self.assertEqual(prompts()[2], "<turn The lantern is by the door.\nTake the blue one.\n" + "a" * 200
+                         + "\nVocabulary: Tovin.>language Korean<asr_text>")
+
+        self.assertEqual(self.hear(self.spoken())[0], 200)
+        self.assertEqual(prompts(), ["<turn>language Korean<asr_text>"])
+        self.assertEqual(self.hear_after(lines, self.spoken(seconds=3.5))[0], 200)
+        self.assertEqual(prompts(), ["<turn>language Korean<asr_text>"])
+        self.assertFalse(any("lantern" in line for line in self.lines), "a line said before was journalled")
+
+    def test_a_body_of_lines_past_its_bounds_is_refused(self) -> None:
+        self.start()
+        self.wait_hearer()
+        audio = base64.b64encode(self.spoken()).decode()
+
+        for body in (
+                {"audio": audio, "lines": ["a", "b", "c", "d"]},
+                {"audio": audio, "lines": ["a" * 201]},
+                {"audio": audio, "lines": "a"},
+                {"audio": audio, "lines": [1]},
+                {"audio": "not base64!", "lines": []},
+                {"audio": 1, "lines": []},
+                {"audio": audio},
+                ["audio", "lines"],
+        ):
+            answer = self.hear(json.dumps(body).encode(), kind="application/json")
+            self.assertEqual(answer[0], 400, body)
+
+        self.assertEqual(self.hear(b"{", kind="application/json")[0], 400)
+        self.assertEqual(self.hear_after(["a"], self.spoken(), "")[0], 400)
+
+    def test_an_answer_after_the_lines_is_taken_only_where_the_sound_bears_it(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+
+        def heard(plain: str, after: str, namedly: float) -> str:
+            says.write_text(json.dumps({"plain": plain, "named": after,
+                                        "likelihood": {plain: -3.0, after: namedly}}))
+            answer = self.hear_after(["Bring the lantern."], self.spoken())
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1]["text"]
+
+        try:
+            self.assertEqual(heard("The lan turn.", "The lantern.", -9.0), "The lantern.")
+            self.assertEqual(heard("Yes.", "Bring the lantern.", -20.0), "Yes.")
+
+            # A recital is cut off once it has fallen too far short to be taken.
+            says.write_text(json.dumps({"plain": "Yes.", "named": "Bring the lantern. " * 8, "astray": 5}))
+            self.assertEqual(self.hear_after(["Bring the lantern."], self.spoken())[1]["text"], "Yes.")
+            self.assertLess(self.logged("steps")[-1], 12)
+        finally:
+            says.unlink(missing_ok=True)
+
+    def test_a_short_sound_with_no_words_in_it_is_heard_as_nothing(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+
+        def heard(ending: float, lines: list[str], seconds: float = 1.5, query: str = "?language=ko") -> str:
+            says.write_text(json.dumps({"plain": "Yes.", "named": "Yes.", "ending": ending}))
+            answer = self.hear_after(lines, self.spoken(seconds=seconds), query) if lines \
+                else self.hear(self.spoken(seconds=seconds), query)
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1]["text"]
+
+        try:
+            # The answer's log probability is 0, so it stands above ending at once by what ending falls under it.
+            for lines in ([], ["Are you there?"]):
+                self.assertEqual(heard(-5.0, lines), "")
+                self.assertEqual(heard(-20.0, lines), "Yes.")
+
+            self.assertEqual(heard(-5.0, [], seconds=3.5), "Yes.")
+            self.assertEqual(heard(-5.0, [], query="?language=ko&prefix=go+on+over+there"), "go on over Yes.")
+            self.assertEqual(heard(-5.0, [], query=""), "Yes.")
         finally:
             says.unlink(missing_ok=True)
 
