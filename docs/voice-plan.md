@@ -42,9 +42,7 @@ caller does with the sound is the caller's.
   where an alert is heard, each part is asked of the same API in turn as `pcm`, bare 24 kHz mono 16-bit samples, and
   the alerts and the parts are written one after another into one sound, which the encoder writes as OGG/Opus. A part
   is asked for on its own, so its intonation begins anew and the next part may come a moment late. Where a part after
-  the first cannot be had, the rest of the line goes on in the same sound as one part without alerts. In a voice with a
-  `[reading]` table the speech server does not wait for the reader on `pcm` and settles for each request whether the
-  reader stands ready (「A reading voice」), so the parts of one line may be spoken with it and without it.
+  the first cannot be had, the rest of the line goes on in the same sound as one part without alerts.
 - **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): every model is forwarded to the
   speech server on the voice node of a card the master grants the line. That server resolves a voice in its own list
   alone, never in the engine's table, so no call comes back round.
@@ -310,8 +308,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   path that is absolute or holds `..`, and a link that leads out of the folder, give none. The engine ships none, and
   `scripts/voice-install.ts` carries `voice.toml` alone, so the user puts the files into the voice's folder under the
   voices folder. A file that is missing, does not read, is silent or breaks these bounds is left out and told in the
-  journal. A voice with no such table gives no alert and tells nothing. In a voice with a `[reading]` table, a line with
-  alerts may sound different from one part to the next.
+  journal. A voice with no such table gives no alert and tells nothing.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **No served voice takes a continuation prompt.** The prompt columns stand only on the retired VoxCPM2 rows.
@@ -369,7 +366,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 - **It is a speech API in the shape of OpenAI's,** `synth/voice-speech.py`, whose one speaking model is
   `supertonic-rvc`: Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an
-  installed voice's timbre. It also hears a spoken utterance with Qwen3-ASR-1.7B. The engine's speech API forwards every model to it (`docs/boundary-api.md`, 「The speech API」), and any
+  installed voice's timbre, and a voice with a `[reading]` table is spoken by the reader alone (「A reading voice」). It
+  also hears a spoken utterance with Qwen3-ASR-1.7B. The engine's speech API forwards every model to it
+  (`docs/boundary-api.md`, 「The speech API」), and any
   client of that shape may call it.
 - **It listens on the address `[speech_server]` names,** on each voice node's loopback, over plain HTTP, and is
   reached only through that node's shell: the engine and the scripts ask it from the node. Every call
@@ -388,21 +387,21 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of), `unspoken-language` (400, a language no engine of the voice reads),
   `voice-not-installed` (404), `speaking-failed` (500), `hearing-failed` (500) and `reader-away` (503, the reader made
   nothing of a line that only it can speak).
-- **`language`** is two or three letters, or `und`, sent for a line that is not in the voice's own language. Supertonic
-  reads it where its package lists it, and `und` as an unknown language; no name is respelled in such a line. A language
-  Supertonic does not read is the reader's alone: its line, `pcm` or `opus`, waits for the reader and is `reader-away`
-  where the reader makes nothing of it, and a voice with no `[reading]` table answers `unspoken-language`. The
-  languages of both engines are listed in `synth/speech.toml`.
+- **`language`** is two or three letters, or `und`, sent for a line that is not in the voice's own language. No name is
+  respelled in such a line. A converted voice's line is read by Supertonic where its package lists the language, `und`
+  as an unknown language, and is `unspoken-language` otherwise; a voice with a `[reading]` table hands any line to the
+  reader. The languages of both engines are listed in `synth/speech.toml`.
 - **A voice the reader alone speaks** is a folder whose `voice.toml` names `engine = "s2-pro"` and holds a
   `[reading]` table, beside `reference.wav` and, where it has an adapter, `adapter.safetensors`. It has no converter's
-  model and takes no `[effect]`: a line of it, `pcm` or `opus`, waits up to 120 s for the reader and is `reader-away`
-  where the reader makes nothing of it, never spoken in another voice.
+  model and takes no `[effect]`.
 - **A converted voice is installed by name,** a folder holding the RVC `model.pth`, its `model.index` and `voice.toml`:
   `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice that reads), `language` (the language Supertonic
   reads in), `f0_median_hz` (the median pitch of the voice), `index_rate` and `protect` (RVC's own), and optionally `speed`
   (Supertonic's reading speed, 0.7 to 2.0, 1.05 where left out) and `intonation` (the factor the read's pitch movement
   is widened by, above 0 and 3 at most, 1 where left out). The folders are
   read at every call, so an installed or replaced voice is spoken in from the next line on.
+- **A voice with a `[reading]` table is never spoken in another voice** (「A reading voice」): it takes no converter,
+  whatever its folder holds.
 - **A voice's `voice.toml` may hold two more tables,** each given whole; a value out of its range leaves the folder
   no voice. `[reading]` is how Fish S2-Pro reads after the folder's `reference.wav`, with the adapter `lora.pt` where
   one stands: `reference_words` (what the clip says), `temperature` and `top_p` (0.1 to 1.0), `breaths` (true or false),
@@ -426,9 +425,11 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   dB below its own peak, is brought to one level on its own (「What the sound carries」), and the pieces are joined with
   a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
-  the Applio converter's processor copy, both warmed onto the first installed voice, and the hearing model, Qwen3-ASR-1.7B, in two copies, the
+  the Applio converter's processor copy, both warmed onto the first installed voice that is converted, and the hearing
+  model, Qwen3-ASR-1.7B, in two copies, the
   processor's and the card's, the latter waiting in host memory. While the node's card turn is held
-  a card copy of the converter, Supertonic's card sessions and the hearing model's card copy stand on the card: an utterance is
+  the hearing model's card copy stands on the card, and beside it, where a voice is converted, a card copy of the
+  converter and Supertonic's card sessions: an utterance is
   heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A language given starts the hearing's answer in that language, and the model names one itself where none is. A piece is read and converted there
   where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
@@ -484,18 +485,17 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 - **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and
   stand there only while the turn is held; the hearing model's card copy adds about 3.9 GB. The hearing model's two copies take about
   12 GB of the node's memory. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
-  the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
-  memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
+  the server hears, and speaks a converted voice, on the processor where no turn comes, so its demands are never queued
+  behind the card's free memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 
 ### A reading voice
 
-A voice with a `[reading]` table is spoken by the reader, which the server puts on the card with its turn (through
-`synth/narrator.py`) and parks when the card is let go, the lines in hand going on when it returns. Each line is one
-stream as the reader makes it. While the reader does not stand ready, a `pcm` line of a converted voice that
-Supertonic reads is spoken without it at once and every other line waits up to 120 s for it; a converted voice's line whose reader fails before its
-first sound is spoken without it too. The reader is put up with the card for the voice of a waiting line, else for a
-reading voice that also has a converter ahead of one that has none. The converter leaves the card once the reader
-stands, and the card hearer stays on it.
+A voice with a `[reading]` table is spoken by the reader alone. The server puts the reader on the card with its turn
+(through `synth/narrator.py`) and parks when the card is let go, the lines in hand going on when it returns. Each line is one
+stream as the reader makes it. A line, `pcm` or `opus`, waits up to 120 s for the reader and is `reader-away` where
+the reader makes nothing of it, at once where the card is banned or the server has no reader. The reader is put up with
+the card for the voice of a waiting line, else for a reading voice of the engine `supertonic-rvc` ahead of one of
+`s2-pro`. The converter leaves the card once the reader stands, and the card hearer stays on it.
 
 ### The reader
 

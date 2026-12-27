@@ -4,8 +4,9 @@
 # this folder and is the node scripts' own (docs/layout.md), run by the Bun the release carries where it carries one
 # (an artifact's runtime/bun), else the account's own.
 service = "voice"
-# The server takes the card by its turn and speaks on the processor where it cannot get one, so a demand of `voice`
-# is never held back by what the card's free memory would take: it asks for a place in the line, not for room.
+# The server takes the card by its turn, and where it cannot get one hears and speaks a converted voice on the
+# processor and refuses a reading voice, so a demand of `voice` is never held back by what the card's free memory would
+# take: it asks for a place in the line, not for room.
 card_mib = 1
 priority = 40
 spread = "many"

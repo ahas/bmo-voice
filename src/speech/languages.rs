@@ -59,7 +59,8 @@ pub fn unsoundable(settings: &Settings, voice: &VoiceRow, language: Language) ->
   else {
     return false;
   };
-  let converter = (declared.engine == fetched::SPEECH_MODEL).then_some(&ENGINES.supertonic);
+  let converter =
+    (declared.engine == fetched::SPEECH_MODEL && declared.reading.is_none()).then_some(&ENGINES.supertonic);
   let reader = declared.reading.map(|_| &ENGINES.reader.weights);
   let mut engines = converter.into_iter().chain(reader).peekable();
 

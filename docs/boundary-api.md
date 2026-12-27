@@ -148,8 +148,6 @@ asking `Accept: application/json`.
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
   folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is one the voice speaks, among the policy's `engines`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
-- **A voice with a `[reading]` table** (`docs/voice-plan.md`, 「A reading voice」) may sound different from one part to
-  the next of a line with alerts (「Briefings」).
 - **The cursor is the last voice's `name`.** A name no voice holds is answered 404 `not-found`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
   voice, each one English word: `neutral`, `happy`, `sad`, `surprised`, `angry`, `sleepy`, `laughing`,
@@ -540,8 +538,6 @@ any other way.
     a part past its first 50 ms fails the line, as it does any line whose sound is being heard, since which words were
     heard is not known; a first part whose opening alert still waits for its loudness has not been heard, and the line
     is made again whole.
-  - In a voice with a `[reading]` table (`docs/voice-plan.md`, 「A reading voice」), the voice may sound different from
-    one part of the line to the next.
   - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
     speech an alert opening the line waits for. A speech server answers nothing until it holds a card and its first
     sound stands, so a part queued for a card and a server that will never answer look the same from outside: a
@@ -974,7 +970,8 @@ its `GET /v1/voices` through its node's shell with no card.
   names (`spread` `many`), not alone and at a priority below every service that stands alone on the GPU nodes, so it
   joins the reservation of the node it is placed on (`docs/voice-plan.md`, 「Where they run」), yielding the card by
   its process — the adapter's `stop` bans the card and `start` allows it back, the server itself taking the node's
-  turn and falling to the processor where none comes — its adapter the node scripts' own. The master reads it from
+  turn, and where none comes hearing and speaking a converted voice on the processor while a reading voice is
+  `reader-away` (`docs/voice-plan.md`, 「A reading voice」) — its adapter the node scripts' own. The master reads it from
   this repository's deploy tree (`docs/deploy.md`); no node is named in it.
 - **Which node speaks a line is the card master's to say.** Every line the speech API forwards asks the master
   a demand for one card of the service `voice`, naming no node, with the work key `voice:speech:<random>` and a

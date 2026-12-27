@@ -28,24 +28,20 @@ piece alone. A card let go keeps the converter's and the hearing model's card co
 the card where the hearing model's copy stands there and on the processor otherwise. One piece is made at a time: the lines in
 hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
-A voice with a `[reading]` table is spoken by the reader (`voice-reader.py`, run through `narrator.py`), which the
-server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. While
-the reader does not stand ready, a `pcm` line is spoken as above at once, and an `opus` line waits up to 120 s for it
-first; a line whose reader fails before its first sound is spoken as above too. A voice of the engine `s2-pro` has no
-converter to be spoken with: its lines, `pcm` ones among them, wait for the reader and are a `503 reader-away` where it
-makes nothing of them. A line in a language Supertonic does not read is the reader's alone: its `pcm` line waits too,
-it is a `503 reader-away` where the reader makes nothing of it, and a `400 unspoken-language` for a voice with no
-`[reading]` table.
+A voice with a `[reading]` table is spoken by the reader alone (`voice-reader.py`, run through `narrator.py`), which the
+server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. Its
+lines wait up to 120 s for the reader and are a `503 reader-away` where it makes nothing of them. A converted voice's line
+in a language Supertonic does not read is a `400 unspoken-language`.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
 never a stream cut short; a failure after the first byte leaves the stream unterminated, as a caller that goes away
 does, and the line's whole time goes to the journal.
 
 A voice is a folder under `--voices` holding `voice.toml`, read at every request, so a voice put there or replaced is
-spoken in from the next line on. An `engine = "supertonic-rvc"` folder also holds `model.pth` and `model.index`, and its
-`voice.toml` may hold a `[reading]` table, beside which `reference.wav` stands (and `lora.pt` where the voice has an
-adapter), and an `[effect]` table. An `engine = "s2-pro"` folder holds a `[reading]` table and `reference.wav`, and
-`adapter.safetensors` where the voice has an adapter.
+spoken in from the next line on. An `engine = "supertonic-rvc"` folder's `voice.toml` may hold a `[reading]` table,
+beside which `reference.wav` stands (and `lora.pt` where the voice has an adapter), and an `[effect]` table; without a
+`[reading]` table the folder also holds `model.pth` and `model.index`. An `engine = "s2-pro"` folder holds a
+`[reading]` table and `reference.wav`, and `adapter.safetensors` where the voice has an adapter.
 
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
@@ -148,7 +144,7 @@ PAGE_LATENCY_MS = 100.0
 CALLER_POLL_S = 0.25
 # The rate the reader's codec makes sound at.
 READ_RATE = 44_100
-# How long an `opus` line waits for the reader before it is spoken without it.
+# How long a line waits for the reader.
 READER_WAIT_S = float(os.environ.get("BMO_READER_WAIT_S", "120"))
 # How often the maker asks whether the turn carries on while the reader has lines in hand.
 KEEP_S = float(os.environ.get("BMO_READER_KEEP_S", "1"))
@@ -198,9 +194,10 @@ class Conversion:
 
 @dataclass(frozen=True)
 class Voice:
-    """One installed voice, as its folder declares it: converted, read by the reader, or both."""
+    """One installed voice, as its folder declares it: converted, or read by the reader."""
 
     folder: Path
+    engine: str
     # The file of the adapter the reader folds in, which need not stand.
     adapter: Path
     conversion: Conversion | None = None
@@ -301,14 +298,14 @@ def voice_at(folder: Path) -> Voice:
         if "effect" in said:
             raise ValueError(f"its voice.toml gives an effect, which the engine {READ_ENGINE} takes none of")
 
-        return Voice(folder, folder / "adapter.safetensors", reading=reading)
+        return Voice(folder, engine, folder / "adapter.safetensors", reading=reading)
 
     effect = table_of(said, "effect", ("filter",), EFFECT_NUMBERS)
 
     if effect is not None and not effect["low_db"] < effect["high_db"]:
         raise ValueError("its voice.toml gives an effect.low_db that is not below effect.high_db")
 
-    return Voice(folder, folder / "lora.pt", conversion_of(folder, said), reading,
+    return Voice(folder, engine, folder / "lora.pt", conversion_of(folder, said) if reading is None else None, reading,
                  None if effect is None else Effect(**effect))
 
 
@@ -922,21 +919,22 @@ class Service:
         return path
 
     def card_ready(self) -> None:
-        """The turn's weights go on the card: the parked converter moves back, or one stands up, warmed onto the
-        first installed voice so no line pays its reading while the card is held. The card reader and the card hearer
-        then stand up on threads of their own, so no piece waits for them."""
-        converter, self.parked_converter = self.parked_converter, None
+        """The turn's weights go on the card: where a voice is converted, the parked converter moves back, or one stands
+        up, warmed onto the first such voice so no line pays its reading while the card is held. The card reader and the
+        card hearer then stand up on threads of their own, so no piece waits for them."""
+        warm = self._warm_voice()
 
-        if converter is None:
-            converter = self._kept()
-            warm = self._warm_voice()
+        if warm is not None:
+            converter, self.parked_converter = self.parked_converter, None
 
-            if warm is not None:
+            if converter is None:
+                converter = self._kept()
                 self._convert(converter, warm, self._silence(), self.work / "warm-card.wav")
-        else:
-            move_converter(converter, converter.config.device)
+            else:
+                move_converter(converter, converter.config.device)
 
-        self.card_converter = converter
+            self.card_converter = converter
+
         voice = None if self.narrator is None else self._reading_voice()
 
         if voice is None:
@@ -981,18 +979,18 @@ class Service:
                 self._load_narrator(voice)
 
     def _reading_voice(self) -> Voice | None:
-        """The voice the reader is put up for: that of the longest waiting line, and with no line one that also has a
-        converter ahead of one that has none."""
+        """The voice the reader is put up for: that of the longest waiting line, and with no line one of the engine
+        `supertonic-rvc` ahead of one of `s2-pro`."""
         with self.narrating_lock:
             if self.narrating:
                 return self.narrating[0]
 
         reading = [voice for voice in self._installed_voices() if voice.reading is not None]
 
-        return min(reading, key=lambda voice: voice.conversion is None, default=None)
+        return min(reading, key=lambda voice: voice.engine == READ_ENGINE, default=None)
 
     def narrator_stands(self) -> None:
-        """The reader is on the card: the converter leaves it, its lines going to the reader from here on."""
+        """The reader is on the card: the converter leaves it to make the room."""
         journal("the reader stands")
 
         with self.card.card_lock:
@@ -1002,14 +1000,15 @@ class Service:
                     self._park_converter()
 
     def narrator_lost(self) -> None:
-        """The reader ended: lines are spoken without it, Supertonic back on the card where the turn holds it."""
+        """The reader ended: where the turn holds the card and a voice is converted, the converter and Supertonic go
+        back on it."""
         journal("the reader has ended")
 
         with self.card.card_lock:
             if not self.card.ready():
                 return
 
-            if self.card_converter is None and self.parked_converter is not None:
+            if self.card_converter is None and self.parked_converter is not None and self._warm_voice() is not None:
                 self.card_converter, self.parked_converter = self.parked_converter, None
                 move_converter(self.card_converter, self.card_converter.config.device)
 
@@ -1520,17 +1519,18 @@ def handler(service: Service):
                 return self.refuse(refused)
 
             voice = line.voice
-            lang = None if voice.conversion is None else service.supertonic_language(voice, line.language)
 
-            if voice.reading is not None and service.narrator is not None and self.read(line, lang is not None):
-                return
+            if voice.reading is not None:
+                if service.narrator is not None and self.read(line):
+                    return
 
-            if voice.conversion is not None and voice.reading is None and lang is None:
-                return self.refuse(Refused(400, "unspoken-language",
-                                           f"this voice has no engine that reads the language {line.language}"))
+                return self.refuse(Refused(503, "reader-away", "the reader that speaks this line is away"))
+
+            lang = service.supertonic_language(voice, line.language)
 
             if lang is None:
-                return self.refuse(Refused(503, "reader-away", "the reader that speaks this line is away"))
+                return self.refuse(Refused(400, "unspoken-language",
+                                           f"this voice has no engine that reads the language {line.language}"))
 
             try:
                 service.unsayable(line.text)
@@ -1546,12 +1546,10 @@ def handler(service: Service):
             service.set_card(request["use"])
             self.answer_json(200, {"use": service.card_allowed})
 
-        def read(self, asked: Asked, converts: bool) -> bool:
+        def read(self, asked: Asked) -> bool:
             """The line answered by the reader as one stream; False where the reader makes nothing of it, nothing of an
-            answer sent yet. A `pcm` line that `converts`, one Supertonic and the converter can speak, takes the reader
-            only where it stands ready; every other line waits for it."""
+            answer sent yet."""
             voice, format = asked.voice, asked.format
-            live = converts and format == "pcm"
 
             if not service.card_allowed:
                 return False
@@ -1562,13 +1560,12 @@ def handler(service: Service):
             service.narrate(voice)
 
             try:
-                if not live:
-                    service.narrator.wait_ready(losses, deadline, self.caller_gone)
+                service.narrator.wait_ready(losses, deadline, self.caller_gone)
 
-                    if self.caller_gone():
-                        self.close_connection = True
+                if self.caller_gone():
+                    self.close_connection = True
 
-                        return True
+                    return True
 
                 line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage)
 
@@ -1576,18 +1573,18 @@ def handler(service: Service):
                     return False
 
                 try:
-                    return self.stream(line, voice, format, live, began, deadline)
+                    return self.stream(line, voice, format, began, deadline)
                 finally:
                     service.narrator.drop(line)
             finally:
                 service.narrated_line_done(voice)
 
-        def stream(self, line, voice: Voice, format: str, live: bool, began: float, deadline: float) -> bool:
+        def stream(self, line, voice: Voice, format: str, began: float, deadline: float) -> bool:
             asked = time.monotonic()
 
             def waited_out() -> bool:
                 # Before its first sound a line is not held for a reader that left the card.
-                away = not service.narrator.ready() and (live or time.monotonic() >= deadline)
+                away = not service.narrator.ready() and time.monotonic() >= deadline
 
                 return away or self.caller_gone()
 

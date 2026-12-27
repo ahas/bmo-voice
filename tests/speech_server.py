@@ -1571,13 +1571,12 @@ class SpeakingTest(ServerCase):
         self.assertEqual(len(self.loads()), 2)
         self.assertEqual([one["card"] for one in self.converts()], [True, True])
 
-    def test_a_voice_with_whole_reading_and_effect_tables_is_spoken(self) -> None:
+    def test_a_voice_with_whole_reading_and_effect_tables_is_installed(self) -> None:
         self.install("tester", tables({"names": '[{written = "XY", latin = "Exwhy", address = true}]'}, {}))
         self.write("voices/tester/reference.wav", "clip")
         self.start()
 
         self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
-        self.assertEqual(self.speak()[0], 200)
 
     def test_a_voice_whose_reading_or_effect_is_not_whole_and_in_range_is_no_voice(self) -> None:
         refused = [({name: value}, {}) for name, value in (
@@ -1699,9 +1698,8 @@ class ReadingVoiceTest(ServerCase):
 
         self.assertEqual((status, len(sound)), (200, 48_000))
         self.assertAlmostEqual(self.seconds(self.speak()[2]), 1.0, delta=0.03)
-        self.assertEqual((self.reads(), self.converts()), ([], []))
-        # The converter leaves the card for the reader, and hearing stays on it.
-        self.assertTrue(until(lambda: ("net_g", "cpu") in self.moved()))
+        # No converter is made for a reading voice, and hearing stays on the card beside the reader.
+        self.assertEqual((self.reads(), self.converts(), self.loads()), ([], [], []))
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "card")
 
     def test_a_reading_voice_with_an_effect_and_a_gain_sends_the_whole_line(self) -> None:
@@ -1726,37 +1724,28 @@ class ReadingVoiceTest(ServerCase):
         for passage in ("", "p" * 65, 1):
             self.assert_refused(self.speak(passage=passage), 400, "bad-request")
 
-    def test_a_live_line_before_the_reader_stands_is_spoken_at_once_without_it(self) -> None:
+    def test_a_pcm_line_waits_for_the_reader_as_a_recorded_one_does(self) -> None:
         (self.room / "reader-load-hold").touch()
         self.start_reading()
-        self.assertTrue(until(lambda: "load" in self.narrated()))
-
-        self.assertEqual(self.speak(input="One.", response_format="pcm")[0], 200)
-
-        self.assertEqual(self.reads(), ["One."])
-        self.assertNotIn("say", self.narrated())
-        (self.room / "reader-load-hold").unlink()
-
-    def test_a_recorded_line_waits_for_the_reader(self) -> None:
-        (self.room / "reader-load-hold").touch()
-        self.start_reading()
-        connection = self.start_stream("One.")
+        answered: list = []
+        asking = threading.Thread(target=lambda: answered.append(self.speak(input="One.", response_format="pcm")))
+        asking.start()
         self.assertTrue(until(lambda: "load" in self.narrated()))
 
         (self.room / "reader-load-hold").unlink()
-        sound = connection.getresponse().read()
-        connection.close()
+        asking.join(10)
 
-        self.assertAlmostEqual(self.seconds(sound), 1.0, delta=0.03)
-        self.assertEqual(self.reads(), [])
+        self.assertEqual((answered[0][0], len(answered[0][2])), (200, 48_000))
+        self.assertEqual((self.reads(), self.converts()), ([], []))
 
-    def test_a_recorded_line_waits_only_so_long_for_the_reader(self) -> None:
+    def test_a_line_the_reader_does_not_stand_for_in_time_is_refused(self) -> None:
         (self.room / "reader-load-hold").touch()
         self.start_reading(BMO_READER_WAIT_S="0.2", BMO_READER_LOAD_WAIT_S="0.2")
 
-        self.assertEqual(self.speak(input="One.")[0], 200)
+        for format in ("opus", "pcm"):
+            self.assert_refused(self.speak(response_format=format), 503, "reader-away")
 
-        self.assertEqual(self.reads(), ["One."])
+        self.assertEqual((self.reads(), self.converts()), ([], []))
         (self.room / "reader-load-hold").unlink()
 
     def test_a_reader_that_cannot_load_is_tried_again_at_the_next_line(self) -> None:
@@ -1764,19 +1753,17 @@ class ReadingVoiceTest(ServerCase):
         self.start_reading()
         self.assertTrue(self.journalled("the reader has ended"))
 
-        self.assertEqual(self.speak(input="One.")[0], 200)
-        self.assertEqual(self.reads(), ["One."])
+        self.assert_refused(self.speak(input="One."), 503, "reader-away")
 
         (self.room / "reader-load-fail").unlink()
         self.assertAlmostEqual(self.seconds(self.speak(input="Two.")[2]), 1.0, delta=0.03)
-        self.assertEqual(self.reads(), ["One."])
+        self.assertEqual((self.reads(), self.converts()), ([], []))
 
     def test_a_reader_that_ends_leaves_the_next_line_working(self) -> None:
         self.start_reading()
         self.assertTrue(self.journalled("the reader stands"))
 
-        self.assertEqual(self.speak(input="die-first.")[0], 200)
-        self.assertEqual(self.reads(), ["die-first."])
+        self.assert_refused(self.speak(input="die-first."), 503, "reader-away")
 
         connection, answer = self.open_stream("die-after.")
 
@@ -1785,7 +1772,19 @@ class ReadingVoiceTest(ServerCase):
 
         connection.close()
         self.assertAlmostEqual(self.seconds(self.speak(input="Two.")[2]), 1.0, delta=0.03)
-        self.assertEqual(self.reads(), ["die-first."])
+        self.assertEqual((self.reads(), self.converts()), ([], []))
+
+    def test_a_converted_voice_beside_a_reading_one_has_the_card_while_the_reader_does_not(self) -> None:
+        self.install("converted")
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        self.assertTrue(until(lambda: ("net_g", "cpu") in self.moved()))
+        moved = len(self.moved())
+
+        self.assert_refused(self.speak(input="die-first."), 503, "reader-away")
+
+        self.assertTrue(until(lambda: ("net_g", "cuda") in self.moved()[moved:]))
+        self.assertEqual((self.reads(), self.converts()), ([], []))
 
     def test_a_card_let_go_mid_line_parks_the_reader_and_the_line_goes_on_when_it_returns(self) -> None:
         self.start_reading()
@@ -1895,10 +1894,17 @@ class ReadingVoiceTest(ServerCase):
     def test_a_voice_the_reader_alone_speaks_is_refused_by_a_server_with_no_reader(self) -> None:
         self.install_read_only("installed")
         self.install_read_only("filtered", '[effect]\nfilter = "volume=2"\n')
+        self.install("converting", READING)
+        self.write("voices/converting/reference.wav", "clip")
         self.start()
 
-        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["installed", "tester"]})
-        self.assert_refused(self.speak(voice="installed"), 503, "reader-away")
+        listed = {"voices": ["converting", "installed", "tester"]}
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), listed)
+
+        for voice in ("installed", "converting"):
+            self.assert_refused(self.speak(voice=voice), 503, "reader-away")
+
+        self.assertEqual((self.reads(), self.converts()), ([], []))
 
 
 class CardSpeechTest(ServerCase):
