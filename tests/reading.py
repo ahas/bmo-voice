@@ -123,6 +123,33 @@ class CarryTest(unittest.TestCase):
         self.assertEqual(list(answers.kept), ["answer 2", "answer 3", "answer 0", "answer 4"])
 
 
+def pair(layer: str, a: list, b: list) -> dict:
+    return {f"{layer}.lora_A": a, f"{layer}.lora_B": b}
+
+
+class AdapterTest(unittest.TestCase):
+    def test_an_adapter_of_pairs_of_the_slow_models_layers_answers_its_scale(self) -> None:
+        shapes = pair("layers.0.attention.wo", [64, 8], [16, 64]) | pair("layers.1.feed_forward.w1", [2, 8], [16, 2])
+
+        self.assertEqual(reading.adapter_scale(shapes, {"scale": "0.5"}), 0.5)
+
+    def test_an_adapter_that_is_anything_else_is_refused(self) -> None:
+        whole = pair("layers.0.wo", [4, 8], [16, 4])
+
+        for shapes in (
+            {}, pair("fast_layers.0.wo", [4, 8], [16, 4]), pair("embeddings", [4, 8], [16, 4]),
+            whole | {"layers.0.wo.weight": [16, 8]}, {"layers.0.wo.lora_A": [4, 8]},
+            pair("layers.0.wo", [4, 8], [16, 2]), pair("layers.0.wo", [65, 8], [16, 65]),
+            pair("layers.0.wo", [4], [16, 4]),
+        ):
+            with self.subTest(shapes=shapes), self.assertRaises(ValueError):
+                reading.adapter_scale(shapes, {"scale": "1.0"})
+
+        for metadata in (None, {}, {"scale": "much"}, {"scale": "nan"}, {"scale": "inf"}):
+            with self.subTest(metadata=metadata), self.assertRaises(ValueError):
+                reading.adapter_scale(whole, metadata)
+
+
 class OpeningTest(unittest.TestCase):
     def test_the_silence_before_a_line_is_cut_and_its_start_held_until_it_can_be_heard(self) -> None:
         opening = reading.Opening()

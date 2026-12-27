@@ -3,6 +3,7 @@ where it breathes in, whose turn a block is, what of a reading is carried into t
 starts."""
 
 import collections
+import math
 import re
 import textwrap
 import unicodedata
@@ -10,6 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+# The most rank a safetensors adapter's pairs may have.
+MOST_RANK = 64
 # The codec's rate and the samples one frame of it makes.
 RATE = 44_100
 HOP = 2048
@@ -50,6 +53,43 @@ WINDOW = RATE // 100
 AUDIBLE_RMS = 10 ** (-45 / 20)
 LEAD = 2 * WINDOW
 HELD_WINDOWS = 20
+
+
+def adapter_scale(shapes: dict, metadata: dict | None) -> float:
+    """The scale a safetensors adapter is folded in by; `ValueError` unless its tensors, told by their `shapes`, are
+    `lora_A` and `lora_B` pairs of the slow model's layers, of one rank each, `MOST_RANK` at most, and its `metadata`
+    gives a finite scale."""
+    layers: dict[str, dict] = {}
+
+    for name, shape in shapes.items():
+        layer, _, part = name.rpartition(".")
+
+        if not layer.startswith("layers.") or part not in ("lora_A", "lora_B"):
+            raise ValueError(f"the adapter holds {name!r}, which is no pair of a layer")
+
+        layers.setdefault(layer, {})[part] = shape
+
+    if not layers:
+        raise ValueError("the adapter holds no pair of a layer")
+
+    for layer, parts in layers.items():
+        a, b = parts.get("lora_A"), parts.get("lora_B")
+
+        if a is None or b is None:
+            raise ValueError(f"the adapter's {layer} is no pair")
+
+        if len(a) != 2 or len(b) != 2 or a[0] != b[1] or not 1 <= a[0] <= MOST_RANK:
+            raise ValueError(f"the adapter's {layer} has shapes that are no pair of a rank of 1 to {MOST_RANK}")
+
+    try:
+        scale = float((metadata or {})["scale"])
+    except (KeyError, ValueError):
+        raise ValueError("the adapter's metadata gives no scale") from None
+
+    if not math.isfinite(scale):
+        raise ValueError("the adapter's metadata gives a scale that is not finite")
+
+    return scale
 
 
 def named(text: str, names: list) -> str:

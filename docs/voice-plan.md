@@ -377,8 +377,13 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of),
-  `voice-not-installed` (404), `speaking-failed` (500) and `hearing-failed` (500).
-- **A voice is installed by name,** a folder holding the RVC `model.pth`, its `model.index` and `voice.toml`:
+  `voice-not-installed` (404), `speaking-failed` (500), `hearing-failed` (500) and `reader-away` (503, the reader made
+  nothing of a line that only it can speak).
+- **A voice the reader alone speaks** is a folder whose `voice.toml` names `engine = "s2-pro"` and holds a
+  `[reading]` table, beside `reference.wav` and, where it has an adapter, `adapter.safetensors`. It has no converter's
+  model and takes no `[effect]`: a line of it, `pcm` or `opus`, waits up to 120 s for the reader and is `reader-away`
+  where the reader makes nothing of it, never spoken in another voice.
+- **A converted voice is installed by name,** a folder holding the RVC `model.pth`, its `model.index` and `voice.toml`:
   `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice that reads), `language` (the language Supertonic
   reads in), `f0_median_hz` (the median pitch of the voice), `index_rate` and `protect` (RVC's own), and optionally `speed`
   (Supertonic's reading speed, 0.7 to 2.0, 1.05 where left out) and `intonation` (the factor the read's pitch movement
@@ -439,13 +444,19 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
     `bmo-voice/speech-environment` and empties the push stamp. The reader's environment is built after it the same way
     (`reader-setup.log`, `bmo-voice/reader-environment`), each weight file carried from this machine's Hugging Face
     cache where the node's copy is missing or differs.
-  - `push` copies the server's four files (`voice-speech.py` and the `card_turn.py`,
-    `level.py` and `intonation.py` it imports), the voices and the token, writes the unit, restarts it, waits until it answers on
+  - `push` copies the server's files (`voice-speech.py`, the `card_turn.py`, `level.py` and `intonation.py` it
+    imports and the reader's), the voices and the token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
+  - `lay` builds each environment the node lacks, left half built or holds under another digest, then compares the
+    stamp the node holds with what a push would leave, which counts the server's share and the voices apart: where the
+    voices alone differ it replaces the node's voices folder and restarts nothing, and where anything of the server's
+    differs it pushes.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
-    carries one, its files left, then builds each environment the node lacks, left half built or holds under another
-    digest, and pushes only where the stamp, which counts that digest, differs. Every deployment runs it once the
-    service answers (`docs/deploy.md`).
+    carries one, its files left, then does as `lay`. Every deployment runs it once the service answers
+    (`docs/deploy.md`).
+  - `export <name> --to <folder>` writes a voice with a `[reading]` table as one a repository carries: its
+    `reference.wav`, its `lora.pt` turned into `adapter.safetensors` in the Applio environment of a voice node
+    (`synth/adapter_export.py`), and a `voice.toml` draft whose description, source and license its maker fills in.
   - `install <name> --from <folder>` keeps a voice's files in the data root's folder, builds on each node what it
     lacks as `sync` does, pushes and asks each server to list the name; `voices` and `health` ask the running servers;
     `nodes` shows the list.
@@ -465,15 +476,20 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 A voice with a `[reading]` table is spoken by the reader, which the server puts on the card with its turn (through
 `synth/narrator.py`) and parks when the card is let go, the lines in hand going on when it returns. Each line is one
-stream as the reader makes it. While the reader does not stand ready, a `pcm` line is spoken without it at once and an
-`opus` one waits up to 120 s for it; a line whose reader fails before its first sound is spoken without it too. The
-converter leaves the card once the reader stands, and the card hearer stays on it.
+stream as the reader makes it. While the reader does not stand ready, a `pcm` line of a converted voice is spoken
+without it at once and every other line waits up to 120 s for it; a converted voice's line whose reader fails before its
+first sound is spoken without it too. The reader is put up with the card for the voice of a waiting line, else for a
+reading voice that also has a converter ahead of one that has none. The converter leaves the card once the reader
+stands, and the card hearer stays on it.
 
 ### The reader
 
 A request's `passage` names the answer its line is a sentence of. `synth/voice-reader.py` reads a voice's lines with Fish S2-Pro as a child of the speech server, in the reader's
 environment, told over its standard input when it may use the card; its adapter is folded in, the slow model
-quantized to int4 and the fast one to int8. What it works out without torch is `synth/reading.py`.
+quantized to int4 and the fast one to int8. An `adapter.safetensors` is read as safetensors alone and holds nothing
+but `lora_A` and `lora_B` pairs of the slow model's layers, of rank 64 at most, with a finite `scale` in its metadata.
+A change of voice between two that fold the same adapter, none among them, reads the new clip alone and keeps the
+model. What it works out without torch is `synth/reading.py`.
 
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
   one before; an abbreviation or an initial ends no sentence. With `breaths`, a sentence is breathed in before once 20

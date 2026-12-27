@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { environment, environmentDigest, placeWeights, speechDigest } from "../scripts/lib/speech-environment";
+import { environment, placeWeights, speechDigest } from "../scripts/lib/speech-environment";
 
 import type { NodeShell } from "../scripts/lib/node-shell";
 
@@ -156,6 +156,9 @@ beforeEach(() => {
         return Response.json({ kind: "hub", hubAddress: hub.url.origin, hubTokenFile: join(scratch, "hub.env"), agentName: target, role: "voice" });
       }
       if (url.pathname === "/exec") return await exec(request, node);
+      if (url.pathname === "/download") {
+        return events(["chunk", chunk(await Bun.file(url.searchParams.get("path") as string).arrayBuffer())], ["completed", {}]);
+      }
       if (url.pathname === "/upload") {
         writeFileSync(url.searchParams.get("path") as string, new Uint8Array(await request.arrayBuffer()));
 
@@ -281,6 +284,48 @@ test("an install is kept in the data root and confirmed on every node", async ()
   expect((await run("voices", "--node", "n2")).stdout).toBe("voice-speech: n2: added, kept\n");
 });
 
+test("a lay of a changed voice alone replaces the node's voices and restarts nothing", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  await run("push");
+  const log = join(home("n1"), "systemctl.log");
+  const before = read(log);
+  voiceAt(join(scratch, "data/voice/speech-voices/added"));
+
+  const laid = await run("lay");
+
+  expect(laid.stderr).toBe("");
+  expect(voicesOn("n1")).toEqual(["added", "kept"]);
+  expect(read(log)).toBe(before);
+  expect((await run("lay")).stdout).toContain("n1: the node already holds what a push would bring");
+});
+
+test("an export writes a reading voice as a repository carries it, leaving its source and license to the maker", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  // The node's interpreter stood in for: the adapter it is handed is what it makes.
+  write(join(home("n1"), "bmo-voice/applio/.venv/bin/python"), '#!/bin/sh\ncp "$2" "$3"\n', 0o755);
+  const folder = join(scratch, "data/voice/speech-voices/read");
+  voiceAt(folder, 'language = "ko"\n[reading]\nreference_words = "words"\n');
+  write(join(folder, "reference.wav"), "clip");
+  write(join(folder, "lora.pt"), "adapter");
+  const to = join(scratch, "made");
+
+  const exported = await run("export", "read", "--to", to);
+
+  expect(exported.stderr).toBe("");
+  const draft = Bun.TOML.parse(read(join(to, "voice.toml")));
+  const file = (name: string, text: string) => ({ name, path: name, sha256: createHash("sha256").update(text).digest("hex"), bytes: text.length });
+  expect(draft).toEqual({
+    voice: { name: "read", title: "read", description: "", speaks: "ko", source: "", license: "" },
+    reading: { reference_words: "words" },
+    file: [file("reference.wav", "clip"), file("adapter.safetensors", "adapter")],
+  });
+  expect(read(join(to, "adapter.safetensors"))).toBe("adapter");
+  expect(readdirSync(join(home("n1"), "bmo-voice")).filter((name) => name.startsWith("export."))).toEqual([]);
+  expect((await run("export", "read", "--to", to)).stderr).toContain("is already there");
+});
+
 const reading = "[reading]\n";
 const uvLines = (node: string): string[] => read(join(home(node), "uv.log")).split("\n").filter((line) => line !== "");
 
@@ -301,8 +346,6 @@ test("a sync builds the reader's environment only while a voice reads, leaving A
     `pip install --python .venv/bin/python --no-deps torchao==${environment.reader.torchao}`,
   ]);
   expect(synced.stdout).toContain("n1: pushed and restarted");
-  expect(environmentDigest(true)).not.toBe(speechDigest());
-
   const again = await run("sync", "--node", "n1");
 
   expect(again.stdout).toContain("n1: the node already holds what a push would bring");

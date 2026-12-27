@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { voicesLaying, voicesPack } from "../scripts/lib/voice-node";
+import { pushDue, voicePushStamp, voicesLaying, voicesPack } from "../scripts/lib/voice-node";
 
 const place = "voice-place";
 const folder = "speech-voices";
@@ -71,6 +71,18 @@ const besides = (): Record<string, string> => ({
   ...holding(join(nodeHome, place, "applio")),
   ...holding(join(nodeHome, place, "supertonic")),
   ...holding(join(nodeHome, "other")),
+});
+
+test("a node whose voices alone differ needs no restart, and one whose server's files differ does", () => {
+  const file = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const held = { server: file("server"), turn: file("turn"), level: file("level"), intonation: file("intonation"), reading: [], unit: "unit", environment: "environment", token: "token", voices: [] };
+  const stamp = voicePushStamp(held);
+  const voices = [{ path: "voice-a/reference.wav", size: 1, mtimeMs: 1 }];
+
+  expect(pushDue(stamp, stamp)).toBe("nothing");
+  expect(pushDue(stamp, voicePushStamp({ ...held, voices }))).toBe("voices");
+  expect(pushDue(stamp, voicePushStamp({ ...held, server: file("another"), voices }))).toBe("all");
+  expect(pushDue("", stamp)).toBe("all");
 });
 
 test("a voice folder the data root no longer holds is gone from the node, and nothing beside the voices is touched", () => {

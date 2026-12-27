@@ -108,11 +108,6 @@ export const speechDigest = (): string => digest(setupSteps());
 
 export const readerDigest = (): string => digest(readerSteps() + JSON.stringify(environment.reader.weights.file.map((file) => [file.name, file.sha256])));
 
-// The environment a node is to stand on; with no reading voice it is the speech server's alone.
-export function environmentDigest(reading: boolean): string {
-  return reading ? digest(speechDigest() + readerDigest()) : speechDigest();
-}
-
 // The reader's weights on this machine: the pinned revision's snapshot in the account's Hugging Face cache.
 export function weightsSnapshot(): string {
   const { repository, revision } = environment.reader.weights;

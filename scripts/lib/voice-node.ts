@@ -127,12 +127,13 @@ export function voicesLaying(place: string, folder: string): string {
   ].join(" && ");
 }
 
-// The stamp of one push, as the hex of a digest. The token goes in only as its own digest, so the stamp standing on
-// the node says nothing about it beyond whether it moved.
+// The stamp of one push, as the hex digests of the server's share and of the voices', joined by a dot: the server
+// reads the voices at every call, so a node whose voices alone differ needs no restart. The token goes in only as its
+// own digest, so the stamp standing on the node says nothing about it beyond whether it moved.
 export function voicePushStamp(push: VoicePush): string {
   const digest = (data: Uint8Array | string): string => createHash("sha256").update(data).digest("hex");
 
-  return digest(JSON.stringify({
+  const server = digest(JSON.stringify({
     server: digest(push.server),
     turn: digest(push.turn),
     level: digest(push.level),
@@ -141,8 +142,19 @@ export function voicePushStamp(push: VoicePush): string {
     unit: push.unit,
     environment: push.environment,
     token: digest(push.token),
-    voices: [...push.voices].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
   }));
+  const voices = digest(JSON.stringify([...push.voices].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))));
+
+  return `${server}.${voices}`;
+}
+
+// What a node holding the stamp `standing` lacks of what would leave `now`. A node with no stamp lacks everything.
+export function pushDue(standing: string, now: string): "nothing" | "voices" | "all" {
+  if (standing === now) {
+    return "nothing";
+  }
+
+  return standing.split(".")[0] === now.split(".")[0] ? "voices" : "all";
 }
 
 // The voice node list, in its order.

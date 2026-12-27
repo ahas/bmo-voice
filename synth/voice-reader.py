@@ -10,7 +10,8 @@ The server writes one JSON object a line on standard input:
 - `{do: "drop", id}`: leave the line;
 - `{do: "park"}`: empty the card, the weights and every line in hand kept in host memory; answered `parked`.
 
-A `voice` is `{folder, reference_words, temperature, top_p, breaths, names?}`. Each answer on standard output is a JSON object a
+A `voice` is `{folder, adapter, reference_words, temperature, top_p, breaths, names?}`, `adapter` the file folded into
+the model where it stands: a `.safetensors` one is read as that alone (`reading.adapter_scale`). Each answer on standard output is a JSON object a
 line: `{did: "ready"}`, `{did: "parked"}`, `{did: "block", id, bytes}` followed by that many bytes of 32-bit float mono
 samples at 44.1 kHz, `{did: "end", id}` and `{did: "failed", id, why}`, the id null where the load failed. A closed
 standard input ends the process.
@@ -42,6 +43,49 @@ def journal(said: str) -> None:
     print(f"voice-reader: {said}", file=sys.stderr, flush=True)
 
 
+def checked_scale(adapter: Path) -> float:
+    """The scale of a safetensors adapter whose header holds, its tensors unread."""
+    from safetensors import safe_open
+
+    with safe_open(adapter, framework="pt") as file:
+        shapes = {name: file.get_slice(name).get_shape() for name in file.keys()}
+
+        return reading.adapter_scale(shapes, file.metadata())
+
+
+def read_adapter(adapter: Path) -> tuple[dict, float]:
+    """The adapter's pairs and the scale they are folded in by."""
+    import torch
+
+    if adapter.suffix != ".safetensors":
+        folded = torch.load(adapter, map_location="cpu", weights_only=True)
+
+        return folded["state"], float(folded["scale"])
+
+    from safetensors.torch import load_file
+
+    scale = checked_scale(adapter)
+
+    return load_file(adapter, device="cpu"), scale
+
+
+def fold(model, adapter: Path) -> None:
+    """The adapter added into the weights of the layers it names."""
+    import torch
+
+    state, scale = read_adapter(adapter)
+
+    for name in sorted({key.rsplit(".", 1)[0] for key in state}):
+        linear = model.get_submodule(name)
+        a = state[f"{name}.lora_A"].float()
+        b = state[f"{name}.lora_B"].float()
+
+        if not isinstance(linear, torch.nn.Linear) or (b.shape[0], a.shape[1]) != tuple(linear.weight.shape):
+            raise ValueError(f"the adapter's {name} does not fit the model's layer")
+
+        linear.weight.data = (linear.weight.data.float() + scale * (b @ a)).to(linear.weight.dtype)
+
+
 def build_model(base: Path, adapter: Path):
     """The two autoregressive models with the adapter folded in, quantized a layer at a time onto the card: the slow
     model's layers to int4 in groups of 32, the fast model's to int8."""
@@ -64,14 +108,7 @@ def build_model(base: Path, adapter: Path):
         raise RuntimeError(f"the base weights left {len(left)} tensors unloaded, {left[0]} first")
 
     if adapter.is_file():
-        folded = torch.load(adapter, map_location="cpu", weights_only=True)
-        scale = float(folded["scale"])
-
-        for name in sorted({key.rsplit(".", 1)[0] for key in folded["state"]}):
-            linear = model.get_submodule(name)
-            a = folded["state"][f"{name}.lora_A"].float()
-            b = folded["state"][f"{name}.lora_B"].float()
-            linear.weight.data = (linear.weight.data.float() + scale * (b @ a)).to(linear.weight.dtype)
+        fold(model, adapter)
 
     model.eval()
 
@@ -294,6 +331,8 @@ class Line:
     strand: Strand
     opening: reading.Opening = field(default_factory=reading.Opening)
     at: int = 0
+    # The voice as its files stood when the line was asked, so files replaced meanwhile do not cut it off.
+    key: tuple = ()
     # Set while a bundle is being read.
     said: list | None = None
     prompt: np.ndarray | None = None
@@ -317,17 +356,33 @@ class Mouth:
         self.codec = None
         self.step = None
         self.key = None
+        # The adapter folded into the model, as `adapter_of` tells it.
+        self.folded = None
         self.parked: list | None = None
         self.lines_parked: list = []
         # The strand whose rows the card's cache holds past the clip's.
         self.owner: Strand | None = None
 
     @staticmethod
-    def key_of(voice: dict) -> tuple:
-        folder = Path(voice["folder"])
-        files = [folder / "lora.pt", folder / "reference.wav"]
+    def adapter_of(voice: dict) -> tuple | None:
+        """The adapter file the voice has, told from any other, None where it has none."""
+        adapter = Path(voice["adapter"])
 
-        return (str(folder), voice["reference_words"], *(path.stat().st_mtime_ns if path.is_file() else 0 for path in files))
+        return (str(adapter), adapter.stat().st_mtime_ns) if adapter.is_file() else None
+
+    @classmethod
+    def key_of(cls, voice: dict) -> tuple:
+        clip = Path(voice["folder"]) / "reference.wav"
+
+        return (voice["folder"], voice["reference_words"], cls.adapter_of(voice),
+                clip.stat().st_mtime_ns if clip.is_file() else 0)
+
+    def check(self, voice: dict) -> None:
+        """A safetensors adapter that does not hold is refused before anything standing is let go for it."""
+        adapter = Path(voice["adapter"])
+
+        if adapter.suffix == ".safetensors" and adapter.is_file():
+            checked_scale(adapter)
 
     def stand(self, voice: dict) -> None:
         """The voice on the card, ready to read: parked weights put back where they are this voice's, and else loaded."""
@@ -338,6 +393,13 @@ class Mouth:
 
         if self.key == key:
             self.unpark()
+        elif self.model is not None and self.folded == self.adapter_of(voice):
+            if self.parked is not None:
+                self.unpark()
+
+            self.key = self.owner = None
+            self.hear(voice)
+            self.key = key
         else:
             self.release()
             self.load(voice)
@@ -347,21 +409,11 @@ class Mouth:
 
     def load(self, voice: dict) -> None:
         import torch
-        import torchaudio
-        import soundfile as sf
 
-        folder = Path(voice["folder"])
-        self.model = build_model(self.base, folder / "lora.pt")
+        folded = self.adapter_of(voice)
+        self.model = build_model(self.base, Path(voice["adapter"]))
+        self.folded = folded
         self.codec = build_codec(self.base)
-
-        audio, rate = sf.read(folder / "reference.wav", dtype="float32", always_2d=True)
-        mono = torchaudio.functional.resample(torch.from_numpy(audio.mean(axis=1))[None], rate, self.codec.sample_rate)
-
-        with torch.inference_mode():
-            heard = mono[None].to(device="cuda", dtype=torch.bfloat16)
-            codes, _ = self.codec.encode(heard, torch.tensor([heard.shape[2]], device="cuda", dtype=torch.long))
-
-        self.reference = (voice["reference_words"], (codes[0] if codes.ndim == 3 else codes).cpu())
 
         with torch.device("cuda"):
             self.model.setup_caches(max_batch_size=1, max_seq_len=self.model.config.max_seq_len, dtype=torch.bfloat16)
@@ -377,7 +429,22 @@ class Mouth:
         if self.step is None:
             self.step = FrameStep()
 
-        # The clip's part of the cache, read once for every line.
+        self.hear(voice)
+
+    def hear(self, voice: dict) -> None:
+        """The voice's clip encoded and its part of the cache written, read once for every line."""
+        import torch
+        import torchaudio
+        import soundfile as sf
+
+        audio, rate = sf.read(Path(voice["folder"]) / "reference.wav", dtype="float32", always_2d=True)
+        mono = torchaudio.functional.resample(torch.from_numpy(audio.mean(axis=1))[None], rate, self.codec.sample_rate)
+
+        with torch.inference_mode():
+            heard = mono[None].to(device="cuda", dtype=torch.bfloat16)
+            codes, _ = self.codec.encode(heard, torch.tensor([heard.shape[2]], device="cuda", dtype=torch.long))
+
+        self.reference = (voice["reference_words"], (codes[0] if codes.ndim == 3 else codes).cpu())
         clip = self.encoded([], None)
         self.clip = clip.shape[1]
 
@@ -524,7 +591,8 @@ class Mouth:
         self.owner = strand
 
     def line(self, id: int, voice: dict, text: str, strand: Strand, answer: str | None) -> Line:
-        return Line(id, voice, reading.bundles(text, voice.get("names", [])), reading.Standing(answer), strand)
+        return Line(id, voice, reading.bundles(text, voice.get("names", [])), reading.Standing(answer), strand,
+                    key=self.key_of(voice))
 
     def carried(self, strand: Strand, within_line: bool, text: str) -> list:
         """The turns the next bundle carries on from: every one for a new sentence of an answer where they and it fit
@@ -721,6 +789,7 @@ class Reader:
 
     def stand(self, voice: dict) -> None:
         if self.mouth.key is not None and self.mouth.key != self.mouth.key_of(voice):
+            self.mouth.check(voice)
             self.forget()
 
         self.mouth.stand(voice)
@@ -748,7 +817,7 @@ class Reader:
 
     def read_one(self) -> None:
         # A line in another voice waits for those in the one that stands.
-        ready = [line for line in self.lines if self.mouth.key_of(line.voice) == self.mouth.key] or self.lines
+        ready = [line for line in self.lines if line.key == self.mouth.key] or self.lines
         at = reading.whose_turn([line.standing for line in ready], time.monotonic())
 
         if at is None:
@@ -757,8 +826,9 @@ class Reader:
         line = ready[at]
 
         try:
-            if self.mouth.key != self.mouth.key_of(line.voice):
+            if self.mouth.key != line.key:
                 self.stand(line.voice)
+                line.key = self.mouth.key
 
             sound, done = self.mouth.block(line)
         except Exception as failure:

@@ -1173,10 +1173,18 @@ class ServerCase(unittest.TestCase):
 
         shutil.rmtree(self.room)
 
-    def start_reading(self, effect: str = "", gain_db: int = 0, **env: str) -> None:
-        """The server with a reader, its one voice a reading one."""
+    def stand_in_reader(self) -> None:
         program = self.write("fish/.venv/bin/python", f"#!{sys.executable}\n{NARRATOR}")
         program.chmod(0o755)
+
+    def install_read_only(self, name: str, more: str = "") -> None:
+        """A voice the reader alone speaks: no converter's model, its `[reading]` table and its clip."""
+        self.write(f"voices/{name}/voice.toml", 'engine = "s2-pro"' + READING + more)
+        self.write(f"voices/{name}/reference.wav", "clip")
+
+    def start_reading(self, effect: str = "", gain_db: int = 0, **env: str) -> None:
+        """The server with a reader, its one voice a reading one."""
+        self.stand_in_reader()
         self.install("tester", READING.replace("gain_db = 0", f"gain_db = {gain_db}") + effect)
         self.write("voices/tester/reference.wav", "clip")
         self.start(reader=True, env={"BMO_READER_KEEP_S": "0.05"} | env)
@@ -1804,6 +1812,44 @@ class ReadingVoiceTest(ServerCase):
         connection.close()
 
         self.assertTrue(until(lambda: "drop" in self.narrated()))
+
+
+    def test_a_voice_the_reader_alone_speaks_is_waited_for_by_a_pcm_line_too(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.stand_in_reader()
+        self.install_read_only("installed")
+        self.start(reader=True, env={"BMO_READER_KEEP_S": "0.05"})
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["installed", "tester"]})
+        answered: list = []
+        asking = threading.Thread(target=lambda: answered.append(self.speak(voice="installed", response_format="pcm")))
+        asking.start()
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+
+        (self.room / "reader-load-hold").unlink()
+        asking.join(10)
+
+        self.assertEqual((answered[0][0], len(answered[0][2])), (200, 48_000))
+        self.assertEqual(self.reads(), [])
+
+    def test_a_voice_the_reader_alone_speaks_is_refused_where_the_reader_is_away(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.stand_in_reader()
+        self.install_read_only("installed")
+        self.start(reader=True, env={"BMO_READER_WAIT_S": "0.2"})
+
+        for format in ("opus", "pcm"):
+            self.assert_refused(self.speak(voice="installed", response_format=format), 503, "reader-away")
+
+        self.assertEqual(self.reads(), [])
+        (self.room / "reader-load-hold").unlink()
+
+    def test_a_voice_the_reader_alone_speaks_is_refused_by_a_server_with_no_reader(self) -> None:
+        self.install_read_only("installed")
+        self.install_read_only("filtered", '[effect]\nfilter = "volume=2"\n')
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["installed", "tester"]})
+        self.assert_refused(self.speak(voice="installed"), 503, "reader-away")
 
 
 class CardSpeechTest(ServerCase):

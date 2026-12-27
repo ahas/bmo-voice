@@ -29,15 +29,19 @@ hand are served in turn and a new line's first piece first, so a line's first so
 A voice with a `[reading]` table is spoken by the reader (`voice-reader.py`, run through `narrator.py`), which the
 server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. While
 the reader does not stand ready, a `pcm` line is spoken as above at once, and an `opus` line waits up to 120 s for it
-first; a line whose reader fails before its first sound is spoken as above too.
+first; a line whose reader fails before its first sound is spoken as above too. A voice of the engine `s2-pro` has no
+converter to be spoken with: its lines, `pcm` ones among them, wait for the reader and are a `503 reader-away` where it
+makes nothing of them.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
 never a stream cut short; a failure after the first byte leaves the stream unterminated, as a caller that goes away
 does, and the line's whole time goes to the journal.
 
-A voice is a folder under `--voices` holding `voice.toml`, `model.pth` and `model.index`, read at every request, so
-a voice put there or replaced is spoken in from the next line on. Its `voice.toml` may also hold a `[reading]` table,
-beside which `reference.wav` stands (and `lora.pt` where the voice has an adapter), and an `[effect]` table.
+A voice is a folder under `--voices` holding `voice.toml`, read at every request, so a voice put there or replaced is
+spoken in from the next line on. An `engine = "supertonic-rvc"` folder also holds `model.pth` and `model.index`, and its
+`voice.toml` may hold a `[reading]` table, beside which `reference.wav` stands (and `lora.pt` where the voice has an
+adapter), and an `[effect]` table. An `engine = "s2-pro"` folder holds a `[reading]` table and `reference.wav`, and
+`adapter.safetensors` where the voice has an adapter.
 
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
@@ -77,6 +81,8 @@ from narrator import Narrator
 from reading import whole_sentences
 
 MODEL = "supertonic-rvc"
+# The engine of a voice the reader alone speaks.
+READ_ENGINE = "s2-pro"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
 RATE = 48_000
 # The rate of the bare samples a line is answered in where `pcm` is asked.
@@ -174,10 +180,9 @@ class Effect:
 
 
 @dataclass(frozen=True)
-class Voice:
-    """One installed voice, as its folder declares it."""
+class Conversion:
+    """How Supertonic reads for a voice and the converter gives the read its timbre."""
 
-    folder: Path
     base_voice: str
     language: str
     f0_median_hz: float
@@ -185,6 +190,16 @@ class Voice:
     protect: float
     speed: float = USUAL_SPEED
     intonation: float = 1.0
+
+
+@dataclass(frozen=True)
+class Voice:
+    """One installed voice, as its folder declares it: converted, read by the reader, or both."""
+
+    folder: Path
+    # The file of the adapter the reader folds in, which need not stand.
+    adapter: Path
+    conversion: Conversion | None = None
     reading: Reading | None = None
     effect: Effect | None = None
 
@@ -250,9 +265,39 @@ def voice_at(folder: Path) -> Voice:
     with (folder / "voice.toml").open("rb") as file:
         said = tomllib.load(file)
 
-    if said.get("engine") != MODEL:
-        raise ValueError(f"its voice.toml does not name the engine {MODEL}")
+    engine = said.get("engine")
 
+    if engine not in (MODEL, READ_ENGINE):
+        raise ValueError(f"its voice.toml names neither the engine {MODEL} nor {READ_ENGINE}")
+
+    reading = table_of(said, "reading", ("reference_words",), READING_NUMBERS, ("breaths",))
+
+    if reading is not None:
+        if not (folder / REFERENCE_CLIP).is_file():
+            raise ValueError(f"it holds no {REFERENCE_CLIP}")
+
+        reading = Reading(**reading, names=names_of(said["reading"]))
+
+    if engine == READ_ENGINE:
+        if reading is None:
+            raise ValueError("its voice.toml gives no reading")
+
+        # A filter graph is a program of ffmpeg's, which a voice from elsewhere does not get to run.
+        if "effect" in said:
+            raise ValueError(f"its voice.toml gives an effect, which the engine {READ_ENGINE} takes none of")
+
+        return Voice(folder, folder / "adapter.safetensors", reading=reading)
+
+    effect = table_of(said, "effect", ("filter",), EFFECT_NUMBERS)
+
+    if effect is not None and not effect["low_db"] < effect["high_db"]:
+        raise ValueError("its voice.toml gives an effect.low_db that is not below effect.high_db")
+
+    return Voice(folder, folder / "lora.pt", conversion_of(folder, said), reading,
+                 None if effect is None else Effect(**effect))
+
+
+def conversion_of(folder: Path, said: dict) -> Conversion:
     for name in ("model.pth", "model.index"):
         if not (folder / name).is_file():
             raise ValueError(f"it holds no {name}")
@@ -276,19 +321,8 @@ def voice_at(folder: Path) -> Voice:
     if type(intonation) not in (int, float) or not 0 < intonation <= MOST_INTONATION:
         raise ValueError(f"its voice.toml gives an intonation that is not a number above 0, {MOST_INTONATION} at most")
 
-    reading = table_of(said, "reading", ("reference_words",), READING_NUMBERS, ("breaths",))
-    effect = table_of(said, "effect", ("filter",), EFFECT_NUMBERS)
-
-    if reading is not None and not (folder / REFERENCE_CLIP).is_file():
-        raise ValueError(f"it holds no {REFERENCE_CLIP}")
-
-    if effect is not None and not effect["low_db"] < effect["high_db"]:
-        raise ValueError("its voice.toml gives an effect.low_db that is not below effect.high_db")
-
-    return Voice(folder, said["base_voice"], said["language"], float(said["f0_median_hz"]),
-                 float(said["index_rate"]), float(said["protect"]), float(speed), float(intonation),
-                 None if reading is None else Reading(**reading, names=names_of(said["reading"])),
-                 None if effect is None else Effect(**effect))
+    return Conversion(said["base_voice"], said["language"], float(said["f0_median_hz"]), float(said["index_rate"]),
+                      float(said["protect"]), float(speed), float(intonation))
 
 
 def voice_named(voices: Path, name: str) -> Voice:
@@ -795,8 +829,8 @@ class Service:
         self.producer = Producer(self)
         # The reader's process, None where the server is given no reader.
         self.narrator = None
-        # The lines waiting for the reader or being read by it.
-        self.narrating = 0
+        # The voices of the lines waiting for the reader or being read by it.
+        self.narrating: list[Voice] = []
         self.narrating_lock = threading.Lock()
 
         if args.reader is not None:
@@ -853,10 +887,11 @@ class Service:
 
         predictor.get_f0 = get_f0
 
-    def _warm_voice(self) -> Voice | None:
-        names = installed(self.voices)
+    def _installed_voices(self) -> list[Voice]:
+        return [voice_at(self.voices / name) for name in installed(self.voices)]
 
-        return voice_at(self.voices / names[0]) if names else None
+    def _warm_voice(self) -> Voice | None:
+        return next((voice for voice in self._installed_voices() if voice.conversion is not None), None)
 
     def _silence(self) -> Path:
         path = self.work / "silence.wav"
@@ -926,13 +961,15 @@ class Service:
                 self._load_narrator(voice)
 
     def _reading_voice(self) -> Voice | None:
-        for name in installed(self.voices):
-            voice = voice_at(self.voices / name)
+        """The voice the reader is put up for: that of the longest waiting line, and with no line one that also has a
+        converter ahead of one that has none."""
+        with self.narrating_lock:
+            if self.narrating:
+                return self.narrating[0]
 
-            if voice.reading is not None:
-                return voice
+        reading = [voice for voice in self._installed_voices() if voice.reading is not None]
 
-        return None
+        return min(reading, key=lambda voice: voice.conversion is None, default=None)
 
     def narrator_stands(self) -> None:
         """The reader is on the card: the converter leaves it, its lines going to the reader from here on."""
@@ -962,7 +999,7 @@ class Service:
         """A line for the reader is in hand: the turn is asked for, and a reader that does not stand is put up where
         the card is already held."""
         with self.narrating_lock:
-            self.narrating += 1
+            self.narrating.append(voice)
 
         self.card.want()
 
@@ -973,9 +1010,9 @@ class Service:
 
         self.producer.wake()
 
-    def narrated_line_done(self) -> None:
+    def narrated_line_done(self, voice: Voice) -> None:
         with self.narrating_lock:
-            self.narrating -= 1
+            self.narrating.remove(voice)
 
         self.producer.wake()
 
@@ -1003,8 +1040,8 @@ class Service:
                 warm = self._warm_voice()
 
                 if warm is not None:
-                    reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.language,
-                                      speed=warm.speed)
+                    reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.conversion.language,
+                                      speed=warm.conversion.speed)
 
                 self.card_reader = reader
                 journal("the card reader stands")
@@ -1040,10 +1077,12 @@ class Service:
         return reader
 
     def style(self, voice: Voice):
-        if voice.base_voice not in self._styles:
-            self._styles[voice.base_voice] = self.tts.get_voice_style(voice_name=voice.base_voice)
+        name = voice.conversion.base_voice
 
-        return self._styles[voice.base_voice]
+        if name not in self._styles:
+            self._styles[name] = self.tts.get_voice_style(voice_name=name)
+
+        return self._styles[name]
 
     def unsayable(self, text: str) -> None:
         """The whole line read through before its first byte: characters Supertonic reads none of are a refusal,
@@ -1067,8 +1106,8 @@ class Service:
             read_device = "card"
 
             if wav is None:
-                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.language,
-                                             speed=voice.speed)
+                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.conversion.language,
+                                             speed=voice.conversion.speed)
                 read_device = "processor"
         except ValueError as why:
             raise Refused(400, "unsayable-input", str(why)) from None
@@ -1101,8 +1140,8 @@ class Service:
             if self.card_reader is None or not self.card.ready():
                 return None
 
-            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=voice.language,
-                                               speed=voice.speed)[0]
+            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=voice.conversion.language,
+                                               speed=voice.conversion.speed)[0]
         except Exception as failure:
             if not out_of_card_memory(failure):
                 raise
@@ -1141,7 +1180,8 @@ class Service:
             self.card.card_lock.release()
 
     def _convert(self, converter, voice: Voice, read_path: Path, made_path: Path) -> None:
-        self._converting.intonation = voice.intonation
+        conversion = voice.conversion
+        self._converting.intonation = conversion.intonation
         converter.convert_audio(
             audio_input_path=str(read_path),
             audio_output_path=str(made_path),
@@ -1149,9 +1189,9 @@ class Service:
             index_path=str(self.index_of(voice)),
             # The semitones that bring this piece's median f0 to the voice's own.
             proposed_pitch=True,
-            proposed_pitch_threshold=voice.f0_median_hz,
-            index_rate=voice.index_rate,
-            protect=voice.protect,
+            proposed_pitch_threshold=conversion.f0_median_hz,
+            index_rate=conversion.index_rate,
+            protect=conversion.protect,
             f0_method="rmvpe",
             embedder_model="contentvec",
         )
@@ -1242,11 +1282,16 @@ class Service:
                 request.get("response_format") or "opus", passage)
 
 
+def live(voice: Voice, format: str) -> bool:
+    """Whether a line is spoken without the reader rather than waited on: a `pcm` one of a voice that can be."""
+    return format == "pcm" and voice.conversion is not None
+
+
 def narrated(voice: Voice) -> dict:
     """The voice as the reader is told it."""
     reading = voice.reading
 
-    return {"folder": str(voice.folder), "reference_words": reading.reference_words,
+    return {"folder": str(voice.folder), "adapter": str(voice.adapter), "reference_words": reading.reference_words,
             "temperature": reading.temperature, "top_p": reading.top_p, "breaths": reading.breaths,
             "names": list(reading.names)}
 
@@ -1445,6 +1490,9 @@ def handler(service: Service):
             if voice.reading is not None and service.narrator is not None and self.read(voice, text, format, passage):
                 return
 
+            if voice.conversion is None:
+                return self.refuse(Refused(503, "reader-away", "the reader that speaks this voice is away"))
+
             try:
                 service.unsayable(text)
             except Refused as refused:
@@ -1460,8 +1508,9 @@ def handler(service: Service):
             self.answer_json(200, {"use": service.card_allowed})
 
         def read(self, voice: Voice, text: str, format: str, passage: str | None) -> bool:
-            """The line answered by the reader as one stream; False where it is to be spoken without it, nothing of an
-            answer sent yet. A `pcm` line takes the reader only where it stands ready, an `opus` one waits for it."""
+            """The line answered by the reader as one stream; False where the reader makes nothing of it, nothing of an
+            answer sent yet. A `pcm` line of a converted voice takes the reader only where it stands ready; every other
+            line waits for it."""
             if not service.card_allowed:
                 return False
 
@@ -1471,7 +1520,7 @@ def handler(service: Service):
             service.narrate(voice)
 
             try:
-                if format == "opus":
+                if not live(voice, format):
                     service.narrator.wait_ready(losses, deadline, self.caller_gone)
 
                     if self.caller_gone():
@@ -1489,14 +1538,14 @@ def handler(service: Service):
                 finally:
                     service.narrator.drop(line)
             finally:
-                service.narrated_line_done()
+                service.narrated_line_done(voice)
 
         def stream(self, line, voice: Voice, format: str, began: float, deadline: float) -> bool:
             asked = time.monotonic()
 
             def waited_out() -> bool:
                 # Before its first sound a line is not held for a reader that left the card.
-                away = not service.narrator.ready() and (format == "pcm" or time.monotonic() >= deadline)
+                away = not service.narrator.ready() and (live(voice, format) or time.monotonic() >= deadline)
 
                 return away or self.caller_gone()
 
@@ -1508,8 +1557,7 @@ def handler(service: Service):
 
                     return True
 
-                journal(f"the reader made nothing of a line ({'it was away' if event is None else event[1]}), "
-                        "so it is spoken without it")
+                journal(f"the reader made nothing of a line ({'it was away' if event is None else event[1]})")
 
                 return False
 

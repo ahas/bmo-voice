@@ -7,31 +7,37 @@
 //   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models, and where a
 //       voice has a `[reading]` table the reader's environment and weights
 //   bun scripts/voice-speech.ts push   [--node <name>]   the server, the voices, the token and the unit; restarts it
-//   bun scripts/voice-speech.ts sync   [--node <name>]   set up what the node lacks or holds another of, then push
-//                                                        where the stamp the last one left differs
+//   bun scripts/voice-speech.ts sync   [--node <name>]   stop a retired server's unit, then `lay`
+//   bun scripts/voice-speech.ts lay    [--node <name>]   set up what the node lacks or holds another of, then bring what
+//                                                        differs from the last stamp: the voices alone with no restart,
+//                                                        anything else by a push
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
 //       the folder's `voice.toml`, `model.pth` and `model.index`, with a reading voice's `reference.wav` and `lora.pt`,
 //       kept as the voice `<name>`, the nodes set up where they lack what it needs, and pushed
+//   bun scripts/voice-speech.ts export <name> --to <folder> [--node <name>]
+//       the reading voice `<name>` written into `<folder>` as a voice a repository carries: `reference.wav`, its
+//       `lora.pt` turned into `adapter.safetensors` on a voice node, and a `voice.toml` draft to be completed
 //
 // Every verb but nodes and adapter acts on every node of the voice node list, side by side, unless `--node` names
-// one. The server listens on the address `[speech_server]` names, on each node's own loopback, and is asked only
-// through that node's shell; with no such table `sync` does nothing.
+// one, and export works on one node. The server listens on the address `[speech_server]` names, on each node's own
+// loopback, and is asked only through that node's shell; with no such table `sync` and `lay` do nothing.
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { machinesAddress } from "./lib/node";
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
-import { applioPlace, environment, environmentDigest, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsPlace, weightsSnapshot } from "./lib/speech-environment";
+import { applioPlace, environment, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsPlace, weightsSnapshot } from "./lib/speech-environment";
 import { nowSeconds, store } from "./lib/store";
-import { anyNodeShell, keptNodeToken, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
+import { anyNodeShell, keptNodeToken, pushDue, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
 import type { NodeShell } from "./lib/node-shell";
 
-const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|health|voices [--node <name>] | install <name> --from <folder> [--node <name>]";
+const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|lay|health|voices [--node <name>] | install <name> --from <folder> [--node <name>] | export <name> --to <folder> [--node <name>]";
 const args = process.argv.slice(2);
 const verb = args[0] ?? "";
 const argValue = (name: string): string | null => {
@@ -56,6 +62,10 @@ const retiredUnit = "bmo-voice-server.service";
 // The model a voice's `voice.toml` names for this server, and the files a voice is made of.
 const engine = "supertonic-rvc";
 const voiceFiles = ["voice.toml", "model.pth", "model.index"];
+// What a repository carries of a voice's adapter.
+const safeAdapterFile = "adapter.safetensors";
+// The most bytes a repository voice's adapter holds (the tool host's docs/catalogue.md, 「Kinds」).
+const mostAdapterBytes = 100 * 1024 * 1024;
 // What a voice with a `[reading]` table is made of besides: its delivery clip, and its adapter where it has one.
 const referenceFile = "reference.wav";
 const adapterFile = "lora.pt";
@@ -87,8 +97,9 @@ const say = (node: Node, what: string): void => console.log(`voice-speech: ${nod
 // The verb done on every node side by side, or on the one `--node` names. A node that could not be reached or refused
 // is said and the others finish; the verb then fails, naming the ones that did.
 async function everyNode(work: (node: Node) => Promise<void>): Promise<void> {
-  // A sync runs at every deployment: with nothing keeping machines there is none to bring up to date.
-  if (verb === "sync" && machinesAddress() === null) {
+  // A sync runs at every deployment and a lay at every change of a voice: with nothing keeping machines there is none
+  // to bring up to date.
+  if ((verb === "sync" || verb === "lay") && machinesAddress() === null) {
     return;
   }
 
@@ -275,7 +286,7 @@ async function prepare(node: Node): Promise<void> {
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: readingFiles(), unit: unitText(), environment: environmentDigest(readingWanted()), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: readingFiles(), unit: unitText(), environment: speechDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.
@@ -289,6 +300,13 @@ function voicesPacked(): Uint8Array {
 
   return packed;
 }
+
+async function layVoices(node: Node, home: string, voices: Uint8Array): Promise<void> {
+  await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
+  await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
+}
+
+const leaveStamp = async (node: Node, stamp: string): Promise<void> => void (await mustRun(node.shell, `cat > ~/${stampPlace}`, `${stamp}\n`));
 
 async function push(node: Node): Promise<void> {
   const secret = token();
@@ -310,8 +328,7 @@ async function push(node: Node): Promise<void> {
     await node.shell.put(`${home}/${VOICE_PLACE}/${readingNames[at]}`, file);
   }
 
-  await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
-  await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
+  await layVoices(node, home, voices);
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);
   await mustRun(node.shell, `cat > ~/.config/systemd/user/${unit}`, text);
   await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit} && systemctl --user restart ${unit}`);
@@ -321,25 +338,36 @@ async function push(node: Node): Promise<void> {
 
   say(node, `the server answers with ${standing.length === 0 ? "no voice installed" : `the voices ${standing.join(", ")}`}`);
   // Only a server that answered is stamped, so a push that fell over short of it is still due.
-  await mustRun(node.shell, `cat > ~/${stampPlace}`, `${stamp}\n`);
+  await leaveStamp(node, stamp);
 }
 
 async function sync(node: Node): Promise<void> {
   // Ahead of the build, so a node whose build fails does not go on running it.
   await mustRun(node.shell, `if [ -f ~/.config/systemd/user/${retiredUnit} ]; then systemctl --user disable --quiet --now ${retiredUnit}; fi`);
 
+  await lay(node);
+}
+
+async function lay(node: Node): Promise<void> {
   await prepare(node);
 
+  // Read after the build, which empties it.
   const standing = (await mustRun(node.shell, `cat ~/${stampPlace} 2>/dev/null || true`)).trim();
+  const stamp = stampNow();
 
-  if (standing === stampNow()) {
-    say(node, "the node already holds what a push would bring");
-
-    return;
+  switch (pushDue(standing, stamp)) {
+    case "nothing":
+      say(node, "the node already holds what a push would bring");
+      break;
+    case "voices":
+      await layVoices(node, await nodeHome(node.shell), voicesPacked());
+      await leaveStamp(node, stamp);
+      say(node, "laid the voices; the server goes on");
+      break;
+    case "all":
+      say(node, `${standing === "" ? "the node carries no stamp" : "the node holds something else"}; pushing`);
+      await push(node);
   }
-
-  say(node, `${standing === "" ? "the node carries no stamp" : "the node holds something else"}; pushing`);
-  await push(node);
 }
 
 // The voice taken into the data root's speech voices, whole or not at all, then pushed to the nodes.
@@ -393,6 +421,93 @@ async function install(): Promise<void> {
 
     say(node, `${name} is installed and the server lists it`);
   });
+}
+
+// The path of `folder` under the top of the git checkout it stands in, empty at the top and outside a checkout.
+function repositoryPath(folder: string): string {
+  const said = Bun.spawnSync(["git", "-C", folder, "rev-parse", "--show-prefix"]);
+
+  return said.exitCode === 0 ? said.stdout.toString().trim() : "";
+}
+
+// A voice's `lora.pt` as the `adapter.safetensors` a repository voice carries, made and checked in the node's Applio
+// environment, in a folder of its own there that is gone afterwards.
+async function safeAdapter(node: Node, adapter: string): Promise<Uint8Array> {
+  const python = `~/${applioPlace}/.venv/bin/python`;
+
+  await mustRun(node.shell, `test -x ${python} || { echo "the speech server's environment is not on this node; run setup" >&2; exit 1; }`);
+  const apart = (await mustRun(node.shell, `mktemp -d ~/${VOICE_PLACE}/export.XXXXXX`)).trim();
+
+  try {
+    await node.shell.put(`${apart}/adapter_export.py`, readFileSync(join(releaseRoot, "synth/adapter_export.py")));
+    await node.shell.put(`${apart}/reading.py`, readFileSync(join(releaseRoot, "synth/reading.py")));
+    await node.shell.put(`${apart}/${adapterFile}`, readFileSync(adapter));
+    await mustRun(node.shell, `cd ${shellWord(apart)} && PYTHONDONTWRITEBYTECODE=1 ${python} adapter_export.py ${adapterFile} ${safeAdapterFile}`);
+
+    return await node.shell.get(`${apart}/${safeAdapterFile}`);
+  } finally {
+    await mustRun(node.shell, `rm -rf ${shellWord(apart)}`);
+  }
+}
+
+// A voice of the data root written into a folder as one a repository carries. Its source and license are the maker's
+// to say, so the draft leaves them empty, and the description with them.
+async function exportVoice(): Promise<void> {
+  const name = args[1] ?? "";
+  const to = argValue("--to");
+
+  if (name === "" || name !== basename(name) || name.startsWith(".") || name.startsWith("--") || to === null) {
+    fail("export takes a voice's name and --to <folder>");
+  }
+
+  const from = join(speechVoicesFolder(), name);
+
+  if (!reads(from) || !existsSync(join(from, referenceFile))) {
+    fail(`${name} is no voice with a [reading] table and a ${referenceFile}, so a repository cannot carry it`);
+  }
+
+  if (existsSync(join(to, "voice.toml"))) {
+    fail(`${to}/voice.toml is already there`);
+  }
+
+  const said = Bun.TOML.parse(readFileSync(join(from, "voice.toml"), "utf8")) as { language?: string; reading: object };
+  let adapter: Uint8Array | null = null;
+
+  if (existsSync(join(from, adapterFile))) {
+    const node = argValue("--node") ?? (await voiceNodeNames())[0];
+
+    if (node === undefined) {
+      fail("the voice node list is empty, so there is no node to read the adapter on");
+    }
+
+    adapter = await safeAdapter({ name: node, shell: await voiceNodeShell(node) }, join(from, adapterFile));
+
+    if (adapter.length > mostAdapterBytes) {
+      fail(`the adapter is ${adapter.length} bytes, and a repository voice carries ${mostAdapterBytes} at most`);
+    }
+  }
+
+  const files = [{ name: referenceFile, bytes: readFileSync(join(from, referenceFile)) as Uint8Array }];
+
+  if (adapter !== null) {
+    files.push({ name: safeAdapterFile, bytes: adapter });
+  }
+
+  mkdirSync(to, { recursive: true });
+  const under = repositoryPath(to);
+
+  for (const file of files) {
+    writeFileSync(join(to, file.name), file.bytes);
+  }
+
+  const draft = {
+    voice: { name, title: name, description: "", speaks: said.language ?? "", source: "", license: "" },
+    reading: said.reading,
+    file: files.map((file) => ({ name: file.name, path: `${under}${file.name}`, sha256: createHash("sha256").update(file.bytes).digest("hex"), bytes: file.bytes.length })),
+  };
+
+  writeFileSync(join(to, "voice.toml"), Bun.TOML.stringify(draft) as string);
+  console.log(`voice-speech: ${name} is written into ${to}; fill in description, speaks, source and license in its voice.toml`);
 }
 
 // The voice node list, shown. Which nodes it holds is the card master's to change, through the adapter below.
@@ -530,10 +645,11 @@ try {
       await everyNode(push);
       break;
     case "sync":
+    case "lay":
       if (settings().speech_server === undefined) {
         console.log("voice-speech: the settings name no [speech_server], so there is nothing to do");
       } else {
-        await everyNode(sync);
+        await everyNode(verb === "sync" ? sync : lay);
       }
       break;
     case "health":
@@ -544,6 +660,9 @@ try {
       break;
     case "install":
       await install();
+      break;
+    case "export":
+      await exportVoice();
       break;
     default:
       fail(usage);
