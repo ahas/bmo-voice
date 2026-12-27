@@ -436,6 +436,137 @@
         ]
       }
     },
+    "/voices/{voiceName}/waiting-sounds": {
+      "get": {
+        "operationId": "listWaitingSounds",
+        "tags": [
+          "voices"
+        ],
+        "summary": "The names of the sounds the voice makes while an answer is thought of.",
+        "responses": {
+          "200": {
+            "description": "The names of the sounds the voice makes while an answer is thought of.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/stringPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "voiceName",
+            "in": "path",
+            "required": true,
+            "description": "The voice's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Owner-Key",
+            "in": "header",
+            "required": false,
+            "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The last sound's name; the page starts past it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "1 to 1,000; 100 where absent.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/voices/{voiceName}/waiting-sounds/{name}": {
+      "get": {
+        "operationId": "readWaitingSound",
+        "tags": [
+          "voices"
+        ],
+        "summary": "One waiting sound of the voice, a WAV.",
+        "responses": {
+          "200": {
+            "description": "One waiting sound of the voice, a WAV.",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "voiceName",
+            "in": "path",
+            "required": true,
+            "description": "The voice's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The waiting sound's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Owner-Key",
+            "in": "header",
+            "required": false,
+            "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
     "/syntheses": {
       "post": {
         "operationId": "createSynthesis",
@@ -2875,6 +3006,25 @@
           "path"
         ],
         "description": "One file of a voice in its repository; its digest and length may be left out of a request, and always stand in an\nanswer for a file in place."
+      },
+      "stringPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "description": "One page of a list: its items, and whether anything stands past the last of them."
       },
       "NewSynthesis": {
         "type": "object",

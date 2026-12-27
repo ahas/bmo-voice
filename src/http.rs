@@ -30,6 +30,7 @@ mod speech_services;
 mod syntheses;
 mod transcriptions;
 mod voice_sample;
+mod voice_waiting;
 mod voiceprints;
 mod voices;
 mod words;
@@ -170,6 +171,8 @@ pub fn router(served: Served) -> Router {
       get(voices::read_voice).put(voices::put_voice).delete(voices::delete_voice),
     )
     .route("/voices/{voiceName}/sample", get(voice_sample::read_sample))
+    .route("/voices/{voiceName}/waiting-sounds", get(voice_waiting::list))
+    .route("/voices/{voiceName}/waiting-sounds/{name}", get(voice_waiting::read_sound))
     .route("/syntheses", post(syntheses::create_synthesis))
     .route("/syntheses/{synthesisId}", get(syntheses::read_synthesis))
     .route("/syntheses/{synthesisId}/sound", get(syntheses::synthesis_sound))

@@ -330,6 +330,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   `scripts/voice-install.ts` carries `voice.toml` alone, so the user puts the files into the voice's folder under the
   voices folder. A file that is missing, does not read, is silent or breaks these bounds is left out and told in the
   journal. A voice with no such table gives no alert and tells nothing.
+- **A voice may name waiting sounds** in a `[waiting]` table of its `voice.toml`, each a name with a WAV file, under
+  the bounds of an alert's file. They are handed out as they are (`docs/boundary-api.md`, 「Voices」) and never joined
+  into a line. The engine ships none, and the user puts them into the voice's folder.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **No served voice takes a continuation prompt.** The prompt columns stand only on the retired VoxCPM2 rows.

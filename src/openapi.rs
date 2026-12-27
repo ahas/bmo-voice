@@ -44,6 +44,17 @@ fn voice_key() -> Value {
   })
 }
 
+/// The path's waiting sound.
+fn waiting_key() -> Value {
+  json!({
+    "name": "name",
+    "in": "path",
+    "required": true,
+    "description": "The waiting sound's name.",
+    "schema": { "type": "string" },
+  })
+}
+
 /// The account a voice is an account's own of.
 fn owner_key(required: bool) -> Value {
   json!({
@@ -375,6 +386,46 @@ pub fn openapi() -> Value {
         },
       }),
       &["unauthorized", "not-found", "voice-not-ready", "no-sample-sentence", "reader-away"],
+    ),
+  );
+  path(
+    "/voices/{voiceName}/waiting-sounds",
+    "get",
+    operation(
+      "listWaitingSounds",
+      "voices",
+      "The names of the sounds the voice makes while an answer is thought of.",
+      Asked {
+        parameters: [
+          vec![voice_key(), owner_key(false)],
+          page_params("The last sound's name; the page starts past it."),
+        ]
+        .concat(),
+        body: None,
+      },
+      200,
+      json_answer::<Page<String>>(&mut generator),
+      &["unauthorized", "bad-request", "not-found"],
+    ),
+  );
+  path(
+    "/voices/{voiceName}/waiting-sounds/{name}",
+    "get",
+    operation(
+      "readWaitingSound",
+      "voices",
+      "One waiting sound of the voice, a WAV.",
+      Asked {
+        parameters: vec![voice_key(), waiting_key(), owner_key(false)],
+        body: None,
+      },
+      200,
+      json!({
+        "audio/wav": {
+          "schema": { "type": "string", "contentEncoding": "binary" },
+        },
+      }),
+      &["unauthorized", "not-found"],
     ),
   );
   path(

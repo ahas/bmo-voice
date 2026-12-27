@@ -6,7 +6,7 @@ use bmo_voice::script::reading::Language;
 use bmo_voice::script::unconverted::{Finding, found};
 
 /// Written words and spoken words that keep every Hangul word, each changed only as the rules allow.
-const KEPT: [(&str, &str); 11] = [
+const KEPT: [(&str, &str); 13] = [
   // The breaks a speaker does not make are closed up.
   (
     "응답 시간은 1.2초, 오류율은 0.5%입니다.",
@@ -27,6 +27,9 @@ const KEPT: [(&str, &str); 11] = [
   ("\u{E001}임시 변수\u{E002} 값을 지웁니다.", "값을 지웁니다."),
   // Words a time is told in are added.
   ("15:30에 시작합니다.", "오후 세시 삼십분에 시작합니다."),
+  // A filler and a pause added before a sentence or inside it are no word left out.
+  ("그 설정은 지금 확인하고 있어요.", "음… 그 설정은 지금 확인하고 있어요."),
+  ("그 설정은 지금 확인하고 있어요.", "그 설정은, 어… 지금 확인하고 있어요."),
   // An English line's words are not looked for.
   ("The 오류율 is 0.5%.", "The error rate is zero point five percent."),
 ];

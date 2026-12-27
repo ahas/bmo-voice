@@ -143,11 +143,17 @@ asking `Accept: application/json`.
 | `PUT /voices/{voiceName}` | `item?`, `title`, `speaks`, `source`, `license`, `licenseUrl?`, `repository`, `commit`, `reading`, `files` | the account's voice, its files being fetched |
 | `DELETE /voices/{voiceName}` | | 204 |
 | `GET /voices/{voiceName}/sample` | | one short line spoken in the voice, `audio/ogg` |
+| `GET /voices/{voiceName}/waiting-sounds` | `after`, `limit` | a page of the names of the voice's waiting sounds, in name order |
+| `GET /voices/{voiceName}/waiting-sounds/{name}` | | one waiting sound, `audio/wav` |
 
 - **A voice:** `name` (its key), `language` (the language data's code for the language it speaks),
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
   folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is one the voice speaks, among the policy's `engines`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
+- **Waiting sounds** are the small sounds a voice makes while an answer is thought of, the files its folder's
+  `[waiting]` table names (`docs/voice-plan.md`, 「The voices」), seen by the same rule as the voice. A voice with no
+  such table has an empty list. A name the table does not hold, or whose file does not meet its bounds, is 404
+  `not-found`.
 - **The cursor is the last voice's `name`.** A name no voice holds is answered 404 `not-found`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
   voice, each one English word: `neutral`, `happy`, `sad`, `surprised`, `angry`, `sleepy`, `laughing`,
@@ -403,6 +409,8 @@ any other way.
     slash, a mark of code or a call's empty parentheses, and a span the script marks as code are said for what they
     are or left out, and are not looked for. An English line's words are not looked for. The check names the written
     word it did not find.
+- **Words added are not refused:** a filler or a pause a caller adds to its `spoken` leaves every written word and
+  number said, so it passes.
 - **The check is held against the line as the mechanical conversion gave it,** whatever wrote the spoken words: a
   caller's `spoken` and the conversion's own words alike. A word the table or the figure rules settled is therefore
   looked for as the code wrote it, and a `spoken` that says it otherwise does not stand. Nothing the check refuses is

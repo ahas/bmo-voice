@@ -57,18 +57,42 @@ const FULL_SCALE: f64 = 32_768.0;
 struct Declared {
   #[serde(default)]
   alerts: BTreeMap<String, String>,
+  #[serde(default)]
+  waiting: BTreeMap<String, String>,
 }
 
 /// The `[alerts]` table of a voice folder's `voice.toml`: each sound's name with its WAV file, a path from the folder.
 /// Empty where the file holds no such table.
 pub fn declared(folder: &Path) -> Result<BTreeMap<String, String>, String> {
+  tables(folder).map(|declared| declared.alerts)
+}
+
+/// The `[waiting]` table of the same file: the sounds a voice makes while an answer is thought of.
+pub fn waiting(folder: &Path) -> Result<BTreeMap<String, String>, String> {
+  tables(folder).map(|declared| declared.waiting)
+}
+
+/// The bytes of a waiting sound's file, held to the bounds of an alert's; none where the table holds no such name,
+/// the reason where its file does not meet them.
+pub fn waiting_sound(folder: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+  let Some(file) = waiting(folder)?.remove(name) else {
+    return Ok(None);
+  };
+  let file = inside(folder, &file)?;
+
+  Alert::read(&file)?;
+
+  std::fs::read(&file)
+    .map(Some)
+    .map_err(|why| format!("{} cannot be read: {why}", file.display()))
+}
+
+fn tables(folder: &Path) -> Result<Declared, String> {
   let file = folder.join("voice.toml");
   let text =
     std::fs::read_to_string(&file).map_err(|why| format!("{} cannot be read: {why}", file.display()))?;
 
-  toml::from_str::<Declared>(&text)
-    .map(|declared| declared.alerts)
-    .map_err(|why| format!("{} does not read: {why}", file.display()))
+  toml::from_str::<Declared>(&text).map_err(|why| format!("{} does not read: {why}", file.display()))
 }
 
 /// The sounds of these names a voice folder gives, read at the call. One the folder does not name, or whose file is no

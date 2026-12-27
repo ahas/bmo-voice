@@ -52,4 +52,5 @@ mod transcriber_card;
 mod transcriptions;
 mod turn_model;
 mod voice_names;
+mod voice_waiting;
 mod voiceprints;
