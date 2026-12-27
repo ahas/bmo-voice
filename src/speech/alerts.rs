@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::script::convert;
 use crate::script::reading::{Language, VoiceName};
-use crate::script::spoken::{finished_script, spoken_script};
+use crate::script::spoken::{finished_script, script_in};
 use crate::speech::spoken::mechanical;
 
 /// The rate of an alert's samples, that of the bare samples a speech API answers.
@@ -422,7 +422,7 @@ pub fn place_in_text(
   names: &[VoiceName],
 ) -> Option<usize> {
   let (cut, _) = text.char_indices().nth(at)?;
-  let script = finished_script(&spoken_script(&text[..cut]));
+  let script = finished_script(&script_in(&text[..cut], Some(language), None));
   let conversion = convert::convert(&script, language, names).ok()?;
   let before = mechanical(&conversion, language).ok()?.words;
 

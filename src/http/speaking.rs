@@ -67,6 +67,7 @@ async fn converted_words(context: &Context, id: i64, words: &Words) -> Result<St
     crate::speech::spoken::Unspeakable::Unfilled(why) => {
       format!("the spoken words could not be converted: {why}")
     }
+    crate::speech::spoken::Unspeakable::SpokenNeeded(needed) => needed.to_string(),
   })?;
   let held = record(&conversion, made.found.map(|found| found.to_string()), Some(SpokenFrom::Code));
 
@@ -585,7 +586,7 @@ async fn speak_by_service(
   let asked = std::time::Instant::now();
   let mut answering = reached
     .provider
-    .speak(reached.call(), &reached.voice, text, Some(language.code()))
+    .speak(reached.call(), &reached.voice, text, language.named_code())
     .await
     .map_err(|why| reached.failed(why).error)?;
   let unwritten = |why: std::io::Error| format!("the speech service's sound could not be written: {why}");

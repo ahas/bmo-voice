@@ -1,0 +1,29 @@
+{
+  "lines": [
+    {
+      "language": "ja",
+      "text": "Job#5683を確認しました。残りは3件です。",
+      "spoken": "ジョブのごせんろっぴゃくはちじゅうさんを確認しました。残りはさんけんです。",
+      "plain": "確認しました。",
+      "parts": ["Job#5683", "3"]
+    },
+    {
+      "language": "zh-CN",
+      "text": "Job#5683已经完成，还剩3个任务。",
+      "spoken": "工作编号五六八三已经完成，还剩三个任务。",
+      "plain": "已经完成了。",
+      "parts": ["Job#5683", "3"]
+    },
+    {
+      "language": "de",
+      "text": "Job#5683 ist fertig, noch 3 Aufgaben.",
+      "spoken": "Auftrag fünftausendsechshundertdreiundachtzig ist fertig, noch drei Aufgaben.",
+      "plain": "Alles ist fertig.",
+      "parts": ["Job#5683", "3"]
+    }
+  ],
+  "markdown": "1. 完了しました。\n2. `cargo check` を実行します。\n3. 詳しくは https://example.com/a_b_c を見てください。",
+  "gpuInJapanese": "GPUを使います。",
+  "hanjaInKorean": "서울 漢城 에 다녀왔어요.",
+  "numerals": "二〇二六年～"
+}

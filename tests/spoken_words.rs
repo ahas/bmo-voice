@@ -28,6 +28,7 @@ use sqlx::postgres::PgConnection;
 use sqlx::{Connection, Executor, Row};
 use tower::ServiceExt;
 
+use super::other_languages;
 use super::scratch::{Scratch, address_of};
 use super::support::SettingsText;
 
@@ -241,6 +242,18 @@ fn a_lines_language_is_the_one_more_of_its_words_are_written_in() {
   assert_eq!(Language::of_line("Job#5650 is live."), Some(Language::En));
   assert_eq!(Language::of_line("Job#5650"), None, "an item number alone says no language");
   assert_eq!(Language::of_line("   "), None);
+
+  let data = other_languages::lines();
+  let undetermined = |text: &Value| {
+    let said = Language::of_line(text.as_str().expect("a line")).expect("a language");
+
+    assert_eq!((said.code(), said.named_code()), ("und", None), "{text}");
+  };
+
+  undetermined(&data["lines"][0]["text"]);
+  undetermined(&data["lines"][1]["text"]);
+  undetermined(&data["gpuInJapanese"]);
+  assert_eq!(Language::of_line(data["hanjaInKorean"].as_str().expect("a line")), Some(Language::Ko));
 }
 
 #[tokio::test]
@@ -628,7 +641,7 @@ async fn spoken_words_a_caller_gives_are_checked_and_refused_naming_the_word_nev
     &engine,
     "POST",
     "/syntheses",
-    Some(json!({ "voiceName": "voice-a", "text": "Up.", "spoken": "Up.", "language": "fr" })),
+    Some(json!({ "voiceName": "voice-a", "text": "Up.", "spoken": "Up.", "language": "french" })),
   )
   .await;
 

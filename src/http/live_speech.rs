@@ -327,7 +327,7 @@ async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<a
 
   served_voice(&row)?;
 
-  let script = script(&asked.text)?;
+  let script = script(&asked.text, asked.language.as_deref(), Some(&row))?;
   let language = line_language(asked.language.as_deref(), &script, &row)?;
   let words = converted(context, language, &script).await?;
   let speech = api::of(&row).map_err(Refused::failed)?;
@@ -363,7 +363,7 @@ async fn said_by_a_service(
     Some(name) => Some(named_voice(context, name).await?),
     None => None,
   };
-  let script = script(&asked.text)?;
+  let script = script(&asked.text, asked.language.as_deref(), row.as_ref())?;
   let language = match &asked.language {
     Some(named) => Some(
       Language::parse(named)
@@ -377,7 +377,7 @@ async fn said_by_a_service(
   };
   let answering = reached
     .provider
-    .speak(reached.call(), &reached.voice, &words, language.map(Language::code))
+    .speak(reached.call(), &reached.voice, &words, language.as_ref().and_then(Language::named_code))
     .await
     .map_err(|why| reached.failed(why))?;
 
@@ -385,8 +385,9 @@ async fn said_by_a_service(
 }
 
 // The written line as a script for the ear.
-fn script(text: &str) -> Result<String, Refused> {
-  let script = spoken::finished_script(&spoken::spoken_script(text));
+fn script(text: &str, named: Option<&str>, row: Option<&voices::VoiceRow>) -> Result<String, Refused> {
+  let voice = row.and_then(|row| Language::parse(&row.language));
+  let script = spoken::finished_script(&spoken::script_in(text, named.and_then(Language::parse), voice));
 
   if script.trim().is_empty() {
     return Err(Refused::bad_request("a speech stream says a text; this one has nothing to say"));

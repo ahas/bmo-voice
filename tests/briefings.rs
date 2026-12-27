@@ -865,7 +865,7 @@ async fn a_voice_whose_engine_file_does_not_read_is_refused_naming_it_and_no_eng
   }
 }
 
-// A line a stopped process left with no language recorded, or one the spoken words do not know, fails naming that,
+// A line a stopped process left with no language recorded, or one that is no language code, fails naming that,
 // and is never spoken in its voice's language.
 #[tokio::test]
 async fn a_line_taken_up_with_no_language_or_an_unknown_one_fails_naming_it() {
@@ -879,7 +879,7 @@ async fn a_line_taken_up_with_no_language_or_an_unknown_one_fails_naming_it() {
 
   for (language, expected) in [
     (None, "no language was recorded"),
-    (Some("xx"), "the language xx it was taken in with is none the spoken words know"),
+    (Some("unknown"), "the language unknown it was taken in with is no language code"),
   ] {
     let Taken::New(id) = store::syntheses::insert(db, &left_line("voice-b", "Left.", "ko"))
       .await

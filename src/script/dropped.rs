@@ -23,10 +23,11 @@ trait KeptWords: Sync {
 }
 
 impl Language {
-  fn kept_words(self) -> &'static dyn KeptWords {
+  fn kept_words(self) -> Option<&'static dyn KeptWords> {
     match self {
-      Self::Ko => &Korean,
-      Self::En => &English,
+      Self::Ko => Some(&Korean),
+      Self::En => Some(&English),
+      Self::Other(_) => None,
     }
   }
 }
@@ -55,7 +56,7 @@ pub fn dropped(
   language: Language,
   agreed: &[(String, String)],
 ) -> Option<Dropped> {
-  let words = language.kept_words();
+  let words = language.kept_words()?;
   let spoken = words.plain(spoken);
   let mut from = 0;
 

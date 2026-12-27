@@ -397,6 +397,7 @@ pub fn openapi() -> Value {
         "retired-voice",
         "unknown-emotion",
         "unconverted-run",
+        "spoken-needed",
       ],
     ),
   );
@@ -457,6 +458,7 @@ pub fn openapi() -> Value {
         "retired-voice",
         "unknown-emotion",
         "unconverted-run",
+        "spoken-needed",
         "service-gone",
         "service-not-allowed",
       ],
@@ -623,7 +625,7 @@ pub fn openapi() -> Value {
       },
       200,
       json_answer::<SpokenConversion>(&mut generator),
-      &["unauthorized", "bad-request", "unconverted-run", "spoken-too-long"],
+      &["unauthorized", "bad-request", "unconverted-run", "spoken-needed", "spoken-too-long"],
     ),
   );
   path(
@@ -895,6 +897,7 @@ pub fn openapi() -> Value {
         "not-found",
         "retired-voice",
         "failed",
+        "spoken-needed",
         "spoken-too-long",
         "service-gone",
         "service-not-allowed",

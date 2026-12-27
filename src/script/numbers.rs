@@ -39,10 +39,11 @@ trait NumberWords: Sync {
 }
 
 impl Language {
-  fn number_words(self) -> &'static dyn NumberWords {
+  fn number_words(self) -> Option<&'static dyn NumberWords> {
     match self {
-      Self::Ko => &Korean,
-      Self::En => &English,
+      Self::Ko => Some(&Korean),
+      Self::En => Some(&English),
+      Self::Other(_) => None,
     }
   }
 }
@@ -160,7 +161,9 @@ fn is_said(words: &dyn NumberWords, number: &Number<'_>, spoken: &str) -> bool {
 /// The first number of `written` that `spoken` does not say in any reading the language gives it, or none where
 /// the spoken words say every one. A template the reading of the number is filled into that does not fill is an error.
 pub fn misread(written: &str, spoken: &str, language: Language) -> Result<Option<Misread>, Unfilled> {
-  let words = language.number_words();
+  let Some(words) = language.number_words() else {
+    return Ok(None);
+  };
   let spoken = words.plain(spoken);
 
   let Some(number) = numbers(written).into_iter().find(|number| !is_said(words, number, &spoken)) else {

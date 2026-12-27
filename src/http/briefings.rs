@@ -146,7 +146,8 @@ pub(super) async fn create_briefing(
   let voice = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
   let db = &served.context.db;
-  let script = script_of(&asked.text);
+  let named = asked.language.as_deref().and_then(Language::parse);
+  let script = script_of(&asked.text, named, Language::parse(&voice.language));
   let language = line_language(asked.language.as_deref(), &script, &voice)?;
   let words =
     words_of(&served.context, script, asked.spoken.as_deref(), language, asked.asked_by.clone()).await?;
@@ -239,7 +240,7 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
         _ if row.service.is_some() => "it was being said by a registered speech service".to_owned(),
         None => "no language was recorded for it when it was taken in".to_owned(),
         Some(named) if Language::parse(named).is_none() => {
-          format!("the language {named} it was taken in with is none the spoken words know")
+          format!("the language {named} it was taken in with is no language code")
         }
         Some(_) => format!("its voice {} is gone or not served", row.voice_name),
       };

@@ -465,6 +465,7 @@
           "retired-voice",
           "unknown-emotion",
           "unconverted-run",
+          "spoken-needed",
           "forbidden",
           "access-unchecked"
         ],
@@ -595,6 +596,7 @@
           "retired-voice",
           "unknown-emotion",
           "unconverted-run",
+          "spoken-needed",
           "service-gone",
           "service-not-allowed",
           "forbidden",
@@ -1097,6 +1099,7 @@
           "unauthorized",
           "bad-request",
           "unconverted-run",
+          "spoken-needed",
           "spoken-too-long",
           "forbidden",
           "access-unchecked"
@@ -1763,6 +1766,7 @@
           "not-found",
           "retired-voice",
           "failed",
+          "spoken-needed",
           "spoken-too-long",
           "service-gone",
           "service-not-allowed",

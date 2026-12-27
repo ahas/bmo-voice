@@ -10,6 +10,7 @@ use super::{Refused, Served, body_of, page, page_size, query_of};
 use crate::script::reading::Language;
 use crate::script::sentences::sentences_of;
 use crate::script::spoken;
+use crate::speech::spoken::Unspeakable;
 use crate::store::{hearing_corrections, voices};
 use crate::wire::{
   HearingCorrection, NewHearingCorrection, NewScriptReading, NewSpokenConversion, NewVoiceName, Page,
@@ -26,13 +27,8 @@ pub(super) async fn create_script_reading(
 ) -> Result<Json<ScriptReading>, Refused> {
   let asked = body_of(read)?;
 
-  if let Some(language) = &asked.language
-    && Language::parse(language).is_none()
-  {
-    return Err(Refused::bad_request(format!("there is no language {language}")));
-  }
-
-  let script = spoken::spoken_script(&asked.text);
+  let language = named_language(asked.language.as_deref())?;
+  let script = spoken::script_in(&asked.text, language, None);
   let sentences = sentences_of(&script);
 
   Ok(Json(ScriptReading { script, sentences }))
@@ -45,26 +41,26 @@ pub(super) async fn create_spoken_conversion(
   read: Result<Json<NewSpokenConversion>, JsonRejection>,
 ) -> Result<Json<SpokenConversion>, Refused> {
   let asked = body_of(read)?;
-  let script = script_of(&asked.text);
-  let language = match asked.language.as_deref() {
-    Some(named) => {
-      Language::parse(named).ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))?
-    }
-    None => Language::of_line(&script).unwrap_or(Language::Ko),
-  };
+  let named = named_language(asked.language.as_deref())?;
+  let script = script_of(&asked.text, named, None);
+  let language = named.or_else(|| Language::of_line(&script)).unwrap_or(Language::Ko);
   let conversion = crate::speech::spoken::converted(&served.context, language, &script).await?;
-  let made = crate::speech::spoken::mechanical(&conversion, language).map_err(unspeakable)?;
-  let said = match asked.spoken.as_deref() {
-    Some(given) => checked_spoken(&script, Some(&conversion), given, language)?,
-    None => made.words,
-  };
+  let (said, found) =
+    match (crate::speech::spoken::mechanical(&conversion, language), asked.spoken.as_deref()) {
+      (Ok(made), Some(given)) => (checked_spoken(&script, Some(&conversion), given, language)?, made.found),
+      (Err(Unspeakable::SpokenNeeded(_)), Some(given)) => {
+        (checked_spoken(&script, Some(&conversion), given, language)?, None)
+      }
+      (Ok(made), None) => (made.words, made.found),
+      (Err(why), _) => return Err(unspeakable(why)),
+    };
 
   Ok(Json(SpokenConversion {
     language: language.code().to_owned(),
     converted: conversion.line,
     changed: conversion.changed,
     left: conversion.left,
-    found: made.found.map(|found| found.to_string()),
+    found: found.map(|found| found.to_string()),
     spoken: said,
   }))
 }
@@ -198,9 +194,18 @@ pub(super) async fn remove_hearing_correction(
   Err(Refused::not_found(format!("no correction is kept for {heard}")))
 }
 
+// The language a request names, none where it names none, refused where what it names is no language code.
+fn named_language(named: Option<&str>) -> Result<Option<Language>, Refused> {
+  named
+    .map(|named| {
+      Language::parse(named).ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))
+    })
+    .transpose()
+}
+
 // A written line's script for the ear; the written words themselves where the script leaves nothing.
-pub(super) fn script_of(text: &str) -> String {
-  let script = spoken::finished_script(&spoken::spoken_script(text));
+pub(super) fn script_of(text: &str, named: Option<Language>, voice: Option<Language>) -> String {
+  let script = spoken::finished_script(&spoken::script_in(text, named, voice));
 
   if script.trim().is_empty() { text.trim().to_owned() } else { script }
 }

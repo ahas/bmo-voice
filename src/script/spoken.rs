@@ -20,6 +20,7 @@ use bmo_text::js::{self, DOT, SPACE, is_space};
 use bmo_text::web_address::{bare_address_at, is_web_address, markdown_link_at};
 use regex::{Captures, Regex};
 
+use super::reading::Language;
 use super::words::VOICE_SCRIPT;
 
 /// Where a piece of code opens in a script.
@@ -206,7 +207,7 @@ fn link_words(line: &[char]) -> Vec<char> {
 // Every bare web address of a line swapped for the address mark, by the rule the console finds links by:
 // up to the next space or Korean letter, the sentence's punctuation after it and a closing bracket it did
 // not open left to the sentence.
-fn marked_addresses(line: &[char]) -> Vec<char> {
+fn marked_addresses(line: &[char], mark: &mut impl FnMut(String) -> String) -> Vec<char> {
   let mut out = vec![];
   let mut at = 0;
 
@@ -215,8 +216,8 @@ fn marked_addresses(line: &[char]) -> Vec<char> {
 
     match opens.then(|| bare_address_at(line, at)).flatten() {
       Some(address) => {
-        out.push(ADDRESS_MARK);
         at += address.chars().count();
+        out.extend(mark(address).chars());
       }
       None => {
         out.push(line[at]);
@@ -274,8 +275,9 @@ fn is_address_code(content: &str) -> bool {
 }
 
 // Every piece of inline code held as code, or taken out as an address where it holds one alone: a run of
-// backticks, the shortest content after it, and the same run closing it with no backtick after.
-fn held_code(line: &[char], hold: &mut impl FnMut(String) -> String) -> String {
+// backticks, the shortest content after it, and the same run closing it with no backtick after. As written, it is
+// held with its backticks.
+fn held_code(line: &[char], as_written: bool, hold: &mut impl FnMut(String) -> String) -> String {
   let mut out = String::new();
   let mut at = 0;
 
@@ -286,7 +288,9 @@ fn held_code(line: &[char], hold: &mut impl FnMut(String) -> String) -> String {
       let content = js::text(content);
       let trimmed = js::trim(&content);
 
-      if is_address_code(trimmed) {
+      if as_written {
+        out.push_str(&hold(line[at..end].iter().collect()));
+      } else if is_address_code(trimmed) {
         out.push(ADDRESS_MARK);
       } else if !trimmed.is_empty() {
         out.push_str(&hold(format!("{CODE_OPEN}{trimmed}{CODE_CLOSE}")));
@@ -420,8 +424,8 @@ fn single_end(text: &[char], start: usize, mark: char, apart: &impl Fn(char) -> 
 
 // The words of one line with its inline marks taken off: emphasis, strike-through and spoilers dropped, a
 // link or a picture said by its words, code kept marked as code, and every web address taken out and
-// counted.
-fn spoken_inline(line: &str, taken: &mut usize) -> String {
+// counted. As written, code, mail links and web addresses stay as the line has them.
+fn spoken_inline(line: &str, as_written: bool, taken: &mut usize) -> String {
   let mut tokens: Vec<String> = vec![];
   let mut hold = |token: String| {
     tokens.push(token);
@@ -429,10 +433,19 @@ fn spoken_inline(line: &str, taken: &mut usize) -> String {
   };
 
   let plain = ESCAPED.replace_all(line, |found: &Captures| hold(found[1].to_owned())).into_owned();
-  let coded = held_code(&js::chars(&plain), &mut hold);
-  let addressed = js::text(&marked_addresses(&link_words(&js::chars(&coded))));
+  let coded = held_code(&js::chars(&plain), as_written, &mut hold);
+  let linked = link_words(&js::chars(&coded));
+  let addressed = js::text(&marked_addresses(&linked, &mut |address| {
+    if as_written { hold(address) } else { ADDRESS_MARK.to_string() }
+  }));
   let mailed = MAIL
-    .replace_all(&addressed, |found: &Captures| hold(format!("{CODE_OPEN}{}{CODE_CLOSE}", &found[1])))
+    .replace_all(&addressed, |found: &Captures| {
+      hold(if as_written {
+        found[0].to_owned()
+      } else {
+        format!("{CODE_OPEN}{}{CODE_CLOSE}", &found[1])
+      })
+    })
     .into_owned();
   let bold = unwrapped_pairs(&mailed, &[['*', '*'], ['_', '_']]);
   let struck = unwrapped_pairs(&bold, &[['~', '~']]);
@@ -467,9 +480,9 @@ fn attached_note(script: &str) -> &'static str {
 
 // A title and what it heads, as one sentence: the title takes its particle where what follows is Korean
 // and the title does not already close a sentence.
-fn titled(title: &str, after: &str, taken: &mut usize) -> String {
-  let head = TITLE_CLOSED.replace(&spoken_inline(title, taken), "").into_owned();
-  let rest = spoken_inline(after, taken);
+fn titled(title: &str, after: &str, as_written: bool, taken: &mut usize) -> String {
+  let head = TITLE_CLOSED.replace(&spoken_inline(title, as_written, taken), "").into_owned();
+  let rest = spoken_inline(after, as_written, taken);
 
   if rest.is_empty() {
     return head;
@@ -479,7 +492,11 @@ fn titled(title: &str, after: &str, taken: &mut usize) -> String {
     return format!("{head} {rest}");
   }
 
-  let particle = if holds_korean(&rest) { PARTICLE_MARK.to_string() } else { String::new() };
+  let particle = if !as_written && holds_korean(&rest) {
+    PARTICLE_MARK.to_string()
+  } else {
+    String::new()
+  };
 
   format!("{head}{particle}, {rest}")
 }
@@ -499,20 +516,20 @@ fn bold_title(head: &str) -> Option<(String, String)> {
 }
 
 // One list item, or one paragraph under a bold line, as the sentence it is said as.
-fn spoken_item(head: &str, rest: &[String], taken: &mut usize) -> String {
+fn spoken_item(head: &str, rest: &[String], as_written: bool, taken: &mut usize) -> String {
   if let Some((title, after)) = bold_title(head) {
     let joined = [vec![after], rest.to_vec()].concat().join(" ");
 
-    return titled(&title, js::trim(&joined), taken);
+    return titled(&title, js::trim(&joined), as_written, taken);
   }
 
   if let Some(colon) = COLON_TITLE.captures(head)
     && !rest.is_empty()
   {
-    return titled(&colon[1], &rest.join(" "), taken);
+    return titled(&colon[1], &rest.join(" "), as_written, taken);
   }
 
-  spoken_inline(&[vec![head.to_owned()], rest.to_vec()].concat().join(" "), taken)
+  spoken_inline(&[vec![head.to_owned()], rest.to_vec()].concat().join(" "), as_written, taken)
 }
 
 fn is_block(line: &str) -> bool {
@@ -556,6 +573,19 @@ fn following(lines: &[String], at: &mut usize) -> Vec<String> {
 /// The line as a script for speaking, with the private marks [`finished_script`] settles. Lines stay apart where they were sentences of their own, since a line break is where the voice
 /// takes its breath. A script its addresses were taken out of closes on the line saying they are attached.
 pub fn spoken_script(text: &str) -> String {
+  script(text, false)
+}
+
+/// The script of a line in the language named, else in the one its words show, else in its voice's: [`spoken_script`]
+/// for a language with reading rules. For any other only the markup is taken off, no word is put in, and list numbers,
+/// code and addresses stay as written.
+pub fn script_in(text: &str, named: Option<Language>, voice: Option<Language>) -> String {
+  let language = named.or_else(|| Language::of_line(&script(text, true)).or(voice));
+
+  script(text, language.is_some_and(|language| !language.has_rules()))
+}
+
+fn script(text: &str, as_written: bool) -> String {
   let text = text.replace("\r\n", "\n").replace('\r', "\n");
   let lines = text.split('\n').map(|line| QUOTE.replace(line, "").into_owned()).collect::<Vec<_>>();
   let mut out: Vec<String> = vec![];
@@ -589,7 +619,7 @@ pub fn spoken_script(text: &str) -> String {
         let row = row.strip_suffix('|').unwrap_or(row);
         let cells = row
           .split('|')
-          .map(|cell| spoken_inline(cell, &mut taken))
+          .map(|cell| spoken_inline(cell, as_written, &mut taken))
           .filter(|cell| !cell.is_empty())
           .collect::<Vec<_>>();
 
@@ -600,17 +630,20 @@ pub fn spoken_script(text: &str) -> String {
     }
 
     if let Some(title) = HEADING.captures(line) {
-      out.push(spoken_inline(&title[1], &mut taken));
+      out.push(spoken_inline(&title[1], as_written, &mut taken));
       continue;
     }
 
     if let Some(item) = LIST_ITEM.captures(line) {
       let head = js::trim(&item[4]).to_owned();
       let rest = following(&lines, &mut at);
-      let said = spoken_item(&head, &rest, &mut taken);
+      let said = spoken_item(&head, &rest, as_written, &mut taken);
 
       if !said.is_empty() {
         out.push(match item.get(3) {
+          Some(figure) if as_written => {
+            format!("{} {said}", &line[figure.start()..=figure.end()])
+          }
           Some(figure) => format!("{}, {said}", ordinal(figure.as_str().parse().unwrap_or(0))),
           None => said,
         });
@@ -622,7 +655,7 @@ pub fn spoken_script(text: &str) -> String {
     let head = js::trim(line).to_owned();
     let rest = if bold_title(&head).is_none() { vec![] } else { following(&lines, &mut at) };
 
-    out.push(spoken_item(&head, &rest, &mut taken));
+    out.push(spoken_item(&head, &rest, as_written, &mut taken));
   }
 
   let joined = out.join("\n");

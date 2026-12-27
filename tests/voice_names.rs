@@ -274,7 +274,12 @@ async fn the_conversion_route_shows_what_is_changed_what_is_left_and_what_would_
   assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
   assert_eq!(refused["code"], "unconverted-run");
 
-  let (status, refused) =
-    call(&engine, "POST", "/spoken-conversions", Some(json!({ "text": line, "language": "fr" }))).await;
+  let (status, refused) = call(
+    &engine,
+    "POST",
+    "/spoken-conversions",
+    Some(json!({ "text": line, "language": "french" })),
+  )
+  .await;
   assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
 }

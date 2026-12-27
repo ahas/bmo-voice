@@ -14,47 +14,99 @@ use super::unconverted::is_mark;
 use super::words::VOICE_SCRIPT;
 
 /// The language a line is spoken in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
   Ko,
   En,
+  /// A language the engine has no reading rules for.
+  Other(Code),
+}
+
+/// The first part of a language tag, two or three lower-case letters, padded with zeros.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Code([u8; 3]);
+
+impl Code {
+  /// A line in letters of a language nothing names.
+  const UNDETERMINED: Self = Self(*b"und");
+
+  fn of(part: &str) -> Option<Self> {
+    if !(2..=3).contains(&part.len()) || !part.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+      return None;
+    }
+
+    let mut code = [0; 3];
+
+    code[..part.len()].copy_from_slice(part.as_bytes());
+    code.make_ascii_lowercase();
+
+    Some(Self(code))
+  }
+
+  fn as_str(&self) -> &str {
+    std::str::from_utf8(&self.0).unwrap_or_default().trim_end_matches('\0')
+  }
 }
 
 impl Language {
   /// The word that names the language.
-  pub fn code(self) -> &'static str {
+  pub fn code(&self) -> &str {
     match self {
       Self::Ko => "ko",
       Self::En => "en",
+      Self::Other(code) => code.as_str(),
     }
   }
 
-  /// The language a word names, or none.
-  pub fn parse(word: &str) -> Option<Self> {
-    match word {
-      "ko" => Some(Self::Ko),
-      "en" => Some(Self::En),
-      _ => None,
-    }
+  /// The word to hand another service: none where nothing named the language.
+  pub fn named_code(&self) -> Option<&str> {
+    (*self != Self::Other(Code::UNDETERMINED)).then(|| self.code())
+  }
+
+  /// Whether the engine has reading rules for the language.
+  pub fn has_rules(self) -> bool {
+    matches!(self, Self::Ko | Self::En)
+  }
+
+  /// The language a tag names by its first part, or none where that is no language code.
+  pub fn parse(tag: &str) -> Option<Self> {
+    let code = Code::of(tag.split('-').next().unwrap_or_default())?;
+
+    Some(match code.as_str() {
+      "ko" => Self::Ko,
+      "en" => Self::En,
+      _ => Self::Other(code),
+    })
   }
 
   /// The language the written words of a line say they are in (docs/voice-plan.md, 「Which language a line is
   /// said in」): English where more of its words hold a Latin letter and no Hangul than hold a Hangul letter,
   /// Korean where as many or more hold Hangul, and none where no word holds either. A name that only says what an item
-  /// number is a number of is no English word.
+  /// number is a number of is no English word. A line with no Hangul word in which more words hold a letter of another
+  /// script than are English words is in a language nothing names.
   pub fn of_line(text: &str) -> Option<Self> {
     let mut words = text.split_whitespace().peekable();
     let (mut korean, mut english) = (0usize, 0usize);
+    let (mut other, mut plain_english) = (0usize, 0usize);
 
     while let Some(word) = words.next() {
+      let foreign = OTHER_SCRIPT.is_match(word);
+
       if holds_korean(word) {
         korean += 1;
-      } else if word.chars().any(is_latin_letter)
-        && !names_item(word, words.peek().copied().unwrap_or_default())
-      {
-        english += 1;
+        continue;
       }
+
+      other += usize::from(foreign);
+
+      if word.chars().any(is_latin_letter) && !names_item(word, words.peek().copied().unwrap_or_default()) {
+        english += 1;
+        plain_english += usize::from(!foreign && !word.contains("://"));
+      }
+    }
+
+    if korean == 0 && other > plain_english {
+      return Some(Self::Other(Code::UNDETERMINED));
     }
 
     match (korean, english) {
@@ -64,6 +116,11 @@ impl Language {
     }
   }
 }
+
+// A letter of a script that is neither Hangul nor Latin.
+static OTHER_SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
+  Regex::new(r"[\p{L}&&[^\p{Latin}\p{Hangul}\p{Common}\p{Inherited}]]").expect("a letter of another script")
+});
 
 // Whether a word is a name an item number is written onto, or one said before the number the next word opens on.
 fn names_item(word: &str, next: &str) -> bool {
@@ -134,6 +191,7 @@ impl VoiceName {
     match language {
       Language::Ko => &self.ko,
       Language::En => &self.en,
+      Language::Other(_) => "",
     }
   }
 }

@@ -508,7 +508,8 @@ pub(super) async fn test(
         return Err(Refused::bad_request("a test says a text; this one has nothing to say"));
       }
 
-      let language = language.or_else(|| Language::of_line(&text).map(|said| said.code().to_owned()));
+      let language =
+        language.or_else(|| Language::of_line(&text).and_then(|said| said.named_code().map(str::to_owned)));
       let reached = reached(&served, owner, service, key)?;
       let called = Instant::now();
       let answering = reached

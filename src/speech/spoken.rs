@@ -2,13 +2,13 @@
 //! words」): the mechanical conversion (`docs/voice-plan.md`, 「The mechanical conversion」), run with the whole voice
 //! name table read for the line, gives the words the voice is handed as they stand. No model is asked: what the
 //! conversion left in its own letters and what the check finds in the converted words are kept with the line's record,
-//! and the line is spoken all the same. A line whose name table does not answer is converted again, asked again the way
+//! and the line is spoken all the same, except in a language with no reading rules. A line whose name table does not answer is converted again, asked again the way
 //! the policy paces it.
 
 use crate::context::Context;
 use crate::script::convert::{self, Converted};
 use crate::script::reading::Language;
-use crate::script::unconverted::{Finding, found};
+use crate::script::unconverted::{Finding, found, quoted};
 use crate::script::words::Unfilled;
 use crate::store::voices;
 
@@ -28,9 +28,13 @@ pub async fn converted(
   language: Language,
   text: &str,
 ) -> Result<Converted, NotConverted> {
-  let names = voices::said_names(&context.db)
-    .await
-    .map_err(|why| NotConverted::Table(format!("the voice name table was not read: {why}")))?;
+  let names = if language.has_rules() {
+    voices::said_names(&context.db)
+      .await
+      .map_err(|why| NotConverted::Table(format!("the voice name table was not read: {why}")))?
+  } else {
+    vec![]
+  };
 
   convert::convert(text, language, &names).map_err(NotConverted::Unfilled)
 }
@@ -91,6 +95,31 @@ pub enum Unspeakable {
   TooLong,
   /// A template the check names a reading with does not fill.
   Unfilled(Unfilled),
+  /// The language has no reading rules and the line holds what must be written out.
+  SpokenNeeded(SpokenNeeded),
+}
+
+/// The parts of a line its caller must write out, in a language with no reading rules.
+#[derive(Debug)]
+pub struct SpokenNeeded {
+  pub language: Language,
+  pub parts: Vec<String>,
+}
+
+impl std::fmt::Display for SpokenNeeded {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let (language, asked) = match self.language.named_code() {
+      Some(code) => (format!("the language {code} has"), ""),
+      None => ("the line's language was not named and has".to_owned(), "name it in language and "),
+    };
+
+    write!(
+      f,
+      "{language} no reading rules, and the line holds what must be written out: {}; {asked}write the whole line in \
+       spoken as it sounds in that language",
+      quoted(&self.parts)
+    )
+  }
 }
 
 /// A line's converted words, white space around them trimmed, as the voice is handed them (`docs/boundary-api.md`,
@@ -101,6 +130,13 @@ pub fn mechanical(conversion: &Converted, language: Language) -> Result<Mechanic
 
   if words.chars().count() > MOST_SPOKEN {
     return Err(Unspeakable::TooLong);
+  }
+
+  if !language.has_rules() && !conversion.left.is_empty() {
+    return Err(Unspeakable::SpokenNeeded(SpokenNeeded {
+      language,
+      parts: conversion.left.iter().map(|left| left.written.clone()).collect(),
+    }));
   }
 
   let found = found(&conversion.line, words, language).map_err(Unspeakable::Unfilled)?;

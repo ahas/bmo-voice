@@ -204,8 +204,8 @@ pub(super) fn within_passage(passage: Option<&str>) -> Result<(), Refused> {
 }
 
 // The language a line is said in (docs/boundary-api.md, 「The spoken words」): the one it names, else the one its
-// written words are in, else its voice's; a voice of a language the spoken words have no check for says only lines
-// that name one or whose words say one.
+// written words are in, else its voice's; a voice whose kept language is no language code says only lines that name
+// one or whose words say one.
 pub(super) fn line_language(
   named: Option<&str>,
   written: &str,
@@ -221,10 +221,7 @@ pub(super) fn line_language(
   }
 
   Language::parse(&row.language).ok_or_else(|| {
-    Refused::failed(format!(
-      "{} speaks {}, a language the spoken words have no check for",
-      row.name, row.language
-    ))
+    Refused::failed(format!("{} speaks {}, which is no language code", row.name, row.language))
   })
 }
 
@@ -252,7 +249,7 @@ pub(super) fn checked_spoken(
 // and the stage they came from (`docs/boundary-api.md`, 「The spoken words」). A caller that wrote `spoken` itself is
 // the first word, held to the check against the conversion's line; where it wrote none, the conversion's own words are
 // the spoken words as they stand, whatever it left in its own letters and whatever the check finds in them, which the
-// line's record keeps. A name table that will not answer leaves the line unconverted here: its speaking converts it
+// line's record keeps; in a language with no reading rules such a line is refused instead. A name table that will not answer leaves the line unconverted here: its speaking converts it
 // again, asked again as every other wait is, and the caller's words stand to the check against its written words
 // meanwhile.
 pub(super) async fn words_of(
@@ -305,6 +302,9 @@ pub(super) fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
       format!("the converted words run past {MOST_SPOKEN} characters"),
     ),
     Unspeakable::Unfilled(why) => Refused::failed(why),
+    Unspeakable::SpokenNeeded(needed) => {
+      Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "spoken-needed", needed.to_string())
+    }
   }
 }
 

@@ -69,7 +69,7 @@ async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<Stri
     return Ok(Vec::new());
   }
 
-  let table = match Language::parse(&asked.language) {
+  let table = match Language::parse(&asked.language).filter(|language| language.has_rules()) {
     Some(language) => Some((language, voices::said_names(&context.db).await?)),
     None => None,
   };

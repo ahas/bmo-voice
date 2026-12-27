@@ -1,7 +1,12 @@
 //! What a line's spoken words left unconverted or misread (docs/boundary-api.md, 「The spoken words」): a letter of a
 //! script the voice's language does not write, a digit, a mark an address, a path, code or markup is written with,
-//! a number of the written words they do not say, or a word of the written words they leave out or move. It only
-//! finds; nothing here mends a word, since the spoken words are a model's to write.
+//! a number of the written words they do not say, or a word of the written words they leave out or move. A language
+//! with no reading rules is held to no letters and no written words, only to what no voice can read. It only finds;
+//! nothing here mends a word, since the spoken words are a model's to write.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use super::dropped::{Dropped, dropped};
 use super::numbers::{Misread, misread};
@@ -14,6 +19,9 @@ const MARKS: &[char] = &[
   '/', '\\', '`', '*', '_', '#', '|', '<', '>', '[', ']', '{', '}', '~', '=', '^', '@', '$', '%', '&', '+',
 ];
 
+// The wave dash written full width, which closes a spoken phrase in Japanese and Chinese.
+const WAVE: char = '\u{FF5E}';
+
 /// The characters of the private use area, which the script's own marks are written with.
 const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
 
@@ -22,6 +30,41 @@ const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
 /// figure are not: what they are said as is the voice name table's and the reading rules' business.
 pub(super) fn is_mark(character: char) -> bool {
   MARKS.contains(&character) || PRIVATE.contains(&character)
+}
+
+// A figure written as one: a decimal digit or another number sign. A numeral that is a letter is read as written.
+static FIGURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Nd}\p{No}]").expect("a figure"));
+
+// A letter of a script other than the Latin alphabet, at which a part to be written out ends.
+static OTHER_LETTER: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"^[\p{Alphabetic}&&[^\p{Latin}]]$").expect("a letter of another script"));
+
+// Whether a character cannot be read in a language with no reading rules: a figure, a mark in either of its widths, or
+// a private mark.
+fn unreadable(character: char) -> bool {
+  let narrow = match character {
+    WAVE => character,
+    '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(character) - 0xFEE0).unwrap_or(character),
+    _ => character,
+  };
+
+  is_mark(narrow) || FIGURE.is_match(character.encode_utf8(&mut [0; 4]))
+}
+
+/// Every part of a line in a language with no reading rules that holds what a voice cannot read, each cut at white
+/// space and at a letter of another script than the Latin, the sentence's own punctuation trimmed from its ends.
+pub(super) fn unreadable_parts(text: &str) -> impl Iterator<Item = &str> {
+  text
+    .split(|character: char| {
+      character.is_whitespace() || OTHER_LETTER.is_match(character.encode_utf8(&mut [0; 4]))
+    })
+    .map(|part| part.trim_matches(|character: char| !character.is_alphanumeric() && !unreadable(character)))
+    .filter(|part| part.chars().any(unreadable))
+}
+
+/// Parts of a line named one by one.
+pub fn quoted(parts: &[String]) -> String {
+  parts.iter().map(|part| format!("\"{part}\"")).collect::<Vec<_>>().join(", ")
 }
 
 /// The first word of the spoken words that holds what a voice cannot say as written, and what it holds.
@@ -47,6 +90,7 @@ impl Language {
     match self {
       Self::Ko => character.is_ascii_alphabetic() || ('\u{FF21}'..='\u{FF5A}').contains(&character),
       Self::En => holds_korean(character.encode_utf8(&mut [0; 4])),
+      Self::Other(_) => false,
     }
   }
 
@@ -55,6 +99,7 @@ impl Language {
     match self {
       Self::Ko => "a Latin letter",
       Self::En => "a Hangul letter",
+      Self::Other(_) => "a letter of another script",
     }
   }
 }
@@ -84,6 +129,13 @@ pub fn unconverted(spoken: &str, language: Language) -> Option<Unconverted> {
     });
   }
 
+  if !language.has_rules() {
+    return unreadable_parts(spoken).next().map(|part| Unconverted {
+      word: part.to_owned(),
+      holds: "what no voice reads as written",
+    });
+  }
+
   spoken.split_whitespace().find_map(|word| {
     word.chars().find_map(|character| held(character, language)).map(|holds| Unconverted {
       word: word.to_owned(),
@@ -99,6 +151,8 @@ pub enum Finding {
   Unconverted(Unconverted),
   Misread(Misread),
   Dropped(Dropped),
+  /// Every part of a line in a language with no reading rules still not written out.
+  Unwritten(Vec<String>),
 }
 
 impl std::fmt::Display for Finding {
@@ -113,6 +167,11 @@ impl std::fmt::Display for Finding {
         f,
         "the spoken words leave out the written word \"{word}\" or say it out of its place; every word written in \
          the line's own letters is said as spelled, in its order"
+      ),
+      Self::Unwritten(parts) => write!(
+        f,
+        "the spoken words still hold what must be written out as it sounds: {}",
+        quoted(parts)
       ),
     }
   }
@@ -133,6 +192,12 @@ pub fn found_agreed(
   language: Language,
   agreed: &[(String, String)],
 ) -> Result<Option<Finding>, Unfilled> {
+  if !language.has_rules() && !spoken.trim().is_empty() {
+    let parts: Vec<String> = unreadable_parts(spoken).map(str::to_owned).collect();
+
+    return Ok((!parts.is_empty()).then_some(Finding::Unwritten(parts)));
+  }
+
   if let Some(found) = found_in_reading(written, spoken, language)? {
     return Ok(Some(found));
   }

@@ -14,7 +14,7 @@ use super::figures::{Settled, is_figure_mark, said_word, spelled_out};
 use super::numbers::said_in_english;
 use super::reading::{Found, Language, VoiceName, attached_number, item_name, places};
 use super::spoken::{fitted_particle, standing_particle};
-use super::unconverted::{found_in_reading, is_mark, unconverted};
+use super::unconverted::{found_in_reading, is_mark, unconverted, unreadable_parts};
 use super::words::Unfilled;
 
 /// Which of the conversion's rules said a word of the line.
@@ -268,6 +268,10 @@ fn reason(
 /// reading is ever written into part of a word, and nothing left is echoed with a part of itself. A template a
 /// figure's reading is filled into that does not fill is an error, and no line is converted.
 pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Converted, Unfilled> {
+  if !language.has_rules() {
+    return Ok(as_written(line));
+  }
+
   let agreed = readings(names, language);
   let characters = js::chars(line);
   let found = places(line, agreed.keys().map(String::as_str));
@@ -391,6 +395,22 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
     changed,
     left,
   })
+}
+
+// A line of a language with no reading rules: nothing is changed, and every part no voice can read is left.
+fn as_written(line: &str) -> Converted {
+  let left = unreadable_parts(line)
+    .map(|part| Left {
+      written: part.to_owned(),
+      reason: if part.chars().any(is_mark) { Reason::Mark } else { Reason::NoRule },
+    })
+    .collect();
+
+  Converted {
+    line: line.to_owned(),
+    changed: vec![],
+    left,
+  }
 }
 
 // An item number read apart from the name it was written onto is said apart from it.
