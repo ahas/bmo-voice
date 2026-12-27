@@ -185,9 +185,18 @@ async fn heard_on_a_node(
 ) -> Result<Hearing, Refused> {
   let granted = speech_api::granted(context, "voice hearing".to_owned()).await?;
   let called = std::time::Instant::now();
-  let heard = api::hear(&context.clocks, address, &granted.shell, sound.to_vec(), language, None, &[])
-    .await
-    .map_err(|refused| speech_api::refused(&granted.node, refused))?;
+  let heard = api::hear(
+    &context.clocks,
+    address,
+    &granted.shell,
+    sound.to_vec(),
+    api::Asked {
+      language,
+      ..Default::default()
+    },
+  )
+  .await
+  .map_err(|refused| speech_api::refused(&granted.node, refused))?;
   let mut heard: Hearing = serde_json::from_slice(&heard).map_err(|why| {
     Refused::failed(format!("on {}: the speech server answered no hearing: {why}", granted.node))
   })?;

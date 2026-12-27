@@ -688,7 +688,12 @@ a written line as it is made.
   made from the sound's start, and takes a name only where the sound bears it; a longer sound is heard without them. A server that refuses `names` hears the sound again without them. A talk heard by a `service` sends it no
   name.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
-  holds at most 1 MiB. A text message is passed over.
+  holds at most 1 MiB.
+- **The lines said before** come in as a text message `{"lines": [<line>, …]}`, what was said to the speaker just
+  before, at most 3 of at most 200 characters each; the latest such message stands, and an empty list leaves none. Any
+  other text is passed over. The talk holds them in memory only, and writes them in no journal and no URL. A sound of up
+  to 3 s goes to the speech server with them (`docs/voice-plan.md`, 「The speech server」), and one that refuses them hears
+  it again without them; a longer sound, and a talk heard by a `service`, goes without.
 - **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), up to `step_most_ms` of whole steps in one
   hearing where it has fallen behind, each voice keeping its number for the talk.
   A voice that speaks 0.3 s opens a part, from 300 ms before its first word, and the part is its own; while no part is

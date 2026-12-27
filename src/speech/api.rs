@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::StreamExt;
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -400,18 +402,33 @@ struct Installed {
   voices: Vec<String>,
 }
 
+/// What a sound is heard by beside itself. All but `language` are taken with one alone.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Asked<'a> {
+  pub language: Option<&'a str>,
+  /// What was already heard of the sound's start, which the words go on from.
+  pub prefix: Option<&'a str>,
+  /// Names to listen for.
+  pub names: &'a [String],
+  /// The lines said just before the sound.
+  pub lines: &'a [String],
+}
+
 /// What the speech server at `address` on a node hears in a WAV, its JSON answer as it wrote it, within the speech
-/// answer's clock. A `prefix`, taken with a `language` alone, is what was already heard of the sound's start, which
-/// the words go on from; `names`, taken with a `language` alone, are names to listen for.
+/// answer's clock. Lines make the body JSON, so they stand in no URL.
 pub async fn hear(
   clocks: &Clocks,
   address: &str,
   node: &NodeShell,
   sound: Vec<u8>,
-  language: Option<&str>,
-  prefix: Option<&str>,
-  names: &[String],
+  asked: Asked<'_>,
 ) -> Result<Vec<u8>, Unspoken> {
+  let Asked {
+    language,
+    prefix,
+    names,
+    lines,
+  } = asked;
   let url = speech_url(address, "/v1/audio/transcriptions");
   let mut url = reqwest::Url::parse(&url).map_err(|why| silent(address, why))?;
 
@@ -424,9 +441,13 @@ pub async fn hear(
       .query_pairs_mut()
       .extend_pairs(asked.into_iter().filter_map(|(name, said)| Some((name, said?))));
   }
-  let body = node::Sent {
-    kind: "audio/wav",
-    bytes: sound,
+  let body = if lines.is_empty() {
+    node::Sent {
+      kind: "audio/wav",
+      bytes: sound,
+    }
+  } else {
+    node::Sent::json(&json!({ "audio": BASE64.encode(sound), "lines": lines }))
   };
   let asked = async {
     let (status, body) = node::speech_on_node(node, "POST", url.as_str(), Some(body))

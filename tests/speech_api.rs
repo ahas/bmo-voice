@@ -63,6 +63,8 @@ pub(crate) struct Server {
   pub(crate) heard: Mutex<Vec<(String, String, Vec<u8>)>>,
   /// Set where the server is one that takes no `names`.
   pub(crate) takes_no_names: AtomicBool,
+  /// Set where the server is one that takes a WAV alone, with no lines said before it.
+  pub(crate) takes_no_lines: AtomicBool,
 }
 
 /// A stand-in hearing: the language `xx` is refused and `zz` is never answered.
@@ -87,6 +89,10 @@ async fn hearing(
   if server.takes_no_names.load(Ordering::SeqCst) && query.contains("names=") {
     return (StatusCode::BAD_REQUEST, "a hearing's query names its language and its prefix alone")
       .into_response();
+  }
+
+  if server.takes_no_lines.load(Ordering::SeqCst) && kind == "application/json" {
+    return (StatusCode::BAD_REQUEST, "a sound to hear is a WAV").into_response();
   }
 
   if query == "language=xx" {

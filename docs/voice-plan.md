@@ -399,11 +399,17 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | Route | What it answers |
 |---|---|
 | `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
-| `POST /v1/audio/transcriptions?language=<code>` with a WAV body of at most 10 MiB | `{text, seconds, timings: {hearMs, device}}`: what was heard, the sound's length and what the hearing took; `language` left out is detected; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
+| `POST /v1/audio/transcriptions?language=<code>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, timings: {hearMs, device}}`: what was heard, the sound's length and what the hearing took; `language` left out is detected; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
 | `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
+- **A sound of up to 3 s is heard after what was said before it.** The JSON body carries the WAV in base64 as
+  `audio` and up to 3 lines of up to 200 characters as `lines`, taken with a `language` alone, kept and journalled
+  nowhere. The model's answer after them, and after the `names` asked for, is taken only where the sound bears it: its
+  answer without them is weighed against it.
+- **A sound of up to 3 s with no words in it answers an empty `text`,** where a `language` is given and no `prefix`: the
+  model makes its answer hardly likelier than ending at once.
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of), `unspoken-language` (400, a language no engine of the voice reads),
   `voice-not-installed` (404), `speaking-failed` (500), `hearing-failed` (500) and `reader-away` (503, the reader made

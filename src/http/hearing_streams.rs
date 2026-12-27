@@ -40,6 +40,8 @@ const MOST_PATIENCE_MS: u64 = 60_000;
 /// The most one message of the socket holds.
 const MOST_MESSAGE: usize = 1024 * 1024;
 const PER_MS: u64 = turn::SAMPLE_RATE as u64 / 1_000;
+/// The longest sound the lines said before go with: the speech server hears a longer one without them.
+const MOST_AFTER_LINES: u64 = 3_000 * PER_MS;
 /// The sound between two tellings that no part holds any before it, while nobody speaks.
 const QUIET_EVERY: u64 = 5_000 * PER_MS;
 
@@ -61,6 +63,12 @@ pub(super) struct StreamQuery {
 
 /// The most names one hearing listens for; a longer list is apt to be read back from a short sound.
 const MOST_NAMES: usize = 4;
+
+/// A text message of the socket: the lines said just before what the talk hears next.
+#[derive(Deserialize)]
+struct SaidBefore {
+  lines: Vec<String>,
+}
 
 // The names a talk listens for, as its language says them.
 async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<String>, Refused> {
@@ -231,6 +239,8 @@ struct Talk<'a> {
   expected: Arc<Vec<String>>,
   /// The names listened for.
   names: Arc<Vec<String>>,
+  /// The latest lines told as said before, held here alone.
+  lines: Arc<Vec<String>>,
   /// The tracker that numbers the voices heard.
   tracker: u64,
   policy: TalkPolicy,
@@ -297,7 +307,7 @@ impl<'a> Talk<'a> {
   // A hearing of the part from its start to where the sound stands, going on from `prefix`, its answer the part's
   // words so far.
   fn listen(&mut self, prefix: Option<String>) -> Hearing<'a> {
-    let hearing = self.hearing(turn::wav(self.parts.samples()), prefix);
+    let hearing = self.hearing(self.parts.samples().len(), turn::wav(self.parts.samples()), prefix);
     let (from, to) = (self.parts.from(), self.parts.end());
     let answered = hearing.clone();
     let guessing = self.guessing();
@@ -358,13 +368,14 @@ impl<'a> Talk<'a> {
   }
 
   // The words of a WAV as the talk's ear hears them.
-  fn hearing(&mut self, wav: Vec<u8>, prefix: Option<String>) -> Hearing<'a> {
+  fn hearing(&mut self, samples: usize, wav: Vec<u8>, prefix: Option<String>) -> Hearing<'a> {
     let card = self.card();
     let (served, asked) = (self.served, self.asked);
     match &self.ear {
       Ear::Node(address) => {
         let address = *address;
         let names = Arc::clone(&self.names);
+        let lines = if samples as u64 <= MOST_AFTER_LINES { Arc::clone(&self.lines) } else { Arc::default() };
 
         async move {
           let waited = Instant::now();
@@ -374,24 +385,31 @@ impl<'a> Talk<'a> {
           };
           let card_wait_ms = waited.elapsed().as_millis() as u64;
           let called = Instant::now();
-          let hear = async |sound, names: &[String]| {
-            api::hear(
-              &served.context.clocks,
-              address,
-              &granted.shell,
-              sound,
-              Some(&asked.language),
-              prefix.as_deref(),
+          let hear = async |names: &[String], lines: &[String]| {
+            let beside = api::Asked {
+              language: Some(&asked.language),
+              prefix: prefix.as_deref(),
               names,
-            )
-            .await
-          };
-          let mut heard = hear(wav.clone(), &names).await;
+              lines,
+            };
 
-          // A node whose speech server is not up to date refuses `names`, and the part is still to be heard.
-          if !names.is_empty() && heard.as_ref().is_err_and(|why| why.status == Some(StatusCode::BAD_REQUEST)) {
+            api::hear(&served.context.clocks, address, &granted.shell, wav.clone(), beside).await
+          };
+          let refused = |heard: &Result<Vec<u8>, api::Unspoken>| {
+            heard.as_ref().is_err_and(|why| why.status == Some(StatusCode::BAD_REQUEST))
+          };
+          let mut heard = hear(&names, &lines).await;
+
+          // A node whose speech server is not up to date refuses `lines` or `names`, and the part is still to be
+          // heard.
+          if !lines.is_empty() && refused(&heard) {
+            eprintln!("voice: the speech server on {} refused the lines, so none go with the part", granted.node);
+            heard = hear(&names, &[]).await;
+          }
+
+          if !names.is_empty() && refused(&heard) {
             eprintln!("voice: the speech server on {} refused the names, so none are listened for", granted.node);
-            heard = hear(wav, &[]).await;
+            heard = hear(&[], &[]).await;
           }
 
           let heard = heard.map_err(|why| Unheard::from(speech_api::refused(&granted.node, why)))?;
@@ -606,7 +624,7 @@ impl<'a> Talk<'a> {
       _ => {
         let prefix = if cut.mixed { None } else { self.prefix() };
 
-        self.hearing(turn::wav(&cut.samples), prefix)
+        self.hearing(cut.samples.len(), turn::wav(&cut.samples), prefix)
       }
     };
     let cut_at = Instant::now();
@@ -779,6 +797,7 @@ async fn talk(
     ear,
     asked: &asked,
     names: Arc::new(names),
+    lines: Arc::default(),
     expected: Arc::new(
       asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
     ),
@@ -826,8 +845,13 @@ async fn talk(
             half = rest.first().copied();
             talk.receive(samples.iter().map(|&sample| i16::from_le_bytes(sample)).collect());
           }
-          // Text says nothing the sound does not.
-          Some(Ok(Message::Text(_) | Message::Ping(_) | Message::Pong(_))) => {}
+          // Text of any other kind says nothing the sound does not.
+          Some(Ok(Message::Text(said))) => {
+            if let Ok(before) = serde_json::from_str::<SaidBefore>(&said) {
+              talk.lines = Arc::new(before.lines);
+            }
+          }
+          Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
           Some(Ok(Message::Close(_)) | Err(_)) | None => break,
         }
 

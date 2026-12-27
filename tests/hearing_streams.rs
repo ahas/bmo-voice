@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::Context;
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
@@ -208,6 +210,18 @@ async fn next(socket: &mut Socket, kind: &str) -> Value {
   }
 }
 
+// The WAV of a hearing's body, and the lines that came with it.
+fn taken_apart(kind: &str, body: &[u8]) -> (Vec<u8>, Option<Value>) {
+  if kind != "application/json" {
+    return (body.to_vec(), None);
+  }
+
+  let mut body: Value = serde_json::from_slice(body).expect("a JSON hearing");
+  let wav = STANDARD.decode(body["audio"].as_str().expect("its sound")).expect("in base64");
+
+  (wav, Some(body["lines"].take()))
+}
+
 // The samples of each WAV the speech server was handed, and its query.
 fn heard(server: &Server) -> Vec<(usize, String)> {
   server
@@ -215,8 +229,30 @@ fn heard(server: &Server) -> Vec<(usize, String)> {
     .lock()
     .unwrap()
     .iter()
-    .map(|(_, query, sound)| ((sound.len() - 44) / 2, query.clone()))
+    .map(|(kind, query, body)| ((taken_apart(kind, body).0.len() - 44) / 2, query.clone()))
     .collect()
+}
+
+// The samples of each WAV the speech server was handed, and the lines that came with it.
+fn heard_after(server: &Server) -> Vec<(usize, Option<Value>)> {
+  server
+    .heard
+    .lock()
+    .unwrap()
+    .iter()
+    .map(|(kind, _, body)| {
+      let (wav, lines) = taken_apart(kind, body);
+
+      ((wav.len() - 44) / 2, lines)
+    })
+    .collect()
+}
+
+async fn said_before(socket: &mut Socket, lines: &[&str]) {
+  socket
+    .send(Message::text(json!({ "lines": lines }).to_string()))
+    .await
+    .expect("it goes");
 }
 
 struct Stand {
@@ -528,6 +564,68 @@ async fn a_speech_server_that_takes_no_names_still_hears_the_part() {
 }
 
 #[tokio::test]
+async fn the_latest_lines_said_before_go_with_a_part_while_it_is_short() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  said_before(&mut socket, &["The kettle is on."]).await;
+  said_before(&mut socket, &["Bring the lantern.", "Close the gate."]).await;
+  // Any other text leaves them standing.
+  tell(&mut socket, "pause").await;
+  sound(&mut socket, 400, FIRST).await;
+  next(&mut socket, "partial").await;
+  sound(&mut socket, 3_000, FIRST).await;
+  sound(&mut socket, 400, NOBODY).await;
+  next(&mut socket, "part").await;
+
+  let asked = heard_after(&stand.server);
+  let latest = Some(json!(["Bring the lantern.", "Close the gate."]));
+  let (short, long): (Vec<_>, Vec<_>) = asked.iter().partition(|(samples, _)| *samples <= 48_000);
+
+  assert!(!short.is_empty() && !long.is_empty(), "{asked:?}");
+  assert!(short.iter().all(|(_, lines)| *lines == latest), "{asked:?}");
+  assert!(long.iter().all(|(_, lines)| lines.is_none()), "{asked:?}");
+  assert!(
+    stand
+      .server
+      .heard
+      .lock()
+      .unwrap()
+      .iter()
+      .all(|(_, query, _)| !query.contains("lantern")),
+    "a line stood in a URL"
+  );
+}
+
+#[tokio::test]
+async fn a_speech_server_that_takes_no_lines_still_hears_the_part() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  stand.server.takes_no_lines.store(true, Ordering::SeqCst);
+
+  let mut socket = open(stand.engine, &format!("{STREAM}&names=one"), TOKEN, None)
+    .await
+    .expect("the socket opens");
+
+  said_before(&mut socket, &["Bring the lantern."]).await;
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 400, NOBODY).await;
+
+  assert_eq!(next(&mut socket, "part").await["text"], "heard");
+
+  let asked = heard_after(&stand.server);
+
+  assert!(asked.iter().any(|(_, lines)| lines.is_none()), "{asked:?}");
+
+  // The names, which this server takes, still go.
+  let asked = heard(&stand.server);
+
+  assert!(asked.iter().all(|(_, query)| names_of(query).as_deref() == Some("one")), "{asked:?}");
+}
+
+#[tokio::test]
 async fn sound_nobody_speaks_in_is_heard_by_no_transcriber_and_is_told_quiet() {
   let scratch = Scratch::new().await;
   let stand = stand(&scratch, stub(0.95, true)).await;
@@ -650,6 +748,8 @@ async fn a_socket_opens_only_for_the_token_and_a_service_the_person_may_use_and_
 
   let mut socket = open(at, &path, TOKEN, Some("7")).await.expect("its owner opens it");
 
+  // A service is handed the sound and its language alone.
+  said_before(&mut socket, &["Bring the lantern."]).await;
   sound(&mut socket, 400, FIRST).await;
   sound(&mut socket, 400, NOBODY).await;
   // With the service's own judge and no model installed, only the patience ends a part.
