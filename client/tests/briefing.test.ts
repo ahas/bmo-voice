@@ -26,6 +26,7 @@ class StandInSound implements BriefingSound {
   muted = false;
   ready = true;
   atEnd = false;
+  second = 0;
   played = 0;
 
   constructor(readonly src: string, readonly on: SoundHandlers) {}
@@ -692,7 +693,7 @@ function talkLineDesk(over: Partial<DeskDeps> = {}, sound: (src: string, on: Sou
       }
     ),
     talkHeld: async () => true,
-    sounds: (chatId, briefingId, phase) => void told.push(`${chatId}/${briefingId} ${phase}`),
+    sounds: (chatId, briefingId, phase, second) => void told.push(`${chatId}/${briefingId} ${phase}${second === undefined ? "" : ` at ${second}`}`),
     ...over
   };
 
@@ -717,14 +718,45 @@ describe("a live talk's line", () => {
     held.desk.followMute();
     held.sounds[0]!.on.ended();
 
-    expect(held.told).toEqual(["42/7 playing", "42/7 paused", "42/7 playing", "42/7 ended"]);
+    expect(held.told).toEqual(["42/7 playing at 0", "42/7 paused", "42/7 playing at 0", "42/7 ended"]);
     expect(held.desk.playing()).toBeNull();
+  });
+
+  test("tells its place as it plays, first moves, runs out of data, goes on and ends", async () => {
+    let muted = false;
+    const held = talkLineDesk({ muted: () => muted });
+
+    await held.desk.hear(line(7));
+
+    const sound = held.sounds[0]!;
+
+    sound.second = 0.25;
+    sound.on.moved?.(false);
+    sound.on.moved?.(true);
+    sound.second = 0.5;
+    sound.on.moved?.(true);
+    sound.second = 1.5;
+    sound.on.starved?.();
+    sound.on.moved?.(true);
+    muted = true;
+    held.desk.followMute();
+    muted = false;
+    held.desk.followMute();
+    sound.second = 1.75;
+    sound.on.playing();
+    sound.second = 2;
+    sound.on.moved?.(true);
+    sound.on.ended();
+
+    expect(held.told).toEqual(["42/7 playing at 0", "42/7 playing at 0.25", "42/7 paused", "42/7 playing at 1.75", "42/7 playing at 2", "42/7 ended"]);
   });
 
   test("tells nothing from a device that muted the briefings", async () => {
     const held = talkLineDesk({ muted: () => true });
 
     await held.desk.hear(line(7));
+    held.sounds[0]!.on.moved?.(true);
+    held.sounds[0]!.on.starved?.();
     held.sounds[0]!.on.ended();
 
     expect(held.sounds[0]?.played).toBe(1);
@@ -759,7 +791,7 @@ describe("a live talk's line", () => {
     await settled();
 
     expect(held.sounds[1]?.played).toBe(1);
-    expect(held.told).toEqual(["42/8 playing"]);
+    expect(held.told).toEqual(["42/8 playing at 0"]);
   });
 
   test("paused by another player waits out the page's sound, and goes where the page plays none", async () => {
@@ -773,7 +805,7 @@ describe("a live talk's line", () => {
     held.desk.resume();
     held.sounds[0]!.pause();
 
-    expect(held.told).toEqual(["42/7 playing", "42/7 paused", "42/7 playing", "42/7 paused", "42/7 ended"]);
+    expect(held.told).toEqual(["42/7 playing at 0", "42/7 paused", "42/7 playing at 0", "42/7 paused", "42/7 ended"]);
     expect(held.desk.playing()).toBeNull();
   });
 

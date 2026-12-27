@@ -199,6 +199,8 @@ export interface SoundHandlers {
   delayed?: () => void;
   // It gave the browser's turn up, as it stood still or its page froze, and asks for it again by itself.
   gaveWay: () => void;
+  // It was to play on and has run out of data; `playing` tells that it goes on.
+  starved?: () => void;
   // It played on, or, where `played` is false, more of its data came.
   moved?: (played: boolean) => void;
   // Enough of its data has come to play.
@@ -218,6 +220,8 @@ export interface BriefingSound extends Playing {
   readonly ready: boolean;
   // Whether it stands at its end with no more of its data to come, where playing it starts it over.
   readonly atEnd: boolean;
+  // Where it stands, in seconds from its start, whether or not its length is known.
+  readonly second: number;
   play: () => Promise<void>;
   release: () => void;
   levels: (into: Uint8Array<ArrayBuffer>) => boolean;
@@ -381,8 +385,9 @@ export interface DeskDeps {
   talking?: () => boolean;
   // Whether the account holds the room's live talk, on any of its devices; it answers false rather than failing.
   talkHeld: (chatId: number) => Promise<boolean>;
-  // How a talk's line stands on this device, told to the account's other tabs.
-  sounds: (chatId: number, briefingId: number, phase: LiveVoicePhase) => void;
+  // How a talk's line stands on this device, told to the account's other tabs, with the second it is heard at as it
+  // plays.
+  sounds: (chatId: number, briefingId: number, phase: LiveVoicePhase, second?: number) => void;
   channel: (hear: (word: ClaimWord) => void) => ClaimChannel | null;
   log: HeardLog;
   // The browser's other tabs, where the tabs take turns; none where each plays its own.
@@ -445,6 +450,10 @@ interface Current {
   awayAt: number | null;
   // What was last told of a talk's line, none while it has not been heard.
   told: LiveVoicePhase | null;
+  // Whether its sound has run out of data and not gone on since.
+  starved: boolean;
+  // Whether its place is to be told again as it first moves: its clock may still stand as it tells it plays.
+  placeDue: boolean;
 }
 
 interface Waiting {
@@ -1134,6 +1143,19 @@ export class BriefingDesk {
           playAlone(current.sound, this.deps.players());
         }
 
+        current.starved = false;
+        current.placeDue = true;
+        this.tell(current, "playing");
+      },
+      moved: (played) => {
+        if (!played || !current.placeDue) return;
+
+        current.placeDue = false;
+        this.tell(current, "playing");
+      },
+      starved: () => {
+        current.starved = true;
+        current.placeDue = false;
         this.tell(current);
       },
       paused: () => {
@@ -1161,7 +1183,7 @@ export class BriefingDesk {
     });
 
     sound.muted = silent;
-    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, roomLeft: false, byItself, pressed: false, awayAt: null, told: null };
+    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, roomLeft: false, byItself, pressed: false, awayAt: null, told: null, starved: false, placeDue: false };
     this.current = current;
 
     if (playable.talkLine === null) this.show(current, held || shelved ? "paused" : "loading");
@@ -1265,18 +1287,22 @@ export class BriefingDesk {
     if (!this.inTalk()) this.deps.others?.free();
   }
 
-  // A talk's line told as it changes, from when it is first heard until it ends.
-  private tell(current: Current, ended?: "ended"): void {
+  // A talk's line told as it changes, from when it is first heard until it ends. `playing` tells it again though it
+  // was told to play, as its place may have moved since.
+  private tell(current: Current, news?: "playing" | "ended"): void {
     const { chatId, talkLine } = current.playable;
+    const { sound } = current;
 
     if (chatId === null || talkLine === null || current.told === "ended") return;
 
-    const phase = ended ?? (current.sound.muted || current.sound.paused ? "paused" : "playing");
+    const stands = sound.muted || sound.paused || current.starved ? "paused" : "playing";
+    const phase = news === "ended" ? news : stands;
 
-    if (phase === current.told || (current.told === null && phase !== "playing")) return;
+    if (phase === current.told && !(news === "playing" && phase === "playing")) return;
+    if (current.told === null && phase !== "playing") return;
 
     current.told = phase;
-    this.deps.sounds(chatId, talkLine, phase);
+    this.deps.sounds(chatId, talkLine, phase, phase === "playing" ? sound.second : undefined);
   }
 
   // Played to its end: gone after a moment, whatever paused or moved it while it played, unless it was played again in
@@ -1509,6 +1535,7 @@ export function elementSound(src: string, on: SoundHandlers): BriefingSound {
     on.moved?.(true);
   }, options);
   element.addEventListener("progress", () => on.moved?.(false), options);
+  element.addEventListener("waiting", () => on.starved?.(), options);
   element.addEventListener("canplay", () => on.ready?.(), options);
   element.addEventListener("canplaythrough", () => on.ready?.(), options);
   element.addEventListener("ended", () => on.ended(), options);
@@ -1556,6 +1583,9 @@ export function elementSound(src: string, on: SoundHandlers): BriefingSound {
     get atEnd() {
       return element.currentTime >= element.duration;
     },
+    get second() {
+      return element.currentTime;
+    },
     // Within the press that asks for it, so nothing is awaited between.
     play: () => {
       if (element.error !== null) loadAgain();
@@ -1588,9 +1618,19 @@ export function elementSound(src: string, on: SoundHandlers): BriefingSound {
 // How long the console's server is given to answer about a talk, and to take what one of its lines sounds.
 const TALK_ASK_MS = 2_000;
 
+// How far the console server's clock stands ahead of this device's, as the last answer that told its own showed.
+let serverAheadMs = 0;
+
 function askTalkHeld(chatId: number): Promise<boolean> {
-  return $fetch<{ on: boolean }>(consoleAddress(`/api/rooms/${chatId}/live-talk`), { timeout: TALK_ASK_MS, retry: 0 }).then(
-    (answer) => answer.on,
+  const sentAt = Date.now();
+
+  return $fetch<{ on: boolean; at?: number }>(consoleAddress(`/api/rooms/${chatId}/live-talk`), { timeout: TALK_ASK_MS, retry: 0 }).then(
+    // A console server of an older release tells no clock.
+    ({ on, at }) => {
+      if (at !== undefined) serverAheadMs = at - (sentAt + Date.now()) / 2;
+
+      return on;
+    },
     () => false
   );
 }
@@ -1600,9 +1640,12 @@ function askTalkHeld(chatId: number): Promise<boolean> {
 function talkVoiceSender(): DeskDeps["sounds"] {
   let sent: Promise<unknown> = Promise.resolve();
 
-  return (chatId, briefingId, phase) => {
+  return (chatId, briefingId, phase, second) => {
+    // The server's time as the second was read, not as the send's turn comes.
+    const place = second === undefined ? {} : { second, at: Date.now() + serverAheadMs };
+
     sent = sent
-      .then(() => $fetch(consoleAddress(`/api/rooms/${chatId}/live-voice`), { method: "POST", body: { briefingId, phase }, timeout: TALK_ASK_MS }))
+      .then(() => $fetch(consoleAddress(`/api/rooms/${chatId}/live-voice`), { method: "POST", body: { briefingId, phase, ...place }, timeout: TALK_ASK_MS }))
       .catch(() => {});
   };
 }

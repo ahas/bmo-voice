@@ -78,6 +78,8 @@ The console takes the player off its page and puts it back where it finds a new 
   the rest of one that had begun.
 - **One that has not begun and that the other tabs or a freeze delayed,** and what stands behind such a one, is kept
   paused until it is pressed.
+- **What a line of the talk sounds here** is told to the account's other tabs as it changes; while it plays, with the
+  second it stands at and the console server's time for that second.
 - **A line of the talk itself** heard in another tab has no player. It is dropped after three seconds of waiting for
   another tab's voice, or where its sound stays away for fifteen, and an engine starting again ends it.
 

@@ -172,6 +172,30 @@ describe("the player of a console's page", () => {
     expect(shown()).toBeUndefined();
   });
 
+  test("sends where a talk's line stands on the console server's clock", async () => {
+    const ahead = 100_000;
+    const sent: { briefingId: number; phase: string; second?: number; at?: number }[] = [];
+    const asked = globalThis.$fetch;
+
+    Object.assign(globalThis, {
+      $fetch: async (url: string, options: { body?: (typeof sent)[number] }) => {
+        if (url.endsWith("/live-voice")) sent.push(options.body!);
+
+        return { on: true, at: Date.now() + ahead };
+      }
+    });
+    const before = Date.now();
+
+    putOn();
+    tell(1, "briefing.sounding", { kind: "speech", state: "speaking", finishedAt: null });
+    await pass();
+    Object.assign(globalThis, { $fetch: asked });
+
+    expect(sent).toEqual([{ briefingId: 1, phase: "playing", second: 0, at: expect.any(Number) }]);
+    // The stand-in answers within the test, so the two clocks stand apart by what it says, give or take its run.
+    expect(Math.abs(sent[0]!.at! - before - ahead)).toBeLessThan(1_000);
+  });
+
   test("plays a briefing cut off after its first sound once the engine tells its end", async () => {
     putOn();
     tell(1, "briefing.sounding", { state: "speaking", finishedAt: null });

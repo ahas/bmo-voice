@@ -23,6 +23,7 @@ class TabSound implements BriefingSound {
   muted = false;
   started = 0;
   atEnd = false;
+  second = 0;
   flows: boolean;
   ready: boolean;
   // Whether it is still being made, which a page loads again as it thaws.
@@ -150,6 +151,8 @@ interface Tab {
   shown: () => BriefingShown | null;
   // The briefings waiting behind the one standing, as the screens are told of them.
   queued: () => string[];
+  // What a talk's lines were told to sound here.
+  told: () => string[];
   // How many times the reader was told that a sound could not be played.
   failures: () => number;
   at: { rank: number; muted: boolean; page: boolean; refuses: boolean; needsPress: boolean; pressing: boolean; talk: boolean; talking: boolean; answersIn: number; deaf: boolean; slowest: number; coming: Coming };
@@ -236,6 +239,7 @@ function standInBrowser(locked = true) {
     const sounds: TabSound[] = [];
     let shown: BriefingShown | null = null;
     let queued: string[] = [];
+    const told: string[] = [];
     let failures = 0;
     let leave = (): void => undefined;
     let freezes = (): void => undefined;
@@ -262,7 +266,7 @@ function standInBrowser(locked = true) {
 
         return at.talk;
       },
-      sounds: () => undefined,
+      sounds: (_, id, phase, second) => void told.push(`${id} ${phase}${second === undefined ? "" : ` at ${second}`}`),
       channel: (hear) => {
         claims.set(index, hear);
 
@@ -304,7 +308,7 @@ function standInBrowser(locked = true) {
       }
     };
     const { desk, close } = oneVoice((made) => new BriefingDesk(made), deps, locked ? shared : null, page);
-    const tab: Tab = { desk, sounds, shown: () => shown, queued: () => queued, failures: () => failures, at, leave: () => leave(), unmount: close, vanish, freeze, thaw, show: () => shows() };
+    const tab: Tab = { desk, sounds, shown: () => shown, queued: () => queued, told: () => told, failures: () => failures, at, leave: () => leave(), unmount: close, vanish, freeze, thaw, show: () => shows() };
 
     function vanish(): void {
       frozen.set(index, []);
@@ -2332,6 +2336,17 @@ async function lineAlone(comes: boolean): Promise<Line> {
 }
 
 describe("a live talk's line", () => {
+  test("tells the place it first moved at, through the turn it plays in", async () => {
+    const { tab, sound } = await lineAlone(false);
+
+    sound.arrive();
+    await settled();
+    sound.second = 0.25;
+    sound.move();
+
+    expect(tab.told()).toEqual(["7 playing at 0", "7 playing at 0.25"]);
+  });
+
   test("is dropped once it has waited a while for another tab's voice", async () => {
     const { browser, second } = await twoTabs();
 
