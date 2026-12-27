@@ -6,6 +6,7 @@
 
 pub mod alerts;
 pub mod api;
+pub mod away;
 pub mod card;
 pub mod correction;
 pub mod fetched;

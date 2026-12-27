@@ -260,17 +260,24 @@ flowchart TD
 
 ### The clocks
 
-Three clocks end a synthesis that nothing else would end, and a fourth a call of a registered speech service. Their spans are the policy's (「The policy」), as is
+Three clocks end a synthesis that nothing else would end, a fourth a call of a registered speech service, and a fifth
+the wait of a room or a talk for a first sound. Their spans are the policy's (「The policy」), as is
 `node_answer_seconds`, 60, within which each call made to reach a voice node answers: the machines service's target for
 it, and each command on the node's shell (「The speech API」, 「Voice servers」).
 
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that never begins to be heard, whose words are asked again without alerts (「Briefings」) |
+| the line's | `line_wait_seconds`, 20 | the wait for the first sound of a line a room or a talk waits on: a briefing said by its voice's speech API, each part of one with alerts, and a speech stream; a synthesis taken in through `POST /syntheses` has none | that no sound came within the span, since when no line has sounded and why |
+| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that stands still before it is heard, whose words are asked again without alerts (「Briefings」) |
 | a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
+- **A line that does not sound on the line clock,** or that its speech API answers 503, fails with one English
+  sentence: what happened, the moment with its UTC offset since which no line has sounded, and why the latest one did
+  not, which is the reason its card was waited on, or that the card is granted and the voice's reader does not stand
+  yet. It names no address and repeats no answer's body. A first sound ends the outage. A speech stream answers the
+  sentence as 503 `reader-away`. The call let go of gives its card demand back.
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
   each read starts the caller's clock again. A synthesis taken in starts it, and so does one taken up as the
   service starts. A briefing's synthesis has no caller's clock: its caller is the room, and its end is the stop's
@@ -480,6 +487,8 @@ any other way.
 - **A briefing is a voice speaking as itself to a room.** Every other sound the engine makes, a synthesis taken in
   through `POST /syntheses` or the hosted tool's `voice/generate`, is no briefing and is told on no briefing
   event, so a listener that follows a speaker as it speaks hears the briefings alone.
+- **A room waits only so long for it.** Its first sound, and each part's of one with alerts, is waited for on the line
+  clock (「The clocks」).
 - **It is spoken as a synthesis is.** `POST /briefings` answers at once, state `waiting`; the engine reads the
   words into a script by its own reading rules (「Script readings」), and the script is the written words of a
   synthesis in the named voice, `spoken` its spoken words where the caller gave them and converted where it did
@@ -525,8 +534,9 @@ any other way.
   - A line no alert is left in is made and kept exactly as one that asked none.
   - A part is had once 50 ms of its speech, 2,400 bytes, came, and nothing of it is heard before: an alert after the
     first part is written only then. One is not had whatever the cause: its speech API refusing it, answering it in
-    another form than bare samples (「A speech API」), ending its answer or breaking off before then, or passing the
-    speech answer's clock (「The clocks」). No word can be heard in 50 ms, so asking its words again repeats none.
+    another form than bare samples (「A speech API」), or ending its answer or breaking off before then; one that
+    passes the line clock or is answered 503 fails the line instead, as below.
+    No word can be heard in 50 ms, so asking its words again repeats none.
   - Where a part after the first is not had, the line goes on in the same sound: its words from that part to its end
     are asked once more as one part and joined with no further alert, which the journal tells. The reader is not cut
     and hears no word twice.
@@ -538,12 +548,10 @@ any other way.
     a part past its first 50 ms fails the line, as it does any line whose sound is being heard, since which words were
     heard is not known; a first part whose opening alert still waits for its loudness has not been heard, and the line
     is made again whole.
-  - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
-    speech an alert opening the line waits for. A speech server answers nothing until it holds a card and its first
-    sound stands, so a part queued for a card and a server that will never answer look the same from outside: a
-    shorter clock would give up a part whose turn is coming and queue its words anew. The line may therefore stand
-    silent before a part while a card is awaited, and a server that never answers is waited for once for the part, once
-    for the rest of the line and once for the whole of it.
+  - Each part's first 50 ms are waited for on the line clock (「The clocks」). A part that passes it, or that the speech
+    API answers 503, fails the line at once and is not asked again, so a line that cannot sound is waited for once.
+    Each piece after them, and each piece of the speech an alert opening the line waits for, is on the speech answer's
+    clock.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
@@ -602,8 +610,12 @@ API's own, and its failures are this engine's (`code` and `error`).
   second so a card free now is granted in the answer, waits for its grant, and speaks the line on the speech server
   of the granted node. Where another line of the same process holds a card, the line uses that card too and the
   master is asked nothing; a line whose demand was already asked, and is not granted at once as another line comes to
-  hold a card, gives its demand back and uses that one. The card is given back as the last line using it ends. The demand is given back once the sound has been handed on to its end, and as the caller goes, while the
-  card is waited for too. A refusal of the master's is 500 `failed`.
+  hold a card, gives its demand back and uses that one. A card the last line using it has ended on is held
+  `card_linger_seconds` longer (「The policy」), so a line that follows uses it with no demand of its own, and its demand
+  is given back once that passes with no line. A line's end is its sound handed on to its end, or its caller gone; a
+  demand whose caller goes while the card is waited for is given back at once, and so is a card whose node is not
+  reached. A refusal of the master's is 500
+  `failed`.
 - **The sound is handed on as it is made.** The answer starts with the first sound; its `Speech-Timing` header is
   the speech server's own JSON of the stages up to that sound, with `cardWaitMs` (the wait for the card), `nodeMs`
   (the node call up to the first sound) and `node` added. A failure before the first sound is the failure's own
@@ -637,7 +649,7 @@ a written line as it is made.
   node, its corrections and speaker as any other's. `seconds` is measured from the WAV, a sound that is none being
   400 `bad-request`, and `timings` carries `hearMs`, `service` and `provider`, the form's key.
 - **A hearing that names no service** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
-  one (「The speech API」), and the card is given back as the hearing ends or its caller goes. `language` is a two or
+  one (「The speech API」), and lets go of it as the hearing ends or its caller goes. `language` is a two or
   three letter code, detected where absent. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear. `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
@@ -739,7 +751,8 @@ a written line as it is made.
   names, asked for `pcm`. The written words are made a script for the ear and converted as a synthesis's words are
   (「How the engine derives the spoken words」), in `language`, else the one they are written in, else the voice's.
   It takes no `spoken`, so a line that needs one is 422 `spoken-needed`, and a language the voice cannot sound is 422
-  `unspoken-language`. Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
+  `unspoken-language`. Its first sound is waited for on the line clock, 503 `reader-away` past it (「The clocks」).
+  Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
   caller that goes away closes the call of the speech API.
 
 ## Voice prints
@@ -961,7 +974,7 @@ its `GET /v1/voices` through its node's shell with no card.
 | `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` or `pcm` |
 | `voice-not-ready` | 409 | a sample was asked of a voice whose files are not in place, or of one the engine no longer speaks |
 | `no-sample-sentence` | 422 | a sample was asked of a voice in a language with no sample sentence |
-| `reader-away` | 503 | the speech server's reader made nothing of a line, a sample's among them, which only it speaks |
+| `reader-away` | 503 | the speech server's reader made nothing of a line, a sample's among them, which only it speaks; a speech stream also where its first sound passed the line clock |
 | `failed` | 500 | the engine failed; the sentence is the failure |
 
 ## The voice servers and the card
@@ -976,7 +989,7 @@ its `GET /v1/voices` through its node's shell with no card.
 - **Which node speaks a line is the card master's to say.** Every line the speech API forwards asks the master
   a demand for one card of the service `voice`, naming no node, with the work key `voice:speech:<random>` and a
   reference naming the voice. The line is spoken on the node of the card granted, reached as
-  the machines service's answer for that node says, and the demand is given back once the line ends, spoken or
+  the machines service's answer for that node says, and the card is let go of as the line ends, spoken or
   failed (「The speech API」). A synthesis asks no card of its own.
 - **One read of the master serves every waiting line.** No waiting line holds a request of its own open: while any
   line waits, the engine reads every demand the master holds once a second, and each waiting line takes its
@@ -1268,6 +1281,7 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
+`line_wait_seconds`, `card_linger_seconds`, how long a card is held after the last line on it (「The speech API」),
 `speech_answer_seconds`, `service_answer_seconds`, the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`, and an account voice's file's `fetch_first_wait_seconds`, `fetch_longest_wait_seconds` and
 `fetch_answer_seconds` (「Account voices」); `reading`, what an account's voice is read with where it leaves a number out

@@ -23,6 +23,11 @@ transcription_seconds = 1800
 # Each call made to reach a voice node, the machines service's target and each command on the node's shell, answers
 # within this, or the call fails: its node did not answer.
 node_answer_seconds = 60
+# A line a room or a talk waits on (a briefing, a speech stream) answers its first sound within this, and each part of
+# a briefing with alerts does, or the line fails.
+line_wait_seconds = 20
+# A card the speech API's last line has ended on is held this much longer, so a line that follows finds it.
+card_linger_seconds = 10
 # A speech API asked for a line answers its first sound within this, and each piece after it, or the line fails: it did not
 # answer.
 speech_answer_seconds = 600
@@ -65,7 +70,7 @@ hear_pause_ms = 100
 # How long after one judging of a pause the next is made.
 judge_again_ms = 150
 # How long the card stays held after a talk's last voice.
-card_hold_seconds = 30
+card_hold_seconds = 600
 # A pause shorter than this ends a part at `early_probability` alone, a longer one at `probability`.
 early_pause_ms = 500
 early_probability = 0.95

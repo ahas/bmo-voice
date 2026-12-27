@@ -7,7 +7,7 @@ use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{BytesRejection, JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use crate::policy::POLICY;
 use crate::script::reading::Language;
 use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
+use crate::speech::away::Silence;
 use crate::speech::correction;
 use crate::speech::speaker::{Enrolled, Rules, Who, long_enough};
 use crate::speech::turn::{self, SAMPLE_RATE};
@@ -338,21 +339,23 @@ async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<a
   let speech = api::of(&row).map_err(Refused::failed)?;
   let key = speech.key(&context.settings).map_err(|why| Refused::failed(why.to_string()))?;
 
-  api::speak(
-    &context.clocks,
-    &speech.address,
-    key.as_deref(),
-    &api::Line {
-      model: &speech.model,
-      voice: &speech.voice,
-      input: &words,
-      passage: asked.passage.as_deref(),
-      language: language.unruled_code(),
-    },
-    SoundFormat::Pcm,
-  )
-  .await
-  .map_err(|why| speech_api::refused_by(why.status, why.why))
+  let line = api::Line {
+    model: &speech.model,
+    voice: &speech.voice,
+    input: &words,
+    passage: asked.passage.as_deref(),
+    language: language.unruled_code(),
+  };
+  let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, SoundFormat::Pcm);
+
+  context
+    .away
+    .first_sound(&context.clocks, Some(context.clocks.line_wait), call)
+    .await
+    .map_err(|why| match why {
+      Silence::Away(why) => speech_api::refused_by(Some(StatusCode::SERVICE_UNAVAILABLE), why),
+      Silence::Failed(why) => speech_api::refused_by(why.status, why.why),
+    })
 }
 
 // The line as the registered service says it, and the clocks its sound goes on by. A voice named beside it only says

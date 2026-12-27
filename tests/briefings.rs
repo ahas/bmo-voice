@@ -138,9 +138,14 @@ pub(crate) async fn served_with(
     reads: Default::default(),
     transcription_reads: Default::default(),
     transcribing: Default::default(),
-    clocks,
+    // A test of the linger sets its own.
+    clocks: Clocks {
+      card_linger: Duration::ZERO,
+      ..clocks
+    },
     stops: Default::default(),
     cards: Default::default(),
+    away: Default::default(),
     sounds: Default::default(),
     turns: Default::default(),
     ears: Default::default(),

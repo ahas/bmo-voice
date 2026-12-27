@@ -1,6 +1,6 @@
 //! The card a line is spoken on (`docs/boundary-api.md`, 「The voice servers and the card」): a demand for one card
 //! of the voice's service asked of whoever grants cards and waited on however long its grant takes, each reason it
-//! waits on told as it changes; and given back as the line ends. A line holds one demand at a time and forgets it only where the master answers `404` for it by its id or
+//! waits on told as it changes; and let go of as the line ends. A line holds one demand at a time and forgets it only where the master answers `404` for it by its id or
 //! answers its give-back. Every demand asked stands in the ledger, one file under `voice/demands/` named by its id,
 //! until then, so one a process left behind is given back as the next one starts, with every demand of the voice's
 //! work the master holds.
@@ -31,8 +31,8 @@ pub struct Held {
 
 /// The card this process's lines share: the first line to be granted one registers it, a later line uses it too with
 /// no demand of its own, one whose demand was already asked giving that back where it is not granted at once, and the
-/// card is given back as the last of them ends, so a long reading never stands between a line of conversation and the
-/// card it already holds.
+/// card is given back once no line has used it for a while after the last of them ended, so a long reading never stands
+/// between a line of conversation and the card it already holds, and the next line finds it.
 #[derive(Clone, Debug, Default)]
 pub struct Shared(Arc<Mutex<Option<Lent>>>);
 
@@ -41,6 +41,19 @@ struct Lent {
   demand: i64,
   node: String,
   users: usize,
+  // How often it has stood with no line.
+  idled: u64,
+}
+
+/// What a line's end leaves of its card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+  /// Other lines use it.
+  Used,
+  /// A card of the line's own, to be given back.
+  Own,
+  /// The shared card with no line on it, to be given back where `lapse` still finds it so.
+  Idle(u64),
 }
 
 impl Shared {
@@ -69,28 +82,42 @@ impl Shared {
         demand: held.demand,
         node: held.node.clone(),
         users: 1,
+        idled: 0,
       });
     }
   }
 
-  /// A line's end of its card: whether the demand is now to be given back. A card other lines still use is not.
-  pub fn leave(&self, demand: i64) -> bool {
-    let mut lent = self.lent();
-
-    match lent.as_mut() {
+  /// A line's end of its card.
+  pub fn leave(&self, demand: i64) -> Left {
+    match self.lent().as_mut() {
       Some(shared) if shared.demand == demand => {
         shared.users -= 1;
 
-        if shared.users == 0 {
-          *lent = None;
-
-          return true;
+        if shared.users > 0 {
+          return Left::Used;
         }
 
-        false
+        shared.idled += 1;
+
+        Left::Idle(shared.idled)
       }
-      _ => true,
+      _ => Left::Own,
     }
+  }
+
+  /// The shared card let go of where no line has used it since it stood idle as `idled` counts: whether the demand is
+  /// now to be given back.
+  pub fn lapse(&self, demand: i64, idled: u64) -> bool {
+    let mut lent = self.lent();
+    let lapsed = lent
+      .as_ref()
+      .is_some_and(|shared| shared.demand == demand && shared.users == 0 && shared.idled == idled);
+
+    if lapsed {
+      *lent = None;
+    }
+
+    lapsed
   }
 }
 
@@ -213,8 +240,15 @@ impl Drop for Joining {
       return;
     };
 
-    if !self.shared.leave(demand) {
-      return;
+    // This line never used the card, so nothing lingers on its account.
+    match self.shared.leave(demand) {
+      Left::Used => return,
+      Left::Own => {}
+      Left::Idle(idled) => {
+        if !self.shared.lapse(demand, idled) {
+          return;
+        }
+      }
     }
 
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {

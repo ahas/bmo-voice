@@ -3,7 +3,7 @@
 //! server makes it.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::body::Body;
@@ -18,8 +18,9 @@ use super::words::named_language;
 use super::{Refused, Served, body_of};
 use crate::context::Context;
 use crate::script::reading::Language;
+use crate::speech::card::Left;
 use crate::speech::node::{self, NodeShell, Piece};
-use crate::speech::{api, card};
+use crate::speech::{api, away, card};
 use crate::store::voices;
 use crate::units::cards::Ask;
 use crate::wire::{ModelList, NewSpeech};
@@ -100,12 +101,15 @@ fn cut(why: &str) -> std::io::Error {
   std::io::Error::other(why.to_owned())
 }
 
-// The demand of one forwarded line, given back as this is dropped: as the line ends, and as the request's future is
-// dropped because its caller went, while the card is waited for too.
+// The demand of one forwarded line, let go of as this is dropped: as the line ends, and as the request's future is
+// dropped because its caller went, while the card is waited for too. A shared card outlasts its last line by the
+// clocks' linger.
 pub(super) struct Demanded {
   context: Arc<Context>,
   work_key: String,
   demand: Option<i64>,
+  // Set once the granted node is reached: a card on a node out of reach is not held for the next line.
+  reached: bool,
 }
 
 impl Drop for Demanded {
@@ -117,11 +121,31 @@ impl Drop for Demanded {
     let work_key = std::mem::take(&mut self.work_key);
     let demand = self.demand;
 
-    if demand.is_some_and(|demand| !context.cards.leave(demand)) {
-      return;
-    }
+    let linger = if self.reached { context.clocks.card_linger } else { Duration::ZERO };
+    let due = context.clocks.now() + linger;
+    let idle = match demand.map(|demand| (demand, context.cards.leave(demand))) {
+      Some((_, Left::Used)) => return,
+      // With no linger the card goes before another line can take it up.
+      Some((demand, Left::Idle(idled))) if linger.is_zero() => {
+        if !context.cards.lapse(demand, idled) {
+          return;
+        }
+
+        None
+      }
+      Some((demand, Left::Idle(idled))) => Some((demand, idled)),
+      Some((_, Left::Own)) | None => None,
+    };
 
     runtime.spawn(async move {
+      if let Some((demand, idled)) = idle {
+        context.clocks.until(due).await;
+
+        if !context.cards.lapse(demand, idled) {
+          return;
+        }
+      }
+
       let cards = &context.units.cards;
       let ledger = context.settings.demands_folder();
 
@@ -163,6 +187,8 @@ async fn forwarded(
     shell,
     card_wait_ms,
   } = granted(context, format!("voice speech in {}", asked.voice)).await?;
+
+  context.away.waits_on(away::NO_READER);
 
   let called = Instant::now();
   let line = api::Line {
@@ -215,11 +241,13 @@ pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result
     context: Arc::clone(context),
     work_key,
     demand: None,
+    reached: false,
   };
   let ledger = context.settings.demands_folder();
   let waited = Instant::now();
   let held = card::hold_shared(&context.units.cards, &ledger, &context.cards, &ask, &mut |why| {
     eprintln!("voice: the {} waits for its card: {why}", ask.reference.as_deref().unwrap_or_default());
+    context.away.waits_on(why);
   })
   .await
   .map_err(Refused::failed)?;
@@ -231,6 +259,8 @@ pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result
   let shell = node::node_shell(&context.units, node.clone(), &context.clocks)
     .await
     .map_err(|why| Refused::failed(format!("on {node}: {why}")))?;
+
+  demanded.reached = true;
 
   Ok(Granted {
     demanded,

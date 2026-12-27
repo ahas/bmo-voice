@@ -997,7 +997,7 @@ async fn a_part_that_comes_late_is_waited_for_and_keeps_its_alerts() {
 
     // Moved more than once, since when the engine begins to wait for a piece is not told.
     for _ in 0..5 {
-      hand.advance(Duration::from_secs(31));
+      hand.advance(Duration::from_secs(3));
       tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -1015,8 +1015,42 @@ async fn a_part_that_comes_late_is_waited_for_and_keeps_its_alerts() {
 }
 
 #[tokio::test]
-async fn a_part_that_never_begins_leaves_the_line_said_without_its_alerts_once_the_clock_runs_out() {
-  for samples in [Samples::Silent, Samples::Held(1)] {
+async fn a_part_that_stands_still_leaves_the_line_said_without_its_alerts_once_the_clock_runs_out() {
+  let scratch = Scratch::new().await;
+  let hand = HandClock::new();
+  // The wait for a first sound is out of the way of the speech answer's clock, which is moved here.
+  let clocks = Clocks {
+    line_wait: Duration::from_secs(3_600),
+    ..policy_on(&hand)
+  };
+  let engine = Engine::on(&scratch, Samples::Held(1), ALERTS, ENCODES, clocks).await;
+  let (status, briefing) = engine.ask(both()).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+
+  // Moved only while bare samples are what was asked last, a tenth of the clock at a time, so the call of the whole
+  // line after them keeps its own.
+  let moving = async {
+    for _ in 0..1_000 {
+      if engine.asked().last().is_some_and(|(_, format)| format == "pcm") {
+        hand.advance(Clocks::default().speech_answer / 10);
+      }
+
+      tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+  };
+  let over = tokio::select! {
+    over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")) => over,
+    () = moving => panic!("the line never ended"),
+  };
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(engine.asked(), [(FIRST.to_owned(), "pcm".to_owned()), asked_whole()]);
+}
+
+#[tokio::test]
+async fn a_part_with_alerts_that_never_sounds_is_waited_for_once_and_fails_its_line() {
+  for (samples, parts) in [(Samples::Silent, 1), (Samples::SecondSilent, 2)] {
     let scratch = Scratch::new().await;
     let hand = HandClock::new();
     let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, policy_on(&hand)).await;
@@ -1024,35 +1058,29 @@ async fn a_part_that_never_begins_leaves_the_line_said_without_its_alerts_once_t
 
     assert_eq!(status, StatusCode::CREATED, "{briefing}");
 
-    // Moved only while bare samples are what was asked last, a tenth of the clock at a time, so the call of the whole
-    // line after them keeps its own.
-    let moving = async {
-      for _ in 0..1_000 {
-        if engine.asked().last().is_some_and(|(_, format)| format == "pcm") {
-          hand.advance(Clocks::default().speech_answer / 10);
-        }
+    engine.asked_for(parts).await;
+    hand.advance(Clocks::default().line_wait);
 
-        tokio::time::sleep(Duration::from_millis(10)).await;
-      }
-    };
-    let over = tokio::select! {
-      over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")) => over,
-      () = moving => panic!("{samples:?}: the line never ended"),
-    };
+    let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
 
-    assert_eq!(over["state"], "done", "{samples:?}: {over}");
-    assert_eq!(engine.asked(), [(FIRST.to_owned(), "pcm".to_owned()), asked_whole()], "{samples:?}");
+    assert_eq!(over["state"], "failed", "{samples:?}: {over}");
+    assert!(
+      over["failure"]
+        .as_str()
+        .is_some_and(|why| why.starts_with("no sound came within 20 s;")),
+      "{samples:?}: {over}"
+    );
+    assert_eq!(engine.asked().len(), parts, "{samples:?}");
   }
 }
 
 #[tokio::test]
 async fn a_listener_hears_the_rest_of_a_line_whose_second_part_cannot_be_had() {
   let scratch = Scratch::new().await;
-  let hand = HandClock::new();
-  let engine = Engine::on(&scratch, Samples::Spoken, ALERTS, ENCODES, policy_on(&hand)).await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
   let mut events = engine.events.listen();
   let gated = [Samples::SecondRefused, Samples::SecondEmpty];
-  let ungated = [Samples::SecondSilent, Samples::Other(2, form(&[b"RIFF\x24\x00\x00\x00WAVE"]))];
+  let ungated = [Samples::Other(2, form(&[b"RIFF\x24\x00\x00\x00WAVE"]))];
 
   for samples in gated.into_iter().chain(ungated) {
     engine.answers(samples);
@@ -1069,7 +1097,6 @@ async fn a_listener_hears_the_rest_of_a_line_whose_second_part_cannot_be_had() {
 
     match samples {
       Samples::SecondRefused | Samples::SecondEmpty => engine.api.gate.add_permits(1),
-      Samples::SecondSilent => hand.advance(Clocks::default().speech_answer),
       _ => {}
     }
 

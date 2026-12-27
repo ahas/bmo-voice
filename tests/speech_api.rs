@@ -19,7 +19,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use bmo_voice::context::Clocks;
+use bmo_voice::context::{Clock, Clocks};
 use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::api::{self, SoundFormat};
@@ -32,12 +32,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
-use super::briefings::{TOKEN, call, served_with};
+use super::briefings::{TOKEN, call, ended, served_with};
 use super::demands::{self, Answer};
 use super::other_languages::lines;
 use super::scratch::Scratch;
-use super::speech_road::{declaration, sound, voice};
-use super::synthesis_clocks::hub_nodes;
+use super::speech_road::{NAMED, declaration, sound, taken, voice};
+use super::synthesis_clocks::{HandClock, hub_nodes};
 
 const INPUT: &str = "3 backups finished.";
 
@@ -55,7 +55,7 @@ async fn serve(router: Router) -> SocketAddr {
 /// lets it; `cut` sends the first half and breaks off.
 #[derive(Default)]
 pub(crate) struct Server {
-  asked: Mutex<Vec<(Option<String>, Value)>>,
+  pub(crate) asked: Mutex<Vec<(Option<String>, Value)>>,
   release: tokio::sync::Notify,
   /// Set once a sound sent in halves is let go of.
   let_go: Arc<AtomicBool>,
@@ -574,6 +574,50 @@ async fn a_caller_that_goes_while_its_line_waits_for_a_card_gives_the_demand_bac
 
   until("the demand outlived its caller", async || *stand.given.lock().unwrap() == [101]).await;
   assert!(node.commands.lock().unwrap().is_empty(), "no node is called without a card");
+}
+
+#[tokio::test]
+async fn a_briefing_cut_while_it_waits_for_a_card_gives_the_demand_back_and_says_what_it_waited_on() {
+  let scratch = Scratch::new().await;
+  let (stand, master) = demands::master(Answer::Waiting, vec![Answer::Waiting]).await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let at = listener.local_addr().expect("its address");
+  let hand = HandClock::new();
+  let clocks = Clocks {
+    clock: Arc::clone(&hand) as Arc<dyn Clock>,
+    ..Clocks::default()
+  };
+  let mut served = served_with(&scratch, Some(master), None, clocks).await;
+
+  name_server(&scratch, &mut served, nobody_at().await).await;
+  std::fs::write(scratch.root.join("env/speech.token"), TOKEN).expect("the key is kept");
+  voice(
+    &served.context,
+    "voice-api",
+    &declaration(at, &format!("{NAMED}key_file = \"speech.token\"\n")),
+  )
+  .await;
+
+  // The voice's speech API is this engine's own.
+  let engine = router(served);
+  let serving = engine.clone();
+
+  tokio::spawn(async move { axum::serve(listener, serving).await });
+
+  let briefing = taken(&engine, "voice-api").await;
+
+  until("the card was never waited for", async || stand.listed.load(Ordering::SeqCst) >= 1).await;
+  hand.advance(Clocks::default().line_wait);
+
+  let over = ended(&engine, briefing["id"].as_i64().expect("an id")).await;
+
+  assert!(
+    over["failure"]
+      .as_str()
+      .is_some_and(|why| why.ends_with(": Every card of voice is in use: song")),
+    "{over}"
+  );
+  until("the demand outlived its line", async || *stand.given.lock().unwrap() == [101]).await;
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -13,6 +14,7 @@ use crate::context::{Clocks, Context, Reads, Wait};
 use crate::events::{BRIEFING_SOUNDING, Events, SYNTHESIS_ENDED, SYNTHESIS_SOUNDING, Writing};
 use crate::script::reading::Language;
 use crate::speech::alerts::{self, Alert, Joined, Part, Placed, samples_of};
+use crate::speech::away::Silence;
 use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::SpokenFrom;
@@ -151,7 +153,7 @@ pub(super) async fn speak(
   caller: HeldBy,
 ) -> bool {
   let ended = tokio::select! {
-    () = speak_line(&context, events.clone(), id, voice, words) => Ended::Own,
+    () = speak_line(&context, events.clone(), id, voice, words, caller) => Ended::Own,
     () = stop.cancelled() => Ended::Stopped,
     () = caller_gone(&context.clocks, &context.reads, id), if caller == HeldBy::Held => Ended::CallerGone,
   };
@@ -224,7 +226,16 @@ pub(super) async fn failed(context: &Context, events: Events, id: i64, stood: Op
 
 // One synthesis spoken by its voice's speech API, its state, what it waits on and the event of its end told as they
 // come. A synthesis that ended meanwhile, stopped, takes no state and tells no end of its own.
-async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::VoiceRow, words: Words) {
+async fn speak_line(
+  context: &Context,
+  events: Events,
+  id: i64,
+  voice: voices::VoiceRow,
+  words: Words,
+  caller: HeldBy,
+) {
+  // Only a room waits a bounded time for a first sound.
+  let wait = (caller == HeldBy::Room).then_some(context.clocks.line_wait);
   let text = match &words.spoken {
     Some(spoken) => spoken.clone(),
     None => match converted_words(context, id, &words).await {
@@ -243,7 +254,18 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
 
   let spoken = match &words.by {
     Some(by) => speak_by_service(by, &events, id, words.language, &text, &out).await,
-    None => speak_by_voice(context, &events, id, &voice, &text, &words, &out).await,
+    None => {
+      let said = Said {
+        text: &text,
+        alerts: &words.alerts,
+        manner: Manner {
+          language: words.language.unruled_code(),
+          wait,
+        },
+      };
+
+      speak_by_voice(context, &events, id, &voice, said, &out).await
+    }
   };
 
   context.waits.clear(id);
@@ -285,6 +307,21 @@ struct Spoken {
   sound: Sounding,
 }
 
+// What a voice's speech API is to say: the line's words, the alerts placed in them, and how long a first sound is
+// waited for.
+struct Said<'a> {
+  text: &'a str,
+  alerts: &'a [Placed],
+  manner: Manner<'a>,
+}
+
+// The language the voice server is told a line's by, and how long its first sound is waited for.
+#[derive(Clone, Copy)]
+struct Manner<'a> {
+  language: Option<&'a str>,
+  wait: Option<Duration>,
+}
+
 // The line said by its voice's speech API, with the alerts its voice's folder gives joined into it. Where the folder
 // gives none, the line is of signs alone or it cannot be made with them, it is said without.
 async fn speak_by_voice(
@@ -292,17 +329,19 @@ async fn speak_by_voice(
   events: &Events,
   id: i64,
   voice: &voices::VoiceRow,
-  text: &str,
-  words: &Words,
+  said: Said<'_>,
   out: &std::path::Path,
 ) -> Result<Spoken, String> {
-  let language = words.language.unruled_code();
-  let placed = &words.alerts;
+  let Said {
+    text,
+    alerts: placed,
+    manner,
+  } = said;
   let sounds = alert_sounds(voice, placed).await;
   let parts = if sounds.is_empty() { vec![] } else { alerts::parts(text, placed, &sounds) };
 
   if !parts.is_empty() {
-    match speak_with_alerts(context, events, id, voice, &parts, language, out).await {
+    match speak_with_alerts(context, events, id, voice, &parts, manner, out).await {
       Ok(spoken) => return Ok(spoken),
       Err(Unjoined::Failed(why)) => return Err(why),
       Err(Unjoined::Alone(why)) => {
@@ -311,7 +350,7 @@ async fn speak_by_voice(
     }
   }
 
-  speak_by_api(context, events, id, voice, text, language, out).await
+  speak_by_api(context, events, id, voice, text, manner, out).await
 }
 
 // The sounds of a line's alerts, read from its voice's folder for the line.
@@ -405,25 +444,25 @@ async fn heard_on(
 }
 
 // Words of a line asked of its voice's speech API as bare samples: the answer once 50 ms of its sound came, and those
-// first bytes. An answer in another form, or one that ends or breaks off sooner, is none.
+// first bytes. An answer in another form, one that ends or breaks off sooner, or one not there within `wait` is none.
 async fn samples_begun(
   context: &Context,
   speech: &api::Speech,
   key: Option<&str>,
   words: &str,
-  language: Option<&str>,
-) -> Result<(api::Answering, Vec<u8>), String> {
+  manner: Manner<'_>,
+) -> Result<(api::Answering, Vec<u8>), Silence> {
   let line = api::Line {
     model: &speech.model,
     voice: &speech.voice,
     input: words,
     passage: None,
-    language,
+    language: manner.language,
   };
 
-  api::speak_samples(&context.clocks, &speech.address, key, &line)
-    .await
-    .map_err(|why| why.why)
+  let call = api::speak_samples(&context.clocks, &speech.address, key, &line);
+
+  context.away.first_sound(&context.clocks, manner.wait, call).await
 }
 
 // The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it once
@@ -433,14 +472,15 @@ async fn samples_begun(
 // Where a part after the first never comes to those 50 ms, the rest of the line is asked as one and goes on in the same
 // sound with no further alert. A first part or a rest that never comes to them leaves the line to be said whole
 // without its alerts, and a sound that breaks off past them fails the line, but for a first part whose opening alert
-// still waits for its loudness, which leaves it to be said whole too.
+// still waits for its loudness, which leaves it to be said whole too. A part with no sound within `wait`, or no
+// reader, fails the line: asked again it would be waited for twice.
 async fn speak_with_alerts(
   context: &Context,
   events: &Events,
   id: i64,
   voice: &voices::VoiceRow,
   parts: &[Part<'_>],
-  language: Option<&str>,
+  manner: Manner<'_>,
   out: &std::path::Path,
 ) -> Result<Spoken, Unjoined> {
   let (speech, key) = asking(context, id, voice).await.map_err(Unjoined::Failed)?;
@@ -455,17 +495,20 @@ async fn speak_with_alerts(
   for (at, part) in parts.iter().enumerate() {
     let mut before = part.alerts.as_slice();
     let mut last = at + 1 == parts.len();
-    let begun = match samples_begun(context, &speech, key.as_deref(), part.words, language).await {
-      Err(why) if growing.is_some() => {
+    let begun = match samples_begun(context, &speech, key.as_deref(), part.words, manner).await {
+      Err(Silence::Failed(why)) if growing.is_some() => {
         eprintln!("voice: synthesis {id} says the rest of its line without alerts: {why}");
         before = &[];
         last = true;
 
-        samples_begun(context, &speech, key.as_deref(), part.rest, language).await
+        samples_begun(context, &speech, key.as_deref(), part.rest, manner).await
       }
       begun => begun,
     };
-    let (mut answering, mut piece) = begun.map_err(Unjoined::Alone)?;
+    let (mut answering, mut piece) = begun.map_err(|why| match why {
+      Silence::Away(why) => Unjoined::Failed(why),
+      Silence::Failed(why) => Unjoined::Alone(why.why),
+    })?;
     let mut joined = Joined::new(growing.is_some() || !before.is_empty(), !last);
 
     let sound = match &mut growing {
@@ -534,26 +577,28 @@ async fn speak_by_api(
   id: i64,
   voice: &voices::VoiceRow,
   text: &str,
-  language: Option<&str>,
+  manner: Manner<'_>,
   out: &std::path::Path,
 ) -> Result<Spoken, String> {
   let (speech, key) = asking(context, id, voice).await?;
   let asked = std::time::Instant::now();
-  let mut answering = api::speak(
-    &context.clocks,
-    &speech.address,
-    key.as_deref(),
-    &api::Line {
-      model: &speech.model,
-      voice: &speech.voice,
-      input: text,
-      passage: None,
-      language,
-    },
-    api::SoundFormat::Opus,
-  )
-  .await
-  .map_err(|why| why.to_string())?;
+  let line = api::Line {
+    model: &speech.model,
+    voice: &speech.voice,
+    input: text,
+    passage: None,
+    language: manner.language,
+  };
+  let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, api::SoundFormat::Opus);
+  let mut answering =
+    context
+      .away
+      .first_sound(&context.clocks, manner.wait, call)
+      .await
+      .map_err(|why| match why {
+        Silence::Away(why) => why,
+        Silence::Failed(why) => why.why,
+      })?;
   let unwritten = |why: std::io::Error| format!("the speech API's sound could not be written: {why}");
   let mut sound = context.sounds.begin(id, out).await.map_err(unwritten)?;
 

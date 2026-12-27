@@ -35,6 +35,7 @@ enum Answers {
   Sound,
   Refusal,
   Nothing,
+  NoReader,
 }
 
 /// A stand-in speech API: what it was asked, and whether the one call it never answers was let go.
@@ -86,6 +87,7 @@ async fn speech(State(api): State<Arc<Api>>, headers: HeaderMap, Json(body): Jso
 
       std::future::pending().await
     }
+    Answers::NoReader => (StatusCode::SERVICE_UNAVAILABLE, "node-a is busy").into_response(),
   }
 }
 
@@ -261,6 +263,83 @@ async fn a_silent_speech_api_fails_the_line_on_the_speech_answers_clock() {
     format!("the speech API at http://{at}/ did not answer within 0.3 s"),
     "{over}"
   );
+}
+
+#[tokio::test]
+async fn a_room_and_a_talk_wait_only_so_long_for_a_first_sound_and_a_synthesis_longer() {
+  let scratch = Scratch::new().await;
+  let (api, at) = speech_api(Answers::Nothing).await;
+  let hand = HandClock::new();
+  let clocks = Clocks {
+    line_wait: Clocks::default().line_wait,
+    ..long_on(&hand)
+  };
+  let (_, engine) = engine(&scratch, at, NAMED, clocks).await;
+  let held = json!({ "voiceName": "voice-api", "text": "A line.", "spoken": SPOKEN, "language": "ko" });
+  let (status, held) = call(&engine, "POST", "/syntheses", Some(held)).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{held}");
+  asked(&api, 1).await;
+
+  let briefing = taken(&engine, "voice-api").await;
+
+  asked(&api, 2).await;
+
+  let talking = engine.clone();
+  let said = tokio::spawn(async move {
+    let body = json!({ "voiceName": "voice-api", "text": "A line.", "language": "ko" });
+
+    call(&talking, "POST", "/speech-streams", Some(body)).await
+  });
+
+  asked(&api, 3).await;
+  hand.advance(Clocks::default().line_wait);
+
+  let over = ended(&engine, briefing["id"].as_i64().expect("an id")).await;
+  let why = over["failure"].as_str().unwrap_or_default();
+
+  assert!(why.starts_with("no sound came within 20 s; no line has sounded since "), "{over}");
+  assert!(why.ends_with(": the speech API did not answer"), "{over}");
+  assert!(!why.contains(&at.to_string()), "{over}");
+
+  let (status, refused) = said.await.expect("the stream is answered");
+
+  assert_eq!(
+    (status, &refused["code"]),
+    (StatusCode::SERVICE_UNAVAILABLE, &json!("reader-away")),
+    "{refused}"
+  );
+
+  let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", held["id"]), None).await;
+
+  assert_eq!(read["state"], "speaking", "{read}");
+
+  // The synthesis keeps its own call open, so what was let go is a cut one.
+  for _ in 0..400 {
+    if api.let_go.load(Ordering::SeqCst) {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(25)).await;
+  }
+
+  assert!(api.let_go.load(Ordering::SeqCst), "the line's call stayed open");
+}
+
+#[tokio::test]
+async fn a_line_with_no_reader_says_so_without_the_answers_words() {
+  let scratch = Scratch::new().await;
+  let (_, at) = speech_api(Answers::NoReader).await;
+  let (_, engine) = engine(&scratch, at, NAMED, Clocks::default()).await;
+  let briefing = taken(&engine, "voice-api").await;
+  let over = ended(&engine, briefing["id"].as_i64().expect("an id")).await;
+  let why = over["failure"].as_str().unwrap_or_default();
+
+  assert!(
+    why.starts_with("the voice's reader made no sound; no line has sounded since "),
+    "{over}"
+  );
+  assert!(!why.contains("node-a") && !why.contains(&at.to_string()), "{over}");
 }
 
 #[tokio::test]

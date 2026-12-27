@@ -17,10 +17,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use bmo_voice::attach;
-use bmo_voice::context::Clocks;
-use bmo_voice::http::router;
+use bmo_voice::context::{Clock, Clocks};
+use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
-use bmo_voice::speech::card::{self, Held};
+use bmo_voice::speech::card::{self, Held, Left};
 use bmo_voice::speech::node;
 use bmo_voice::units::Units;
 use bmo_voice::units::cards::{Ask, Cards};
@@ -28,8 +28,9 @@ use serde_json::{Value, json};
 
 use super::briefings::{TOKEN, served_with};
 use super::scratch::Scratch;
-use super::speech_api::{asked_for, code, name_server, say};
+use super::speech_api::{Server, asked_for, code, name_server, say, served_on_nodes, speech_server, until};
 use super::support::{Accounts, DataRoot, SettingsText, accounts};
+use super::synthesis_clocks::HandClock;
 
 const WAITING: &str = "Every card of voice is in use: song.";
 
@@ -483,6 +484,12 @@ async fn a_forwarded_line_whose_granted_node_is_out_of_reach_fails_and_gives_its
 
   name_server(&scratch, &mut served, "[::1]:9".parse().expect("an address")).await;
 
+  // A card whose node is not reached does not linger.
+  let mut context = (*served.context).clone();
+
+  context.clocks.card_linger = Duration::from_secs(3_600);
+  served.context = Arc::new(context);
+
   let ledger = served.context.settings.demands_folder();
   let (status, _, bytes) = say(&router(served), Some(TOKEN), asked_for("model-b", "tester")).await;
   let said = String::from_utf8_lossy(&bytes);
@@ -556,8 +563,8 @@ async fn a_line_that_comes_while_a_card_is_held_asks_nothing_and_the_last_to_end
   assert_eq!(stand.asked.lock().unwrap().len(), 1, "the second line asked the master nothing");
   assert_eq!(ledger(&settings), ["101"]);
 
-  assert!(!shared.leave(first.demand), "the card is still used by the other line");
-  assert!(shared.leave(second.demand), "the last line to end gives the card back");
+  assert_eq!(shared.leave(first.demand), Left::Used, "the card is still used by the other line");
+  assert_eq!(shared.leave(second.demand), Left::Idle(1), "the last line to end leaves the card idle");
 }
 
 // Lets a line that has just been started ask its demand, so the next ask is answered after it.
@@ -587,8 +594,8 @@ async fn a_line_waiting_as_another_is_granted_gives_its_demand_back_and_uses_tha
   assert_eq!(*stand.given.lock().unwrap(), [101], "the waiting line's own demand is given back");
   assert_eq!(ledger(&settings), ["102"]);
 
-  assert!(!shared.leave(first.demand), "the card is still used by the other line");
-  assert!(shared.leave(second.demand), "the last line to end gives the card back");
+  assert_eq!(shared.leave(first.demand), Left::Used, "the card is still used by the other line");
+  assert_eq!(shared.leave(second.demand), Left::Idle(1), "the last line to end leaves the card idle");
 }
 
 #[tokio::test]
@@ -624,8 +631,9 @@ async fn a_line_dropped_while_its_own_demand_is_given_back_leaves_the_shared_car
 
   stand.holds_give_back.store(false, Ordering::SeqCst);
 
-  assert!(
+  assert_eq!(
     shared.leave(other.demand),
+    Left::Idle(1),
     "the dropped line is no longer counted among those using the card"
   );
 }
@@ -645,8 +653,59 @@ async fn lines_that_ask_together_and_are_granted_at_once_each_keep_their_own_car
   let (first, second) = (first.expect("a line is granted"), second.expect("a line is granted"));
 
   assert_ne!(second.demand, first.demand);
-  assert!(shared.leave(second.demand), "a card of its own is given back as its line ends");
-  assert!(shared.leave(first.demand));
+  assert_eq!(
+    shared.leave(second.demand),
+    Left::Own,
+    "a card of its own is given back as its line ends"
+  );
+  assert_eq!(shared.leave(first.demand), Left::Idle(1));
+}
+
+#[tokio::test]
+async fn a_card_is_held_past_its_last_line_for_the_linger_and_given_back_once() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = master(Answer::Granted, vec![]).await;
+  let (served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let hand = HandClock::new();
+  let mut context = (*served.context).clone();
+
+  context.clocks = Clocks {
+    card_linger: Duration::from_secs(10),
+    clock: Arc::clone(&hand) as Arc<dyn Clock>,
+    ..Clocks::default()
+  };
+
+  let engine = router(Served {
+    context: Arc::new(context),
+    ..served
+  });
+  let line = async |engine: &Router| say(engine, Some(TOKEN), asked_for("model-b", "tester")).await.0;
+
+  assert_eq!(line(&engine).await, StatusCode::OK);
+  hand.advance(Duration::from_secs(9));
+
+  // A line that comes just before the card would go back, and speaks past that moment.
+  let held = engine.clone();
+  let slow = tokio::spawn(async move { say(&held, Some(TOKEN), asked_for("model-b", "slow")).await });
+
+  until("the line was never spoken", async || server.asked.lock().unwrap().len() == 2).await;
+  hand.advance(Duration::from_secs(2));
+  assert_eq!(line(&engine).await, StatusCode::OK);
+  assert_eq!(stand.asked.lock().unwrap().len(), 1, "every line used the card of the first");
+  assert!(stand.given.lock().unwrap().is_empty());
+
+  slow.abort();
+  assert!(slow.await.is_err_and(|why| why.is_cancelled()));
+  // The dropped call's own task lets its card go.
+  tokio::time::sleep(Duration::from_millis(50)).await;
+  hand.advance(Duration::from_secs(10));
+  until("the idle card was kept", async || *stand.given.lock().unwrap() == [101]).await;
+
+  hand.advance(Duration::from_secs(10));
+  tokio::time::sleep(Duration::from_millis(50)).await;
+  assert_eq!(*stand.given.lock().unwrap(), [101], "a card is given back once");
 }
 
 // Every slot is read again on each call, so a test empties one without waiting.

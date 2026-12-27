@@ -907,6 +907,7 @@ pub fn openapi() -> Value {
         "bad-request",
         "not-found",
         "retired-voice",
+        "reader-away",
         "failed",
         "spoken-needed",
         "unspoken-language",
