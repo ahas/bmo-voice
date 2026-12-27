@@ -14,8 +14,10 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::syntheses::{within_bounds, within_passage};
+use super::words::named_language;
 use super::{Refused, Served, body_of};
 use crate::context::Context;
+use crate::script::reading::Language;
 use crate::speech::node::{self, NodeShell, Piece};
 use crate::speech::{api, card};
 use crate::store::voices;
@@ -49,7 +51,8 @@ pub(super) async fn speech(
   within_bounds(&asked.input, Some(&asked.input))?;
   within_passage(asked.passage.as_deref())?;
 
-  let spoken = forwarded(&served.context, &asked, format).await?;
+  let language = named_language(asked.language.as_deref())?;
+  let spoken = forwarded(&served.context, &asked, language, format).await?;
   let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded)));
 
   answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
@@ -144,6 +147,7 @@ const GRANT_WAIT_MS: u64 = 1_000;
 async fn forwarded(
   context: &Arc<Context>,
   asked: &NewSpeech,
+  language: Option<Language>,
   format: api::SoundFormat,
 ) -> Result<Forwarded, Refused> {
   let Some(server) = &context.settings.speech_server else {
@@ -166,7 +170,7 @@ async fn forwarded(
     voice: &asked.voice,
     input: &asked.input,
     passage: asked.passage.as_deref(),
-    language: asked.language.as_deref(),
+    language: language.as_ref().and_then(Language::unruled_code),
   };
   let sound = api::speak_stream(&server.address, &shell, &line, format)
     .await

@@ -199,7 +199,7 @@ pub(super) async fn remove_hearing_correction(
 }
 
 // The language a request names, none where it names none, refused where what it names is no language code.
-fn named_language(named: Option<&str>) -> Result<Option<Language>, Refused> {
+pub(super) fn named_language(named: Option<&str>) -> Result<Option<Language>, Refused> {
   named
     .map(|named| {
       Language::parse(named).ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))

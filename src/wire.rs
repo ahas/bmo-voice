@@ -271,7 +271,8 @@ pub struct NewSpeech {
   /// one passage on from each other.
   #[serde(default)]
   pub passage: Option<String>,
-  /// The two or three letters of the line's language where it is not the voice's own, `und` where nothing names it.
+  /// The line's language, as a tag such as `ja` or `zh-CN`, `und` where nothing names it; a voice server is told it
+  /// only where it is neither Korean nor English.
   #[serde(default)]
   pub language: Option<String>,
 }
@@ -606,7 +607,7 @@ pub struct ScriptReading {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewSpokenConversion {
   /// The voice that would say the line, so a language none of its engines can sound is refused.
-  #[serde(default, rename = "voiceName")]
+  #[serde(default)]
   pub voice_name: Option<String>,
   /// The written words, read into a script for the ear as a briefing's are.
   pub text: String,

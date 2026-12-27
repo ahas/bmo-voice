@@ -1,4 +1,5 @@
-//! A script cut into its sentences. `synth/reading.py` holds the same rule for the lines a speech server reads.
+//! A script cut into its sentences. `synth/reading.py` holds the same rule for full stops in the lines a speech
+//! server reads.
 
 use std::sync::LazyLock;
 

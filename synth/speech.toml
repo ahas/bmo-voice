@@ -50,7 +50,8 @@ torchao = "0.13.0"
 [reader.weights]
 repository = "fishaudio/s2-pro"
 revision = "1de9996b6be38b745688de084d87a5633f714e4e"
-# The languages it reads: the model card's "Supported Languages" at this revision, `jv` beside the card's `jw`.
+# The languages it reads: the model card's "Supported Languages" at this revision, `jv` beside the card's `jw`, and `sl` as its front
+# matter has it where the body says `xsl`.
 languages = [
   "ja", "en", "zh", "ko", "es", "pt", "ar", "ru", "fr", "de", "sv", "it", "tr", "no", "nl", "cy", "eu", "ca", "da",
   "gl", "ta", "hu", "fi", "pl", "et", "hi", "la", "ur", "th", "vi", "jw", "jv", "bn", "yo", "sl", "cs", "sw", "nn",

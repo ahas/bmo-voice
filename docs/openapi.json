@@ -4587,7 +4587,7 @@
               "string",
               "null"
             ],
-            "description": "The two or three letters of the line's language where it is not the voice's own, `und` where nothing names it.",
+            "description": "The line's language, as a tag such as `ja` or `zh-CN`, `und` where nothing names it; a voice server is told it\nonly where it is neither Korean nor English.",
             "default": null
           }
         },

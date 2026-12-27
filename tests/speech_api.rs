@@ -1078,12 +1078,22 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
 
   assert_eq!(server.asked.lock().unwrap()[1].1["passage"], "answer-1");
 
+  for (named, told) in [("zh-CN", json!("zh")), ("und", json!("und")), ("ko", Value::Null)] {
+    let mut body = asked_for("model-b", "tester");
+
+    body["language"] = json!(named);
+    say(&engine, Some(TOKEN), body).await;
+
+    assert_eq!(server.asked.lock().unwrap().last().unwrap().1["language"], told, "{named}");
+  }
+
   let mut body = asked_for("model-b", "tester");
 
-  body["language"] = json!("ja");
-  say(&engine, Some(TOKEN), body).await;
+  body["language"] = json!("japanese");
 
-  assert_eq!(server.asked.lock().unwrap()[2].1["language"], "ja");
+  let (status, _, _) = say(&engine, Some(TOKEN), body).await;
+
+  assert_eq!((status, server.asked.lock().unwrap().len()), (StatusCode::BAD_REQUEST, 5));
 }
 
 #[tokio::test]
