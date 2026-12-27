@@ -399,6 +399,7 @@ pub fn openapi() -> Value {
         "unconverted-run",
         "spoken-needed",
         "unspoken-language",
+        "nothing-said",
       ],
     ),
   );
@@ -461,6 +462,7 @@ pub fn openapi() -> Value {
         "unconverted-run",
         "spoken-needed",
         "unspoken-language",
+        "nothing-said",
         "service-gone",
         "service-not-allowed",
       ],
@@ -635,6 +637,7 @@ pub fn openapi() -> Value {
         "unconverted-run",
         "spoken-needed",
         "unspoken-language",
+        "nothing-said",
         "spoken-too-long",
       ],
     ),

@@ -467,6 +467,7 @@
           "unconverted-run",
           "spoken-needed",
           "unspoken-language",
+          "nothing-said",
           "forbidden",
           "access-unchecked"
         ],
@@ -599,6 +600,7 @@
           "unconverted-run",
           "spoken-needed",
           "unspoken-language",
+          "nothing-said",
           "service-gone",
           "service-not-allowed",
           "forbidden",
@@ -1105,6 +1107,7 @@
           "unconverted-run",
           "spoken-needed",
           "unspoken-language",
+          "nothing-said",
           "spoken-too-long",
           "forbidden",
           "access-unchecked"
