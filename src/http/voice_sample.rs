@@ -111,13 +111,19 @@ async fn read(path: &Path) -> Result<Option<Vec<u8>>, Refused> {
 async fn sample_path(context: &Context, row: &VoiceRow, line: &str) -> Result<PathBuf, Refused> {
   let declaration = Path::new(&row.checkpoint).join("voice.toml");
   let declared = tokio::fs::read(&declaration).await.map_err(Refused::failed)?;
+  // How an account's voice is read stands beside its files, apart from its declaration.
+  let reading = match row.owner {
+    Some(_) => {
+      let file = fetched::read_folder(&context.settings, &row.name).join("voice.toml");
+
+      tokio::fs::read(file).await.map_err(Refused::failed)?
+    }
+    None => Vec::new(),
+  };
+  let files = row.files.as_deref().unwrap_or_default();
   let mut digest = Sha256::new();
 
-  for part in [
-    declared.as_slice(),
-    row.files.as_deref().unwrap_or_default().as_bytes(),
-    line.as_bytes(),
-  ] {
+  for part in [declared.as_slice(), reading.as_slice(), files.as_bytes(), line.as_bytes()] {
     digest.update((part.len() as u64).to_le_bytes());
     digest.update(part);
   }
@@ -130,12 +136,7 @@ async fn sample_path(context: &Context, row: &VoiceRow, line: &str) -> Result<Pa
 async fn spoken(context: &Context, row: &VoiceRow, line: &str) -> Result<Vec<u8>, Refused> {
   let speech = api::of(row).map_err(Refused::failed)?;
   let key = speech.key(&context.settings).map_err(Refused::failed)?;
-  let unspoken = |why: api::Unspoken| match why.status {
-    Some(StatusCode::SERVICE_UNAVAILABLE) => {
-      Refused::new(StatusCode::SERVICE_UNAVAILABLE, "reader-away", why.why)
-    }
-    status => speech_api::refused_by(status, why.why),
-  };
+  let unspoken = |why: api::Unspoken| speech_api::refused_by(why.status, why.why);
   let mut answering = api::speak(
     &context.clocks,
     &speech.address,

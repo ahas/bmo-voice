@@ -167,7 +167,7 @@ account's, everyone's among them, is 404 `not-found`.
   speech server takes them) and `files`: `reference.wav` (20 MiB at most, 3 to 60 seconds) and optionally
   `adapter.safetensors` (100 MiB at most), each its `name`, `path` in the repository, and `sha256?` and `bytes?`.
 - **An account's voice answers `kept`:** `state` (`fetching`, `ready` or `failed`), `failure?`, and `asked`, the body,
-  its `files` carrying the digests and lengths of the files in place once they are.
+  its `files` carrying the digests and lengths of the files in place while it is `ready`.
 - **The files are fetched from `raw.githubusercontent.com` at the commit,** following no redirect. A file over its
   length, one that does not match its `sha256` or `bytes`, a Git LFS pointer, a clip that is no WAV of that length and
   an answer refusing the file end in `failed`, keeping nothing. A repository that does not answer, answers 5xx or
@@ -577,6 +577,7 @@ API's own, and its failures are this engine's (`code` and `error`).
 - **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice`,
   `input` and `passage`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
   `unknown-model`. The speech server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`;
+  its 503, a voice whose reader is away, is answered 503 `reader-away`, and
   any other failure of it is 500 `failed`, the sentence naming the node and the address.
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
   demand with the work key `voice:speech:<random>` and a reference naming the voice, asked with a `waitMs` of one
@@ -936,7 +937,7 @@ its `GET /v1/voices` through its node's shell with no card.
 | `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` or `pcm` |
 | `voice-not-ready` | 409 | a sample was asked of a voice whose files are not in place, or of one the engine no longer speaks |
 | `no-sample-sentence` | 422 | a sample was asked of a voice in a language with no sample sentence |
-| `reader-away` | 503 | the speech server's reader made nothing of a sample's line, which only it speaks |
+| `reader-away` | 503 | the speech server's reader made nothing of a line, a sample's among them, which only it speaks |
 | `failed` | 500 | the engine failed; the sentence is the failure |
 
 ## The voice servers and the card
@@ -1242,8 +1243,10 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
-`speech_answer_seconds`, `service_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
-`names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
+`speech_answer_seconds`, `service_answer_seconds`, the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
+`names_tries`, and an account voice's file's `fetch_first_wait_seconds`, `fetch_longest_wait_seconds` and
+`fetch_answer_seconds` (「Account voices」); `reading`, what an account's voice is read with where it leaves a number out
+(`temperature`, `top_p`, `breaths`, `gain_db`); and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
 reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,
 `part_min_seconds`, the least a voice itself says in a part of a live talk for the part to be embedded,

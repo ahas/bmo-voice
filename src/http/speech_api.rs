@@ -244,6 +244,9 @@ pub(super) fn refused_by(status: Option<StatusCode>, why: String) -> Refused {
   match status {
     Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
     Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
+    Some(StatusCode::SERVICE_UNAVAILABLE) => {
+      Refused::new(StatusCode::SERVICE_UNAVAILABLE, "reader-away", why)
+    }
     _ => Refused::failed(why),
   }
 }

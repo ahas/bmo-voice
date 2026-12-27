@@ -416,6 +416,8 @@ async fn a_replacement_that_fails_leaves_the_old_voice_speaking() {
 
   assert_eq!(voice["kept"]["state"], "failed", "{voice}");
   assert_eq!(voice["served"], true);
+  // The files of the voice that stood are not told as this request's.
+  assert_eq!(voice["kept"]["asked"]["files"], asked("new.wav", Some(&old))["files"]);
   assert_eq!(std::fs::read(engine.folder("speech-voices", VOICE).join("reference.wav")).unwrap(), old);
 }
 
@@ -530,6 +532,15 @@ async fn a_sample_is_made_once_for_a_ready_voice_and_goes_with_it() {
   assert_ne!(engine.call("GET", &sample, Some(OWNER), None).await.1, first);
   assert_eq!(engine.files_in("samples"), 1);
 
+  // The same files read another way sound another way.
+  let second = engine.call("GET", &sample, Some(OWNER), None).await.1;
+  let mut reread = asked("new.wav", None);
+
+  reread["reading"]["gainDb"] = json!(3.0);
+  engine.put(VOICE, &reread).await;
+  engine.settled(VOICE).await;
+  assert_ne!(engine.call("GET", &sample, Some(OWNER), None).await.1, second);
+
   let (status, _) = engine.call("DELETE", &format!("/voices/{VOICE}"), Some(OWNER), None).await;
 
   assert_eq!(status, StatusCode::NO_CONTENT);
@@ -566,4 +577,29 @@ async fn an_account_removed_takes_its_voices_and_their_files() {
 
   assert_eq!(engine.files_in("samples"), 0);
   assert_eq!(engine.json("GET", "/voices", Some(OWNER), None).await.1["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_made_is_tried_again() {
+  let scratch = Scratch::new().await;
+  let engine = engine(&scratch).await;
+  let blocked = engine.context.settings.voice_folder().join("speech-voices");
+
+  std::fs::create_dir_all(engine.context.settings.voice_folder()).unwrap();
+  std::fs::write(&blocked, "").unwrap();
+  engine.repository.holds(&at("v.wav"), Answer::File(clip(4)));
+  engine.put(VOICE, &asked("v.wav", None)).await;
+
+  for _ in 0..LOOKS {
+    let (_, voice) = engine.json("GET", &format!("/voices/{VOICE}"), Some(OWNER), None).await;
+
+    if voice["kept"]["failure"].is_string() {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+  }
+
+  std::fs::remove_file(&blocked).unwrap();
+  assert_eq!(engine.settled(VOICE).await["kept"]["state"], "ready");
 }

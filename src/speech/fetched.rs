@@ -46,16 +46,25 @@ pub trait Lay: fmt::Debug + Send + Sync {
 pub struct ScriptLay;
 
 impl Lay for ScriptLay {
-  fn lay(&self, _settings: &Settings) -> BoxFuture<'static, Result<(), String>> {
-    Box::pin(async {
+  fn lay(&self, settings: &Settings) -> BoxFuture<'static, Result<(), String>> {
+    // The deployment's sync takes the same lock (`testbed.toml`): two runs at once share a node's pack.
+    let folder = settings.voice_folder();
+
+    Box::pin(async move {
       let release = Settings::release_folder().map_err(|why| why.to_string())?;
-      let done = tokio::process::Command::new("bun")
-        .args(["scripts/voice-speech.ts", "lay"])
+
+      tokio::fs::create_dir_all(&folder)
+        .await
+        .map_err(|why| format!("{} could not be made: {why}", folder.display()))?;
+
+      let done = tokio::process::Command::new("flock")
+        .arg(folder.join("lay.lock"))
+        .args(["bun", "scripts/voice-speech.ts", "lay"])
         .current_dir(release)
         .stdin(Stdio::null())
         .output()
         .await
-        .map_err(|why| format!("the voices could not be laid: bun did not start: {why}"))?;
+        .map_err(|why| format!("the voices could not be laid: flock did not start: {why}"))?;
 
       if done.status.success() {
         return Ok(());
@@ -124,8 +133,8 @@ pub fn declared_folder(settings: &Settings, name: &str) -> PathBuf {
   settings.voice_folder().join("voices").join(name)
 }
 
-// Where the speech server's copy of a voice stands.
-fn read_folder(settings: &Settings, name: &str) -> PathBuf {
+/// Where the speech server's copy of a voice stands.
+pub fn read_folder(settings: &Settings, name: &str) -> PathBuf {
   settings.voice_folder().join("speech-voices").join(name)
 }
 
@@ -425,9 +434,17 @@ fn start(context: &Arc<Context>, name: String, request: String, asked: NewVoice)
       asked,
       stop,
     };
+    let mut failed = 0;
 
-    if let Err(why) = work.done().await {
+    // A fault of this machine's own, a folder or the database, is tried again as a silent repository is.
+    while let Err(why) = work.done().await {
+      failed += 1;
       eprintln!("voice: the voice {} was not put in place: {why}", work.name);
+      let _ = work.stands(VoiceState::Fetching, Some("it could not be put in place")).await;
+
+      if work.stop.run_until_cancelled(pause(&work.context, failed)).await.is_none() {
+        break;
+      }
     }
   });
 }
@@ -514,9 +531,12 @@ impl Work {
       match fetched {
         Ok(files) => break files,
         Err(Unfetched::Never(why)) => {
-          self.stands(VoiceState::Failed, Some(&why)).await?;
+          // Cleared before the failure is told: a failed voice keeps nothing.
+          let _ = tokio::fs::remove_dir_all(&staged.0).await;
 
-          return Err(why);
+          eprintln!("voice: the voice {} failed: {why}", self.name);
+
+          return self.stands(VoiceState::Failed, Some(&why)).await;
         }
         Err(Unfetched::Again(why)) => {
           failed += 1;
@@ -625,6 +645,13 @@ impl Work {
     let name = &file.name;
     let clocks = &self.context.clocks;
     let silent = || Unfetched::Again(format!("the repository did not answer for {name}"));
+    let broken = |why: reqwest::Error| {
+      let why = why.without_url();
+      let causes = std::iter::successors(Some(&why as &dyn std::error::Error), |why| why.source());
+      let causes = causes.map(ToString::to_string).collect::<Vec<_>>().join(": ");
+
+      Unfetched::Again(format!("the repository did not answer for {name}: {causes}"))
+    };
     let unwritten = |why: std::io::Error| Unfetched::Again(format!("{name} could not be kept: {why}"));
     let most = FILES.iter().find(|(known, _)| known == name).map_or(0, |(_, most)| *most);
     let most = file.bytes.unwrap_or(most);
@@ -632,7 +659,7 @@ impl Work {
       .within(clocks.fetch_answer, client.get(self.address(file)?).send())
       .await
       .ok_or_else(silent)?
-      .map_err(|_| silent())?;
+      .map_err(broken)?;
     let status = answer.status();
 
     if !status.is_success() {
@@ -653,7 +680,7 @@ impl Work {
       .within(clocks.fetch_answer, answer.chunk())
       .await
       .ok_or_else(silent)?
-      .map_err(|_| silent())?
+      .map_err(broken)?
     {
       bytes += piece.len() as u64;
 

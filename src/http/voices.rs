@@ -14,7 +14,9 @@ use crate::context::Context;
 use crate::policy::POLICY;
 use crate::speech::{api, fetched, node, synth};
 use crate::store::{self, voices};
-use crate::wire::{Encoding, KeptVoice, NewEncoding, NewVoice, Page, PageQuery, Voice, VoiceServer};
+use crate::wire::{
+  Encoding, KeptVoice, NewEncoding, NewVoice, Page, PageQuery, Voice, VoiceServer, VoiceState,
+};
 
 fn engine_of(row: &voices::VoiceRow) -> Result<String, Refused> {
   row.engine().map_err(|why| Refused::failed(format!("voice {}: {why}", row.name)))
@@ -32,7 +34,8 @@ fn kept_of(row: &voices::VoiceRow) -> Result<Option<KeptVoice>, Refused> {
   };
   let mut asked: NewVoice = serde_json::from_str(request).map_err(Refused::failed)?;
 
-  if let Some(files) = &row.files {
+  // The files in place are another request's until this one's voice is ready.
+  if let Some(files) = row.files.as_ref().filter(|_| row.state == VoiceState::Ready) {
     asked.files = serde_json::from_str(files).map_err(Refused::failed)?;
   }
 

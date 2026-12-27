@@ -925,6 +925,7 @@ pub fn openapi() -> Value {
         "unauthorized",
         "bad-request",
         "unsupported-format",
+        "reader-away",
         "unknown-model",
         "not-found",
         "failed",
