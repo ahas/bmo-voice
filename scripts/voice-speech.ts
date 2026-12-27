@@ -36,6 +36,7 @@ import { nowSeconds, store } from "./lib/store";
 import { anyNodeShell, keptNodeToken, pushDue, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
 import type { NodeShell } from "./lib/node-shell";
+import type { VoiceFile } from "./lib/voice-node";
 
 const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|lay|health|voices [--node <name>] | install <name> --from <folder> [--node <name>] | export <name> --to <folder> [--node <name>]";
 const args = process.argv.slice(2);
@@ -284,18 +285,21 @@ async function prepare(node: Node): Promise<void> {
   }
 }
 
-// What a push would bring a node now, as the stamp it leaves there.
-function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: readingFiles(), unit: unitText(), environment: speechDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+// What a push would bring a node with these voices, as the stamp it leaves there.
+function stampOf(voices: readonly VoiceFile[]): string {
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: readingFiles(), unit: unitText(), environment: speechDigest(), token: token(), voices });
 }
 
-// The data root's speech voices, packed once for every node a verb pushes to.
-let packed: Uint8Array | null = null;
+// The data root's speech voices, packed once for every node a verb pushes to, with the files they were packed from.
+let packed: { files: VoiceFile[]; tar: Uint8Array } | null = null;
 
-function voicesPacked(): Uint8Array {
+function voicesPacked(): { files: VoiceFile[]; tar: Uint8Array } {
   if (packed === null) {
     mkdirSync(speechVoicesFolder(), { recursive: true });
-    packed = voicesPack(speechVoicesFolder());
+    // Listed before the pack, so a file written while it is packed makes the stamp older than the node rather than
+    // newer, and the next sync brings it.
+    const files = voicesManifest(speechVoicesFolder());
+    packed = { files, tar: voicesPack(speechVoicesFolder()) };
   }
 
   return packed;
@@ -310,10 +314,8 @@ const leaveStamp = async (node: Node, stamp: string): Promise<void> => void (awa
 
 async function push(node: Node): Promise<void> {
   const secret = token();
-  // Taken before the pack, so a file written while it is packed makes the stamp older than the node rather than
-  // newer, and the next sync brings it.
-  const stamp = stampNow();
   const voices = voicesPacked();
+  const stamp = stampOf(voices.files);
   const text = unitText();
   const home = await nodeHome(node.shell);
 
@@ -328,7 +330,7 @@ async function push(node: Node): Promise<void> {
     await node.shell.put(`${home}/${VOICE_PLACE}/${readingNames[at]}`, file);
   }
 
-  await layVoices(node, home, voices);
+  await layVoices(node, home, voices.tar);
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);
   await mustRun(node.shell, `cat > ~/.config/systemd/user/${unit}`, text);
   await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit} && systemctl --user restart ${unit}`);
@@ -353,17 +355,18 @@ async function lay(node: Node): Promise<void> {
 
   // Read after the build, which empties it.
   const standing = (await mustRun(node.shell, `cat ~/${stampPlace} 2>/dev/null || true`)).trim();
-  const stamp = stampNow();
-
-  switch (pushDue(standing, stamp)) {
+  switch (pushDue(standing, stampOf(voicesManifest(speechVoicesFolder())))) {
     case "nothing":
       say(node, "the node already holds what a push would bring");
       break;
-    case "voices":
-      await layVoices(node, await nodeHome(node.shell), voicesPacked());
-      await leaveStamp(node, stamp);
+    case "voices": {
+      const voices = voicesPacked();
+
+      await layVoices(node, await nodeHome(node.shell), voices.tar);
+      await leaveStamp(node, stampOf(voices.files));
       say(node, "laid the voices; the server goes on");
       break;
+    }
     case "all":
       say(node, `${standing === "" ? "the node carries no stamp" : "the node holds something else"}; pushing`);
       await push(node);

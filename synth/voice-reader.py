@@ -402,7 +402,14 @@ class Mouth:
             self.key = key
         else:
             self.release()
-            self.load(voice)
+
+            try:
+                self.load(voice)
+            except Exception:
+                # A model loaded halfway is not one the next voice of this adapter may keep.
+                self.release()
+                raise
+
             self.key = key
 
         self.warm(voice)
