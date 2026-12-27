@@ -28,7 +28,7 @@ const FILES: [(&str, u64); 2] = [(REFERENCE_CLIP, 20 << 20), ("adapter.safetenso
 // Where a voice's files are read from where the settings name no other place.
 const REPOSITORY_FILES: &str = "https://raw.githubusercontent.com";
 // The speech server's one model, which every voice of its folders is spoken with.
-const SPEECH_MODEL: &str = "supertonic-rvc";
+pub(crate) const SPEECH_MODEL: &str = "supertonic-rvc";
 // How a Git LFS pointer, which a repository serves in a large file's place, opens.
 const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
 // The shortest and longest clip a voice reads after, in seconds.

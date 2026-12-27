@@ -19,6 +19,7 @@ use crate::script::convert::Converted;
 use crate::script::reading::Language;
 use crate::script::unconverted;
 use crate::speech::alerts::Placed;
+use crate::speech::languages;
 use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, voices};
 use crate::wire::{NewSynthesis, Synthesis, SynthesisState};
@@ -45,6 +46,9 @@ pub(super) async fn create_synthesis(
   let row = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
   let language = line_language(asked.language.as_deref(), &asked.text, &row)?;
+
+  sounded_by(&served.context, &row, language)?;
+
   let words =
     words_of(&served.context, asked.text, asked.spoken.as_deref(), language, asked.asked_by.clone())
       .await?;
@@ -223,6 +227,23 @@ pub(super) fn line_language(
   Language::parse(&row.language).ok_or_else(|| {
     Refused::failed(format!("{} speaks {}, which is no language code", row.name, row.language))
   })
+}
+
+// A line in a language no engine of its voice can sound is refused before anything is taken in.
+pub(super) fn sounded_by(
+  context: &Context,
+  row: &voices::VoiceRow,
+  language: Language,
+) -> Result<(), Refused> {
+  if !languages::unsoundable(&context.settings, row, language) {
+    return Ok(());
+  }
+
+  Err(Refused::new(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "unspoken-language",
+    format!("no engine of the voice {} can sound the language {}", row.name, language.code()),
+  ))
 }
 
 // The spoken words a caller gave, held before anything is taken in to the same check the converted words stand to,

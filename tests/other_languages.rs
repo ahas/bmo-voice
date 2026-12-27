@@ -2,6 +2,7 @@
 //! the words its caller wrote out, refuses by name what must be written out where there are none, and puts no word of
 //! its own into its script.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -159,5 +160,54 @@ async fn a_speech_stream_says_a_line_of_any_language_and_refuses_what_must_be_wr
 
     assert_eq!(said.status(), StatusCode::OK);
     assert_eq!(said.headers()[header::CONTENT_TYPE], "audio/pcm");
+  }
+}
+
+#[tokio::test]
+async fn a_language_no_engine_of_the_voice_can_sound_is_refused_before_the_line_is_taken_in() {
+  let scratch = Scratch::new().await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+  let at = SocketAddr::from(([127, 0, 0, 1], 9));
+
+  voice(
+    &served.context,
+    "talker",
+    &declaration(at, "model = \"supertonic-rvc\"\nvoice = \"reads\"\n"),
+  )
+  .await;
+
+  // The speech server's copy of the voice: one with a reader beside its converter.
+  let copy = served.context.settings.voice_folder().join("speech-voices").join("reads");
+
+  std::fs::create_dir_all(&copy).expect("the server's copy is made");
+  std::fs::write(copy.join("voice.toml"), "engine = \"supertonic-rvc\"\n\n[reading]\n")
+    .expect("it is declared");
+
+  let engine = router(served);
+  let roads = [
+    ("/syntheses", json!({}), StatusCode::CREATED),
+    ("/briefings", json!({ "chatId": 1, "kind": "summary" }), StatusCode::CREATED),
+    ("/spoken-conversions", json!({}), StatusCode::OK),
+    ("/speech-streams", json!({}), StatusCode::INTERNAL_SERVER_ERROR),
+  ];
+
+  for (road, body, taken) in roads {
+    let mut body = body.clone();
+
+    body["voiceName"] = json!("talker");
+    body["text"] = json!("Alles ist fertig.");
+    body["language"] = json!("chr");
+
+    let (status, refused) = call(&engine, "POST", road, Some(body.clone())).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{road}: {refused}");
+    assert_eq!(refused["code"], "unspoken-language", "{road}");
+
+    // German is read by both engines, so the line goes on: the speech API here is out of reach.
+    body["language"] = json!("de");
+
+    let (status, made) = call(&engine, "POST", road, Some(body)).await;
+
+    assert_eq!(status, taken, "{road}: {made}");
   }
 }

@@ -166,6 +166,7 @@ async fn forwarded(
     voice: &asked.voice,
     input: &asked.input,
     passage: asked.passage.as_deref(),
+    language: asked.language.as_deref(),
   };
   let sound = api::speak_stream(&server.address, &shell, &line, format)
     .await

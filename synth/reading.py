@@ -33,7 +33,8 @@ ANSWERS_KEPT = 4
 # A sentence is breathed in before once this many characters have been said since the last breath.
 BREATH_AFTER, BREATH_AFTER_LATIN = 20, 40
 BREATH = "[inhale]"
-SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
+# A full-width end mark ends its sentence with no space after it, the closing mark it stands in kept with it.
+SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|(?<=[。！？])(?![。！？」』）”’])\s*|(?<=[。！？][」』）”’])\s*|\n+")
 # The full stops that end no sentence, by the rule `src/script/sentences.rs` holds for a script: the marks that may open
 # a word, the abbreviations a sentence always goes on after, those and the initials it may end on (`I` alone is the
 # word), and the common first words of a sentence, one a full stop follows at once being an initial.

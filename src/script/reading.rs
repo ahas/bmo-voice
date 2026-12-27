@@ -63,6 +63,12 @@ impl Language {
     (*self != Self::Other(Code::UNDETERMINED)).then(|| self.code())
   }
 
+  /// The word a voice server is told a line's language by: none for a language with reading rules, whose lines it
+  /// reads in the voice's own.
+  pub fn unruled_code(&self) -> Option<&str> {
+    (!self.has_rules()).then(|| self.code())
+  }
+
   /// Whether the engine has reading rules for the language.
   pub fn has_rules(self) -> bool {
     matches!(self, Self::Ko | Self::En)

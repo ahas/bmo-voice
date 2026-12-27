@@ -243,7 +243,7 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
 
   let spoken = match &words.by {
     Some(by) => speak_by_service(by, &events, id, words.language, &text, &out).await,
-    None => speak_by_voice(context, &events, id, &voice, &text, &words.alerts, &out).await,
+    None => speak_by_voice(context, &events, id, &voice, &text, &words, &out).await,
   };
 
   context.waits.clear(id);
@@ -293,14 +293,16 @@ async fn speak_by_voice(
   id: i64,
   voice: &voices::VoiceRow,
   text: &str,
-  placed: &[Placed],
+  words: &Words,
   out: &std::path::Path,
 ) -> Result<Spoken, String> {
+  let language = words.language.unruled_code();
+  let placed = &words.alerts;
   let sounds = alert_sounds(voice, placed).await;
   let parts = if sounds.is_empty() { vec![] } else { alerts::parts(text, placed, &sounds) };
 
   if !parts.is_empty() {
-    match speak_with_alerts(context, events, id, voice, &parts, out).await {
+    match speak_with_alerts(context, events, id, voice, &parts, language, out).await {
       Ok(spoken) => return Ok(spoken),
       Err(Unjoined::Failed(why)) => return Err(why),
       Err(Unjoined::Alone(why)) => {
@@ -309,7 +311,7 @@ async fn speak_by_voice(
     }
   }
 
-  speak_by_api(context, events, id, voice, text, out).await
+  speak_by_api(context, events, id, voice, text, language, out).await
 }
 
 // The sounds of a line's alerts, read from its voice's folder for the line.
@@ -409,12 +411,14 @@ async fn samples_begun(
   speech: &api::Speech,
   key: Option<&str>,
   words: &str,
+  language: Option<&str>,
 ) -> Result<(api::Answering, Vec<u8>), String> {
   let line = api::Line {
     model: &speech.model,
     voice: &speech.voice,
     input: words,
     passage: None,
+    language,
   };
 
   api::speak_samples(&context.clocks, &speech.address, key, &line)
@@ -436,6 +440,7 @@ async fn speak_with_alerts(
   id: i64,
   voice: &voices::VoiceRow,
   parts: &[Part<'_>],
+  language: Option<&str>,
   out: &std::path::Path,
 ) -> Result<Spoken, Unjoined> {
   let (speech, key) = asking(context, id, voice).await.map_err(Unjoined::Failed)?;
@@ -450,13 +455,13 @@ async fn speak_with_alerts(
   for (at, part) in parts.iter().enumerate() {
     let mut before = part.alerts.as_slice();
     let mut last = at + 1 == parts.len();
-    let begun = match samples_begun(context, &speech, key.as_deref(), part.words).await {
+    let begun = match samples_begun(context, &speech, key.as_deref(), part.words, language).await {
       Err(why) if growing.is_some() => {
         eprintln!("voice: synthesis {id} says the rest of its line without alerts: {why}");
         before = &[];
         last = true;
 
-        samples_begun(context, &speech, key.as_deref(), part.rest).await
+        samples_begun(context, &speech, key.as_deref(), part.rest, language).await
       }
       begun => begun,
     };
@@ -529,6 +534,7 @@ async fn speak_by_api(
   id: i64,
   voice: &voices::VoiceRow,
   text: &str,
+  language: Option<&str>,
   out: &std::path::Path,
 ) -> Result<Spoken, String> {
   let (speech, key) = asking(context, id, voice).await?;
@@ -542,6 +548,7 @@ async fn speak_by_api(
       voice: &speech.voice,
       input: text,
       passage: None,
+      language,
     },
     api::SoundFormat::Opus,
   )

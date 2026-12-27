@@ -23,6 +23,7 @@ import fcntl
 import http.client
 import http.server
 import io
+import itertools
 import json
 import os
 import re
@@ -54,6 +55,10 @@ import intonation  # noqa: E402
 import level  # noqa: E402
 
 TOKEN = "a-speech-token"
+# A line written out in Japanese, which the stood-in Supertonic reads, and one in Chinese, which it does not.
+JAPANESE, CHINESE = (line["spoken"] for line in json.loads((HERE / "other_languages.json").read_text())["lines"][:2])
+# A name a reading voice respells.
+NAMES = 'names = [{written = "BMO", latin = "Beemo"}]\n'
 # A sentence whose making a test holds is named so, and waits for the release file the server is started with.
 HELD = "wait"
 
@@ -112,7 +117,8 @@ while True:
         command = None
 
     if command is not None:
-        said(narrator=command["do"], text=command.get("text"), passage=command.get("passage"))
+        said(narrator=command["do"], text=command.get("text"), passage=command.get("passage"),
+             names=(command.get("voice") or {}).get("names"))
 
         if command["do"] == "load":
             if there("reader-load-fail"):
@@ -207,7 +213,7 @@ class TTS:
         if card and os.path.exists("reader-full"):
             raise RuntimeError("BFCArena: Failed to allocate memory for requested buffer of size 1")
 
-        said(read=text, card=card, speed=speed)
+        said(read=text, card=card, speed=speed, lang=lang)
 
         if "wait" in text:
             while not os.path.exists(os.environ["STOOD_IN_RELEASE"]):
@@ -225,6 +231,8 @@ DP_ONNX_REL_PATH = "dp.onnx"
 TEXT_ENC_ONNX_REL_PATH = "text.onnx"
 VECTOR_EST_ONNX_REL_PATH = "vector.onnx"
 VOCODER_ONNX_REL_PATH = "vocoder.onnx"
+SUPPORTED_LANGUAGES = ["en", "ko", "ja"]
+UNKNOWN_LANGUAGE = "na"
 """
 
 CORE = """
@@ -1465,6 +1473,18 @@ class StandingServerTest(ServerCase):
 class SpeakingTest(ServerCase):
     """Lines spoken: the voices read, the pieces a line is cut into and the sound streamed."""
 
+    def test_a_line_is_read_in_the_language_it_names_and_otherwise_in_the_voices(self) -> None:
+        self.start()
+
+        for text, language in (("One.", {}), (JAPANESE, {"language": "ja"}), ("Two.", {"language": "und"})):
+            self.assertEqual(self.speak(input=text, **language)[0], 200)
+
+        # A line may be read in several pieces, so each language is counted once.
+        self.assertEqual([lang for lang, _ in itertools.groupby(
+            one["lang"] for one in self.asked() if one.get("read", "Ready.") != "Ready.")], ["en", "ja", "na"])
+        self.assert_refused(self.speak(input=CHINESE, language="zh"), 400, "unspoken-language")
+        self.assert_refused(self.speak(language="JA"), 400, "bad-request")
+
     def test_a_line_is_a_chunked_48_khz_opus_with_each_piece_shifted_to_the_voices_pitch(self) -> None:
         self.start()
         self.wait_card()
@@ -1813,6 +1833,35 @@ class ReadingVoiceTest(ServerCase):
 
         self.assertTrue(until(lambda: "drop" in self.narrated()))
 
+
+    def test_a_language_supertonic_does_not_read_waits_for_the_reader_even_as_pcm(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading(effect=NAMES)
+        answered: list = []
+        asking = threading.Thread(target=lambda: answered.append(
+            self.speak(input=CHINESE, language="zh", response_format="pcm")))
+        asking.start()
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+
+        (self.room / "reader-load-hold").unlink()
+        asking.join(10)
+
+        self.assertEqual((answered[0][0], len(answered[0][2])), (200, 48_000))
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.reads(), [])
+        # A line written out in its language is read as written; the voice's own lines keep their names respelled.
+        self.assertEqual([len(one["names"]) for one in self.asked() if one.get("narrator") == "say"], [0, 1])
+
+    def test_a_language_supertonic_does_not_read_is_refused_where_the_reader_is_away(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading(BMO_READER_WAIT_S="0.2")
+
+        for format in ("opus", "pcm"):
+            refused = self.speak(input=CHINESE, language="zh", response_format=format)
+            self.assert_refused(refused, 503, "reader-away")
+
+        self.assertEqual(self.reads(), [])
+        (self.room / "reader-load-hold").unlink()
 
     def test_a_voice_the_reader_alone_speaks_is_waited_for_by_a_pcm_line_too(self) -> None:
         (self.room / "reader-load-hold").touch()

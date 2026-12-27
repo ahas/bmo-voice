@@ -271,6 +271,9 @@ pub struct NewSpeech {
   /// one passage on from each other.
   #[serde(default)]
   pub passage: Option<String>,
+  /// The two or three letters of the line's language where it is not the voice's own, `und` where nothing names it.
+  #[serde(default)]
+  pub language: Option<String>,
 }
 
 /// What was heard in a sound (`POST /hearings`).
@@ -602,6 +605,9 @@ pub struct ScriptReading {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewSpokenConversion {
+  /// The voice that would say the line, so a language none of its engines can sound is refused.
+  #[serde(default, rename = "voiceName")]
+  pub voice_name: Option<String>,
   /// The written words, read into a script for the ear as a briefing's are.
   pub text: String,
   /// The words the caller would have the voice say, held to the same check a synthesis's are.

@@ -34,6 +34,7 @@ use tower::ServiceExt;
 
 use super::briefings::{TOKEN, call, served_with};
 use super::demands::{self, Answer};
+use super::other_languages::lines;
 use super::scratch::Scratch;
 use super::speech_road::{declaration, sound, voice};
 use super::synthesis_clocks::hub_nodes;
@@ -832,6 +833,7 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
     voice: "bare",
     input: INPUT,
     passage: None,
+    language: None,
   };
   let asked = async |format| api::speak_stream(&address, &shell, &line, format).await;
   let sound = asked(SoundFormat::Pcm).await.unwrap_or_else(|why| panic!("{why}"));
@@ -1075,4 +1077,54 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
   say(&engine, Some(TOKEN), body).await;
 
   assert_eq!(server.asked.lock().unwrap()[1].1["passage"], "answer-1");
+
+  let mut body = asked_for("model-b", "tester");
+
+  body["language"] = json!("ja");
+  say(&engine, Some(TOKEN), body).await;
+
+  assert_eq!(server.asked.lock().unwrap()[2].1["language"], "ja");
+}
+
+#[tokio::test]
+async fn a_speech_api_is_told_the_language_of_a_line_that_is_not_in_korean_or_english() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+
+  voice(&served.context, "talker", &declaration(at, "model = \"model-a\"\nvoice = \"bare\"\n")).await;
+
+  let engine = router(served);
+  let japanese = lines()["lines"][0]["spoken"].clone();
+  let asked = [
+    (japanese, "ja", json!("ja")),
+    (json!("Done."), "en", Value::Null),
+    (json!("Done."), "ko", Value::Null),
+  ];
+  let mut told = Vec::new();
+
+  // A line said as it comes and one kept each reach the speech API by their own road.
+  for (text, language, expected) in &asked {
+    let body = json!({ "voiceName": "talker", "text": text, "language": language });
+    let stream =
+      posted(&engine, "/speech-streams", "application/json", body.to_string().into_bytes()).await;
+
+    assert_eq!(stream.status(), StatusCode::OK);
+
+    let body = json!({ "voiceName": "talker", "text": text, "language": language });
+    let kept = posted(&engine, "/syntheses", "application/json", body.to_string().into_bytes()).await;
+
+    assert_eq!(kept.status(), StatusCode::CREATED);
+    told.extend([expected.clone(), expected.clone()]);
+    until("the line was not asked of the API", async || {
+      server.asked.lock().unwrap().len() == told.len()
+    })
+    .await;
+  }
+
+  let heard: Vec<Value> =
+    server.asked.lock().unwrap().iter().map(|(_, body)| body["language"].clone()).collect();
+
+  assert_eq!(heard, told);
 }

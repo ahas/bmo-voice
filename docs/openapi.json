@@ -466,6 +466,7 @@
           "unknown-emotion",
           "unconverted-run",
           "spoken-needed",
+          "unspoken-language",
           "forbidden",
           "access-unchecked"
         ],
@@ -597,6 +598,7 @@
           "unknown-emotion",
           "unconverted-run",
           "spoken-needed",
+          "unspoken-language",
           "service-gone",
           "service-not-allowed",
           "forbidden",
@@ -1098,8 +1100,11 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
+          "not-found",
+          "retired-voice",
           "unconverted-run",
           "spoken-needed",
+          "unspoken-language",
           "spoken-too-long",
           "forbidden",
           "access-unchecked"
@@ -1767,6 +1772,7 @@
           "retired-voice",
           "failed",
           "spoken-needed",
+          "unspoken-language",
           "spoken-too-long",
           "service-gone",
           "service-not-allowed",
@@ -3720,6 +3726,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "voiceName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The voice that would say the line, so a language none of its engines can sound is refused.",
+            "default": null
+          },
           "text": {
             "type": "string",
             "description": "The written words, read into a script for the ear as a briefing's are."
@@ -4566,6 +4580,14 @@
               "null"
             ],
             "description": "The name of the passage the line is a sentence of, 1 to 64 characters: a voice that reads carries the lines of\none passage on from each other.",
+            "default": null
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The two or three letters of the line's language where it is not the voice's own, `und` where nothing names it.",
             "default": null
           }
         },

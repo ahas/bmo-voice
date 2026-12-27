@@ -5,7 +5,7 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 
-use super::syntheses::{checked_spoken, unspeakable};
+use super::syntheses::{asked_voice, checked_spoken, sounded_by, unspeakable};
 use super::{Refused, Served, body_of, page, page_size, query_of};
 use crate::script::reading::Language;
 use crate::script::sentences::sentences_of;
@@ -44,6 +44,10 @@ pub(super) async fn create_spoken_conversion(
   let named = named_language(asked.language.as_deref())?;
   let script = script_of(&asked.text, named, None);
   let language = named.or_else(|| Language::of_line(&script)).unwrap_or(Language::Ko);
+  if let Some(name) = &asked.voice_name {
+    sounded_by(&served.context, &asked_voice(&served, name, None).await?, language)?;
+  }
+
   let conversion = crate::speech::spoken::converted(&served.context, language, &script).await?;
   let (said, found) =
     match (crate::speech::spoken::mechanical(&conversion, language), asked.spoken.as_deref()) {

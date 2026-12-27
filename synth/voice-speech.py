@@ -6,9 +6,11 @@ hears a spoken utterance with Qwen3-ASR
 
 Every request carries the server's bearer token:
 
-- `POST /v1/audio/speech` `{model, voice, input, response_format?}`: the line as one unbroken OGG/Opus stream at
-  48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way as soon as it is
-  made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON;
+- `POST /v1/audio/speech` `{model, voice, input, response_format?, passage?, language?}`: the line as one unbroken
+  OGG/Opus stream at 48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way
+  as soon as it is made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON.
+  A `language` is the two or three letters of the line's language where it is not the voice's own, `und` where nothing
+  names it; such a line is read with no name respelled;
 - `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>`: a WAV body answered as
   `{text, seconds, timings}`, the text empty where the sound holds nothing to hear; a `prefix`, taken with a
   `language` alone, is what was heard of the sound's start, which the text goes on from; `names`, taken with a
@@ -31,7 +33,9 @@ server puts on the card with its turn and takes off with it; each line is then o
 the reader does not stand ready, a `pcm` line is spoken as above at once, and an `opus` line waits up to 120 s for it
 first; a line whose reader fails before its first sound is spoken as above too. A voice of the engine `s2-pro` has no
 converter to be spoken with: its lines, `pcm` ones among them, wait for the reader and are a `503 reader-away` where it
-makes nothing of them.
+makes nothing of them. A line in a language Supertonic does not read is the reader's alone: its `pcm` line waits too,
+it is a `503 reader-away` where the reader makes nothing of it, and a `400 unspoken-language` for a voice with no
+`[reading]` table.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
 never a stream cut short; a failure after the first byte leaves the stream unterminated, as a caller that goes away
@@ -116,7 +120,7 @@ FIRST_PIECE = 60
 TRIM_BELOW_PEAK_DB = 40
 # A body is read whole into memory, so it is bounded before it is read.
 MOST_BODY = 1024 * 1024
-FIELDS = {"model", "voice", "input", "response_format", "passage"}
+FIELDS = {"model", "voice", "input", "response_format", "passage", "language"}
 MOST_PASSAGE = 64
 CARD_FIELDS = {"use"}
 # The reading speeds Supertonic takes, and its own where a voice names none.
@@ -202,6 +206,17 @@ class Voice:
     conversion: Conversion | None = None
     reading: Reading | None = None
     effect: Effect | None = None
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A line as it is asked for."""
+
+    voice: Voice
+    text: str
+    format: str
+    passage: str | None
+    language: str | None
 
 
 class Refused(Exception):
@@ -621,8 +636,10 @@ class Job:
     """One line on its way: the pieces still to be made, the one made and waiting for its answer, and what
     the first piece took."""
 
-    def __init__(self, voice: Voice, pieces: list[str]) -> None:
+    def __init__(self, voice: Voice, pieces: list[str], lang: str) -> None:
         self.voice = voice
+        # The language Supertonic reads the pieces in.
+        self.lang = lang
         self.pieces = pieces
         self.at = time.monotonic()
         self.made_at = self.at
@@ -770,7 +787,7 @@ class Producer(threading.Thread):
         began = time.monotonic()
 
         try:
-            audio, read_device, device, read_s, convert_s = self.service.make_piece(job.voice, piece, on_card, keep)
+            audio, read_device, device, read_s, convert_s = self.service.make_piece(job.voice, piece, job.lang, on_card, keep)
         except Refused as refused:
             job.finish(refused)
 
@@ -852,7 +869,10 @@ class Service:
         from rvc.configs.config import inference_config
         from rvc.infer.infer import VoiceConverter
         from rvc.lib.predictors.f0 import RMVPE
-        from supertonic import TTS
+        from supertonic import TTS, config
+
+        self.supported_languages = config.SUPPORTED_LANGUAGES
+        self.unknown_language = config.UNKNOWN_LANGUAGE
 
         class Kept(VoiceConverter):
             # `convert_audio` lets its models go after every file; the server keeps them, and ends the card
@@ -1092,7 +1112,18 @@ class Service:
         if not readable:
             raise Refused(400, "unsayable-input", f"Found {len(chars)} unsupported character(s): {chars}")
 
-    def make_piece(self, voice: Voice, piece: str, on_card: bool, keep):
+    def supertonic_language(self, voice: Voice, language: str | None) -> str | None:
+        """The language Supertonic reads a converted voice's line in: the voice's own where the line names none; None
+        where Supertonic does not read the line's."""
+        if language is None:
+            return voice.conversion.language
+
+        if language == "und":
+            return self.unknown_language
+
+        return language if language in self.supported_languages else None
+
+    def make_piece(self, voice: Voice, piece: str, lang: str, on_card: bool, keep):
         """One piece read by Supertonic and given the voice's timbre, each on the card where the turn holds it ready
         and on the processor otherwise, cut of its silent start and end and brought to one level on its own, since the
         pieces leave as they are made. Where the turn was not held before the read, `keep` is asked again before the
@@ -1102,11 +1133,11 @@ class Service:
         began = time.monotonic()
 
         try:
-            wav = self._read_on_card(voice, piece) if on_card else None
+            wav = self._read_on_card(voice, piece, lang) if on_card else None
             read_device = "card"
 
             if wav is None:
-                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.conversion.language,
+                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=lang,
                                              speed=voice.conversion.speed)
                 read_device = "processor"
         except ValueError as why:
@@ -1130,7 +1161,7 @@ class Service:
 
         return audio, read_device, device, read_s, convert_s
 
-    def _read_on_card(self, voice: Voice, piece: str):
+    def _read_on_card(self, voice: Voice, piece: str, lang: str):
         """The piece's sound read on the card, or None where the reader does not stand ready or the card has no
         room left for it."""
         if not self.card.ready() or not self.reader_lock.acquire(blocking=False):
@@ -1140,7 +1171,7 @@ class Service:
             if self.card_reader is None or not self.card.ready():
                 return None
 
-            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=voice.conversion.language,
+            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=lang,
                                                speed=voice.conversion.speed)[0]
         except Exception as failure:
             if not out_of_card_memory(failure):
@@ -1259,7 +1290,7 @@ class Service:
         return {"text": text, "seconds": round(len(sound) / HEAR_RATE, 3),
                 "timings": {"hearMs": hear_ms, "device": device}}
 
-    def asked(self, request) -> tuple[Voice, str, str, str | None]:
+    def asked(self, request) -> Asked:
         if not isinstance(request, dict) or set(request) - FIELDS:
             raise Refused(400, "bad-request", f"a request is a JSON object of {', '.join(sorted(FIELDS))}")
 
@@ -1278,22 +1309,23 @@ class Service:
         if passage is not None and (not isinstance(passage, str) or not 1 <= len(passage) <= MOST_PASSAGE):
             raise Refused(400, "bad-request", f"a passage is 1 to {MOST_PASSAGE} characters")
 
-        return (voice_named(self.voices, request["voice"]), request["input"],
-                request.get("response_format") or "opus", passage)
+        language = request.get("language")
+
+        if language is not None and (not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language)):
+            raise Refused(400, "bad-request", "a language is two or three lower-case letters")
+
+        return Asked(voice_named(self.voices, request["voice"]), request["input"],
+                     request.get("response_format") or "opus", passage, language)
 
 
-def live(voice: Voice, format: str) -> bool:
-    """Whether a line is spoken without the reader rather than waited on: a `pcm` one of a voice that can be."""
-    return format == "pcm" and voice.conversion is not None
-
-
-def narrated(voice: Voice) -> dict:
-    """The voice as the reader is told it."""
+def narrated(voice: Voice, language: str | None = None) -> dict:
+    """The voice as the reader is told it for a line: a line in a named language is written as it sounds, so no name in
+    it is respelled."""
     reading = voice.reading
 
     return {"folder": str(voice.folder), "adapter": str(voice.adapter), "reference_words": reading.reference_words,
             "temperature": reading.temperature, "top_p": reading.top_p, "breaths": reading.breaths,
-            "names": list(reading.names)}
+            "names": [] if language else list(reading.names)}
 
 
 class OggWriter:
@@ -1483,22 +1515,29 @@ def handler(service: Service):
                 return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech, /v1/audio/transcriptions or /v1/card"))
 
             try:
-                voice, text, format, passage = service.asked(request)
+                line = service.asked(request)
             except Refused as refused:
                 return self.refuse(refused)
 
-            if voice.reading is not None and service.narrator is not None and self.read(voice, text, format, passage):
+            voice = line.voice
+            lang = None if voice.conversion is None else service.supertonic_language(voice, line.language)
+
+            if voice.reading is not None and service.narrator is not None and self.read(line, lang is not None):
                 return
 
-            if voice.conversion is None:
-                return self.refuse(Refused(503, "reader-away", "the reader that speaks this voice is away"))
+            if voice.conversion is not None and voice.reading is None and lang is None:
+                return self.refuse(Refused(400, "unspoken-language",
+                                           f"this voice has no engine that reads the language {line.language}"))
+
+            if lang is None:
+                return self.refuse(Refused(503, "reader-away", "the reader that speaks this line is away"))
 
             try:
-                service.unsayable(text)
+                service.unsayable(line.text)
             except Refused as refused:
                 return self.refuse(refused)
 
-            self.speak(voice, text, format)
+            self.speak(voice, line.text, line.format, lang)
 
         def card_policy(self, request) -> None:
             if not isinstance(request, dict) or set(request) - CARD_FIELDS or not isinstance(request.get("use"), bool):
@@ -1507,10 +1546,13 @@ def handler(service: Service):
             service.set_card(request["use"])
             self.answer_json(200, {"use": service.card_allowed})
 
-        def read(self, voice: Voice, text: str, format: str, passage: str | None) -> bool:
+        def read(self, asked: Asked, converts: bool) -> bool:
             """The line answered by the reader as one stream; False where the reader makes nothing of it, nothing of an
-            answer sent yet. A `pcm` line of a converted voice takes the reader only where it stands ready; every other
-            line waits for it."""
+            answer sent yet. A `pcm` line that `converts`, one Supertonic and the converter can speak, takes the reader
+            only where it stands ready; every other line waits for it."""
+            voice, format = asked.voice, asked.format
+            live = converts and format == "pcm"
+
             if not service.card_allowed:
                 return False
 
@@ -1520,7 +1562,7 @@ def handler(service: Service):
             service.narrate(voice)
 
             try:
-                if not live(voice, format):
+                if not live:
                     service.narrator.wait_ready(losses, deadline, self.caller_gone)
 
                     if self.caller_gone():
@@ -1528,24 +1570,24 @@ def handler(service: Service):
 
                         return True
 
-                line = service.narrator.say(text, narrated(voice), passage)
+                line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage)
 
                 if line is None:
                     return False
 
                 try:
-                    return self.stream(line, voice, format, began, deadline)
+                    return self.stream(line, voice, format, live, began, deadline)
                 finally:
                     service.narrator.drop(line)
             finally:
                 service.narrated_line_done(voice)
 
-        def stream(self, line, voice: Voice, format: str, began: float, deadline: float) -> bool:
+        def stream(self, line, voice: Voice, format: str, live: bool, began: float, deadline: float) -> bool:
             asked = time.monotonic()
 
             def waited_out() -> bool:
                 # Before its first sound a line is not held for a reader that left the card.
-                away = not service.narrator.ready() and (live(voice, format) or time.monotonic() >= deadline)
+                away = not service.narrator.ready() and (live or time.monotonic() >= deadline)
 
                 return away or self.caller_gone()
 
@@ -1619,11 +1661,11 @@ def handler(service: Service):
 
             return True
 
-        def speak(self, voice: Voice, text: str, format: str) -> None:
+        def speak(self, voice: Voice, text: str, format: str, lang: str) -> None:
             """The line answered as one stream: the first piece waits for the whole line to be read through,
             every piece after it goes out as it is made, and a failure or a caller that goes away after the
             first byte leaves the stream unterminated."""
-            job = Job(voice, pieces_of(text))
+            job = Job(voice, pieces_of(text), lang)
             began = time.monotonic()
             journal(f"line asked · pieces {len(job.pieces)}")
             service.producer.submit(job)

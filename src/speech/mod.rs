@@ -10,6 +10,7 @@ pub mod card;
 pub mod correction;
 pub mod fetched;
 pub mod growing;
+pub mod languages;
 pub mod live_models;
 pub mod node;
 pub mod parts;

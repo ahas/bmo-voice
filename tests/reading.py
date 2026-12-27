@@ -8,6 +8,7 @@ its blocks small until 0.5 s of it has gone out.
 Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/reading.rs` runs it.
 """
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -39,6 +40,11 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(" ".join(parts), ("word " * 300).strip())
         self.assertGreater(len(parts), 1)
         self.assertTrue(all(len(part) <= reading.MOST_BUNDLE for part in parts))
+
+    def test_a_full_width_end_mark_ends_its_sentence_with_no_space_after_it(self) -> None:
+        case = json.loads(Path(__file__).with_name("other_languages.json").read_text())["fullWidth"]
+
+        self.assertEqual(reading.whole_sentences(case["text"]), case["sentences"])
 
     def test_the_full_stop_of_an_abbreviation_or_an_initial_ends_no_sentence(self) -> None:
         for line in ["Ask Dr. Tester today.", "A. B. Tester and A.B. Tester met.", "Bring fruit, e.g. apples."]:

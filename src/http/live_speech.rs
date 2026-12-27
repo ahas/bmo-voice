@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use super::speech_api::{self, TIMING};
 use super::speech_services::{self, Reached};
-use super::syntheses::{line_language, served_voice, unspeakable, within_bounds, within_passage};
+use super::syntheses::{
+  line_language, served_voice, sounded_by, unspeakable, within_bounds, within_passage,
+};
 use super::voiceprints::seal_of;
 use super::{Refused, Served, body_of, query_of};
 use crate::callers;
@@ -329,6 +331,9 @@ async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<a
 
   let script = script(&asked.text, asked.language.as_deref(), Some(&row))?;
   let language = line_language(asked.language.as_deref(), &script, &row)?;
+
+  sounded_by(context, &row, language)?;
+
   let words = converted(context, language, &script).await?;
   let speech = api::of(&row).map_err(Refused::failed)?;
   let key = speech.key(&context.settings).map_err(|why| Refused::failed(why.to_string()))?;
@@ -342,6 +347,7 @@ async fn said_by_a_voice(context: &Context, asked: &NewSpeechStream) -> Result<a
       voice: &speech.voice,
       input: &words,
       passage: asked.passage.as_deref(),
+      language: language.unruled_code(),
     },
     SoundFormat::Pcm,
   )

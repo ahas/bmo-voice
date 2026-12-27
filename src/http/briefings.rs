@@ -14,7 +14,7 @@ use super::screen::Screen;
 use super::speaking::{ByService, HeldBy, failed, sound_path, speak, speak_apart};
 use super::syntheses::{
   Words, asked_voice, growing, held_under, keep_record, line_language, origin, record, served_voice,
-  sound_file, within_bounds, words_of,
+  sound_file, sounded_by, within_bounds, words_of,
 };
 use super::words::script_of;
 use super::{Refused, Served, body_of, page, page_size, query_of, speech_services};
@@ -149,6 +149,12 @@ pub(super) async fn create_briefing(
   let named = asked.language.as_deref().and_then(Language::parse);
   let script = script_of(&asked.text, named, Language::parse(&voice.language));
   let language = line_language(asked.language.as_deref(), &script, &voice)?;
+
+  // A registered service says its line with its own engine.
+  if by.is_none() {
+    sounded_by(&served.context, &voice, language)?;
+  }
+
   let words =
     words_of(&served.context, script, asked.spoken.as_deref(), language, asked.asked_by.clone()).await?;
   let alerts = placed_alerts(&served.context, &asked, &words).await;

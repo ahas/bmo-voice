@@ -25,5 +25,9 @@
   "markdown": "1. 完了しました。\n2. `cargo check` を実行します。\n3. 詳しくは https://example.com/a_b_c を見てください。",
   "gpuInJapanese": "GPUを使います。",
   "hanjaInKorean": "서울 漢城 에 다녀왔어요.",
-  "numerals": "二〇二六年～"
+  "numerals": "二〇二六年～",
+  "fullWidth": {
+    "text": "完了しました。次は「確認です。」そして終わり！已经完成？是的。Done. Yes!",
+    "sentences": ["完了しました。", "次は「確認です。」", "そして終わり！", "已经完成？", "是的。", "Done.", "Yes!"]
+  }
 }

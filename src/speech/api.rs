@@ -112,13 +112,14 @@ fn unanswered(why: String) -> Unspoken {
   Unspoken { status: None, why }
 }
 
-/// A line as the speech API is asked it: its words, who says them, and the passage it is a sentence of, where its
-/// caller names one.
+/// A line as the speech API is asked it: its words, who says them, the passage it is a sentence of, where its caller
+/// names one, and the language of a line that is not in the voice's own.
 pub struct Line<'a> {
   pub model: &'a str,
   pub voice: &'a str,
   pub input: &'a str,
   pub passage: Option<&'a str>,
+  pub language: Option<&'a str>,
 }
 
 impl Line<'_> {
@@ -127,9 +128,13 @@ impl Line<'_> {
       "model": self.model, "voice": self.voice, "input": self.input, "response_format": format.asked()
     });
 
-    // Left out where there is none: a speech API that knows no passage refuses the field.
+    // Each left out where there is none: a speech API that knows no such field refuses it.
     if let Some(passage) = self.passage {
       body["passage"] = json!(passage);
+    }
+
+    if let Some(language) = self.language {
+      body["language"] = json!(language);
     }
 
     body
