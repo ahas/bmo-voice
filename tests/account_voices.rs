@@ -369,8 +369,13 @@ async fn a_file_that_is_not_what_was_named_leaves_nothing() {
 
   longer.push(0);
 
+  // The same length, so only the hash tells it apart.
+  let mut altered = sound.clone();
+
+  *altered.last_mut().expect("a sample") ^= 1;
+
   for (path, answer, named, told) in [
-    ("changed.wav", Answer::File(clip(5)), Some(sound.clone()), "bytes"),
+    ("changed.wav", Answer::File(altered), Some(sound.clone()), "sha256"),
     ("longer.wav", Answer::File(longer), Some(sound.clone()), "more than"),
     ("redirect.wav", Answer::Redirect, None, "302"),
     ("pointer.wav", Answer::File(pointer), Some(sound.clone()), "Git LFS"),
