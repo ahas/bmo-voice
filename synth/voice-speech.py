@@ -109,7 +109,7 @@ PREFIX_HEARD_AGAIN = 5
 NAMED_SHORT = 15.0
 NAMES_ALONE_SHORT = 9.0
 # The most it may fall short where the answer follows the lines said before; past this it recites them.
-LINES_SHORT = 7.0
+LINES_SHORT = 4.0
 # The least the log probability of an answer must stand above that of ending at once for a short sound to hold words.
 WORDS_AT_LEAST = 12.5
 # The longest sound that is short: only such a one is heard after lines and names, which costs a longer one too much

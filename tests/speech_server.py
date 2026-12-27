@@ -2330,7 +2330,7 @@ class HearingTest(ServerCase):
             return answer[1]["text"]
 
         try:
-            self.assertEqual(heard("The lan turn.", "The lantern.", -9.0), "The lantern.")
+            self.assertEqual(heard("The lan turn.", "The lantern.", -6.0), "The lantern.")
             self.assertEqual(heard("Yes.", "Bring the lantern.", -20.0), "Yes.")
 
             # A recital is cut off once it has fallen too far short to be taken.
