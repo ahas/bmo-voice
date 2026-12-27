@@ -33,9 +33,10 @@ leaves what no rule says whole and as written. The answer is plain text:
     spoken: <the words the voice would be handed>
 
 For a language other than Korean or English nothing is changed; what no voice can read is refused as
-`spoken-needed` unless you pass `spoken`.
+`spoken-needed` unless you pass `spoken`. With your `spoken`, `left` lists what it had to write out: where the call is
+not refused, send that `spoken` as it is.
 
-Where `left` is nothing, send `text` alone. Where words are left, write only those words in Korean sounds (or the
+In a Korean or English line, where `left` is nothing, send `text` alone. Where words are left, write only those words in Korean sounds (or the
 English the line is said in), leave every other word of `converted` as it stands, and send the whole line as
 `spoken`; call this entry again with `spoken` to see it pass the check before you send it.
 

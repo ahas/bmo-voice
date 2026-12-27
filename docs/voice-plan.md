@@ -118,8 +118,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   - Bullets, heading marks, quote marks, rules, bold, italics, strike-through and link targets are dropped and their
     words kept; a picture is its description.
   - A fenced code block is not spoken at all; inline code is kept as code.
-  - In a language with no reading rules only markup is taken off and no word is put in: list numbers, inline code and
-    addresses stay as written, and the rules on ordinals, titles and addresses here are Korean's and English's.
+  - In a language with no reading rules only markup is taken off and no word is put in, neither an ordinal, a topic
+    particle nor a line about an address: a title joins what follows it by a comma, and list numbers, inline code and
+    addresses stay as written.
 - **A web address is said to be attached,** never read out:
   - an address is found by the web address rule of bmo-text: it runs to the next space or Korean letter, and the
     punctuation after it and a closing bracket it did not open are the sentence's;

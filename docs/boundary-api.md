@@ -413,7 +413,7 @@ any other way.
 
 - **One way for every such language,** with no table or rule of its own: the caller that speaks the language writes the
   whole line in `spoken` as it sounds, and the voice says it as written.
-- **The script and the conversion put nothing in:** the markup is taken off, list numbers, addresses and code stay as
+- **The script and the conversion put nothing in:** the markup is taken off, list numbers, addresses and inline code stay as
   written, and the name table is not read.
 - **What no voice reads** is a digit or another number sign, a mark an address, a path, code or markup is written with,
   in either width save the wave dash, and a character of the private use area. Every letter of every script is allowed.
