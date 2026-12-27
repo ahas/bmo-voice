@@ -6,13 +6,15 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use voice_servers_tool::{convert, read_convert_arguments, read_reading_arguments, reading_set};
 
 use crate::stand::settings_at;
+
+const NEEDED: &str = "write the whole line in spoken as it sounds in that language";
 
 /// What the stand-in engine was asked.
 #[derive(Default)]
@@ -21,8 +23,14 @@ struct Engine {
   named: Mutex<Vec<(String, Value)>>,
 }
 
-async fn conversion(State(engine): State<Arc<Engine>>, Json(body): Json<Value>) -> impl IntoResponse {
-  engine.converted.lock().unwrap().push(body);
+async fn conversion(State(engine): State<Arc<Engine>>, Json(body): Json<Value>) -> Response {
+  engine.converted.lock().unwrap().push(body.clone());
+
+  if body["language"] == "ja" {
+    let refused = json!({ "code": "spoken-needed", "error": NEEDED });
+
+    return (StatusCode::UNPROCESSABLE_ENTITY, Json(refused)).into_response();
+  }
 
   (
     StatusCode::OK,
@@ -38,6 +46,7 @@ async fn conversion(State(engine): State<Arc<Engine>>, Json(body): Json<Value>) 
       "spoken": "비모가 피알을 열었다",
     })),
   )
+    .into_response()
 }
 
 async fn name(
@@ -137,6 +146,22 @@ async fn a_conversion_is_said_as_text() {
     engine.converted.lock().unwrap().clone(),
     [json!({ "text": "BMO가 PR을 열었다 Kubernetes", "spoken": null, "language": null })]
   );
+
+  std::fs::remove_dir_all(&root).unwrap();
+}
+
+// "a line in another language reaches the engine with its language, and the engine's sentence on what to write out
+// comes back"
+#[tokio::test]
+async fn a_line_that_must_be_written_out_is_said_back_to_its_caller() {
+  let (engine, at) = engine().await;
+  let (root, settings) = settings_at("needed", &at);
+  let asked = read_convert_arguments(&json!({ "text": "Job#5683", "language": "ja" })).unwrap();
+  let answer = convert(&settings, &asked).await;
+
+  assert!(answer.is_error);
+  assert!(answer.plain().contains(NEEDED), "{}", answer.plain());
+  assert_eq!(engine.converted.lock().unwrap()[0]["language"], "ja");
 
   std::fs::remove_dir_all(&root).unwrap();
 }

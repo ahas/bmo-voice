@@ -8,6 +8,10 @@ description: How the hosted voice tools make your own voice, another voice and a
 The voice engine keeps trained voices and speaks text in them on the voice nodes' servers. A synthesis is
 answered at once; its sound follows, and the synthesis says when it is done.
 
+**A line that is neither Korean nor English** has no reading rules: name its language in `language`, and where the
+line holds figures, an item number, code, a path or an address, write the whole line in `spoken` as it sounds in that
+language. The rest of this section is about Korean and English lines.
+
 Write the line as you would write it for the eye. The engine first converts it mechanically, with no model: its
 name table says the names it holds a reading for (`BMO` as 비모, `ahas` as 하스), its rules say every number, date,
 unit and capital-letter abbreviation that has one settled reading, and the converted words are what the voice says.
@@ -25,8 +29,8 @@ keeping is set once with `voice/reading_set`, and the next line says it with no 
 
       bmo use voice/generate --json '{"voiceName": "<voice>", "text": "<the words>"}'
 
-  Optional: `spoken` (the words as you wrote them for the ear after `voice/convert`), `emotion`, `language`
-  (`ko` or `en`) and an absolute `path`. It waits for the sound and answers the
+  Optional: `spoken` (the words as you wrote them for the ear), `emotion`, `language`
+  (a tag such as `ko`, `en`, `ja` or `de`) and an absolute `path`. It waits for the sound and answers the
   file it wrote. Send that file into the room with `bmo/file` and no caption, your words about it in your answer.
   It is generated media: your face does not move for it.
 - **What the conversion makes of a line, before you send it:**
@@ -35,7 +39,7 @@ keeping is set once with `voice/reading_set`, and the next line says it with no 
 
   It speaks nothing. It answers the converted words, each word it `changed` with the rule that said it, each word it
   `left` with why, what the check `found`, and the `spoken` words the voice would be handed. Pass `spoken` too to
-  have your own words checked the way the engine checks them; `language` is `ko` or `en`.
+  have your own words checked the way the engine checks them; `language` is a language tag.
 - **How the voice reads a name from now on:**
 
       bmo use voice/reading_set --json '{"written": "<spelling>", "ko": "<Korean reading>", "en": "<English reading>"}'
@@ -66,8 +70,9 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
      what the conversion left as written. Give it where you reviewed the conversion (`voice/convert`) and hold the
      exact words to be said: they stand to the check, so a word no voice says, an address, a path, code or markup in
      them is refused, the sentence naming the first one.
-   - `language`: `ko` or `en`; default: English where more of the words are English than Korean, Korean for
-     any other mix, the voice's own language for a line of neither.
+   - `language`: a language tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; always give it for a line that is neither
+     Korean nor English. Default: English where more of the words are English than Korean, Korean for any other mix
+     with Korean, an unnamed language for a line mostly of another script, the voice's own for figures alone.
    - `emotion`: optional.
    - `seed`, `style`: taken and not used; a speech API takes neither.
    - `key`: your own name for the line. Asked again with a `key` whose synthesis has not failed, the engine
@@ -93,7 +98,8 @@ caller has not read for two minutes fails as its caller gone. Transcriptions run
 ### Reading a text as it is to be said
 
 `voice_script` with `{"text": "<the text>", "language": "ko"}` answers `script`, the text made speakable by the
-engine's reading rules, and its `sentences` in order. It asks no model and uses no card. The conversion of the
+engine's reading rules, and its `sentences` in order. In a language other than Korean or English only the markup is
+taken off. It asks no model and uses no card. The conversion of the
 voice names and figures is `voice/convert`, a hosted tool.
 
 ### MCP refusals
@@ -106,7 +112,9 @@ A refusal's text is JSON with `status`, `code` and `error`, the engine's sentenc
 | `retired-voice` | The voice is not served. Pick one whose `served` is true. |
 | `bad-request` | Fix the argument the sentence names and call again. |
 | `unknown-emotion` | Pick one of the voice's `emotions` from `voice_voices`, or leave `emotion` out. |
-| `unconverted-run` | The words you gave in `spoken` hold a word no voice says, which the sentence names. Call again with `spoken` left out, or with that word written as a voice says it. |
+| `spoken-needed` | The line's language has no reading rules and it holds what must be written out, each part named. Call again with the whole line in `spoken` as it sounds in that language, and `language` if the sentence asks for it. |
+| `unconverted-run` | The words you gave in `spoken` hold what no voice says, which the sentence names. Call again with it written as a voice says it; in a Korean or English line `spoken` may also be left out. |
+| `unspoken-language` | No engine of this voice sounds the language. Pick another voice, or say that it cannot be spoken. |
 | `spoken-too-long` | The converted words run past 30,000 characters. Send the line in parts. |
 | `unreadable-source` | The file is not one the engine can read. Pass a readable sound file. |
 | `unauthorized`, `forbidden` | The server took no key or token the call carried. Report it; do not read a key or a token yourself. |

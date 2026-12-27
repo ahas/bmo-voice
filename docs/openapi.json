@@ -2322,7 +2322,7 @@
             "default": null
           },
           "language": {
-            "description": "The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.",
+            "description": "The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.\nA line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.",
             "type": [
               "string",
               "null"
@@ -2456,7 +2456,7 @@
             "type": "string"
           },
           "language": {
-            "description": "The language the text is in; the voice's own where absent.",
+            "description": "The text's language, as a tag; the one its words show where absent. Outside Korean and English only markup is taken off.",
             "type": [
               "string",
               "null"
@@ -2896,7 +2896,7 @@
               "string",
               "null"
             ],
-            "description": "The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.",
+            "description": "The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.\nA line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.",
             "default": null
           },
           "emotion": {
@@ -3271,7 +3271,7 @@
               "string",
               "null"
             ],
-            "description": "The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.",
+            "description": "The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.\nA line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.",
             "default": null
           },
           "chatId": {
@@ -3694,7 +3694,7 @@
               "string",
               "null"
             ],
-            "description": "The language the text is in; the voice's own where absent.",
+            "description": "The text's language, as a tag; the one its words show where absent. Outside Korean and English only markup is taken off.",
             "default": null
           }
         },
@@ -3750,7 +3750,7 @@
               "string",
               "null"
             ],
-            "description": "The language the line is said in, `ko` or `en`; where absent, the one its written words are in.",
+            "description": "The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in.\nA line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.",
             "default": null
           }
         },

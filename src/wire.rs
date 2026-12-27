@@ -518,7 +518,8 @@ pub struct NewSynthesis {
   /// The words the voice says, at most 30,000 characters and checked; the mechanical conversion of `text` where absent.
   #[serde(default)]
   pub spoken: Option<String>,
-  /// The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.
+  /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.
+  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
   #[serde(default)]
   pub language: Option<String>,
   /// One of the voice's emotions; the voice's own where absent.
@@ -588,7 +589,7 @@ pub struct NewEncoding {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewScriptReading {
   pub text: String,
-  /// The language the text is in; the voice's own where absent.
+  /// The text's language, as a tag; the one its words show where absent. Outside Korean and English only markup is taken off.
   #[serde(default)]
   pub language: Option<String>,
 }
@@ -614,7 +615,8 @@ pub struct NewSpokenConversion {
   /// The words the caller would have the voice say, held to the same check a synthesis's are.
   #[serde(default)]
   pub spoken: Option<String>,
-  /// The language the line is said in, `ko` or `en`; where absent, the one its written words are in.
+  /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in.
+  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
   #[serde(default)]
   pub language: Option<String>,
 }
@@ -791,7 +793,8 @@ pub struct NewBriefing {
   /// The words the voice says, at most 30,000 characters and checked; the mechanical conversion of the script where absent.
   #[serde(default)]
   pub spoken: Option<String>,
-  /// The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.
+  /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.
+  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
   #[serde(default)]
   pub language: Option<String>,
   pub chat_id: i64,

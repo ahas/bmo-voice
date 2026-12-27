@@ -118,6 +118,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   - Bullets, heading marks, quote marks, rules, bold, italics, strike-through and link targets are dropped and their
     words kept; a picture is its description.
   - A fenced code block is not spoken at all; inline code is kept as code.
+  - In a language with no reading rules only markup is taken off and no word is put in: list numbers, inline code and
+    addresses stay as written, and the rules on ordinals, titles and addresses here are Korean's and English's.
 - **A web address is said to be attached,** never read out:
   - an address is found by the web address rule of bmo-text: it runs to the next space or Korean letter, and the
     punctuation after it and a closing bracket it did not open are the sentence's;
@@ -145,7 +147,10 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 - **More English words than Korean make an English line,** spoken as English: its spoken words are English words,
   with no Korean reading of them. As many Korean words or more make a Korean line, so a Korean sentence carrying
   English names, terms or code stays Korean, its particles written onto them counting each such word as Korean.
-- **A line holding neither,** figures alone or another script, is said in its voice's own language.
+- **A line with no Korean word and mostly words of another script** is in a language nothing names (`und`); Latin
+  letters with accents count as Latin, so a line in another Latin-letter language is read as English unless its caller
+  names it.
+- **A line holding no letters,** figures alone, is said in its voice's own language.
 
 ## How names are said
 
@@ -232,6 +237,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 ## The mechanical conversion
 
+- **It reads Korean and English.** A line of any other language comes through as written, with no name table read;
+  every part no voice can read is listed as left, and its caller writes the whole line in `spoken`
+  (`docs/boundary-api.md`, 「A language with no reading rules」).
 - **What it takes and what it gives back:** the written words of a line, the language it is said in and the rows of
   `voice_names`. It gives the converted line, every word it changed with the words it put in and the rule that said
   them, and every word it left with the reason it left it. Code does all of it; no model is asked, and nothing here
@@ -369,16 +377,21 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 | Route | What it answers |
 |---|---|
-| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
+| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
 | `POST /v1/audio/transcriptions?language=<code>` with a WAV body of at most 10 MiB | `{text, seconds, timings: {hearMs, device}}`: what was heard, the sound's length and what the hearing took; `language` left out is detected; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
 | `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
-  (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of),
+  (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of), `unspoken-language` (400, a language no engine of the voice reads),
   `voice-not-installed` (404), `speaking-failed` (500), `hearing-failed` (500) and `reader-away` (503, the reader made
   nothing of a line that only it can speak).
+- **`language`** is two or three letters, or `und`, sent for a line that is not in the voice's own language. Supertonic
+  reads it where its package lists it, and `und` as an unknown language; no name is respelled in such a line. A language
+  Supertonic does not read is the reader's alone: its line, `pcm` or `opus`, waits for the reader and is `reader-away`
+  where the reader makes nothing of it, and a voice with no `[reading]` table answers `unspoken-language`. The
+  languages of both engines are listed in `synth/speech.toml`.
 - **A voice the reader alone speaks** is a folder whose `voice.toml` names `engine = "s2-pro"` and holds a
   `[reading]` table, beside `reference.wav` and, where it has an adapter, `adapter.safetensors`. It has no converter's
   model and takes no `[effect]`: a line of it, `pcm` or `opus`, waits up to 120 s for the reader and is `reader-away`
@@ -401,7 +414,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
   does not unpack leaves the node's voices as they stood.
-- **A line is read in pieces of whole sentences,** cut after its end marks and line breaks, though not after an
+- **A line is read in pieces of whole sentences,** cut after its end marks (a full-width one with no space after it
+  too) and line breaks, though not after an
   abbreviation or an initial, and joined again with a space up to 60 characters in the first piece and 120 in each
   later one, since Supertonic ends every read on an abruptly cut syllable. A sentence longer than 120 characters is
   cut at its spaces into parts, and a first sentence past 60 characters is cut at its last comma within that, so the
@@ -476,8 +490,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 A voice with a `[reading]` table is spoken by the reader, which the server puts on the card with its turn (through
 `synth/narrator.py`) and parks when the card is let go, the lines in hand going on when it returns. Each line is one
-stream as the reader makes it. While the reader does not stand ready, a `pcm` line of a converted voice is spoken
-without it at once and every other line waits up to 120 s for it; a converted voice's line whose reader fails before its
+stream as the reader makes it. While the reader does not stand ready, a `pcm` line of a converted voice that
+Supertonic reads is spoken without it at once and every other line waits up to 120 s for it; a converted voice's line whose reader fails before its
 first sound is spoken without it too. The reader is put up with the card for the voice of a waiting line, else for a
 reading voice that also has a converter ahead of one that has none. The converter leaves the card once the reader
 stands, and the card hearer stays on it.

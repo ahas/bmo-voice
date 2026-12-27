@@ -18,7 +18,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 30000,
-      "description": "The words the voice says, written by you for the ear after `voice/convert` showed what the conversion left; the engine checks them the way it checks any caller's spoken words and refuses a line that fails. Where absent, the conversion's own words are said."
+      "description": "The words the voice says, written by you for the ear after `voice/convert` showed what the conversion left; the engine checks them the way it checks any caller's spoken words and refuses a line that fails. Where absent, the conversion's own words are said. In a language other than Korean or English, the whole line written as it sounds, needed where `text` holds figures, an item number, code, a path or an address."
     },
     "emotion": {
       "type": "string",
@@ -26,8 +26,7 @@
     },
     "language": {
       "type": "string",
-      "enum": ["ko", "en"],
-      "description": "The language the words are said in, `ko` or `en`; where absent, the one the words are in (English where more words hold a Latin letter than Hangul), else the voice's own."
+      "description": "The language the words are said in, as a tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; where absent, the one the words are in, else the voice's own. Always give it for a line that is neither Korean nor English; where such a line holds figures, an item number, code, a path or an address, also write the whole line in `spoken` as it sounds in that language."
     },
     "path": {
       "type": "string",
