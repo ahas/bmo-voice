@@ -1,22 +1,74 @@
-//! The voices, their encodings and the speech servers of the voice nodes.
+//! The voices, everyone's and each account's own, their encodings and the speech servers of the voice nodes.
 
 use std::path::PathBuf;
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use super::{Refused, Served, body_of, page, page_size, query_of};
+use crate::callers;
 use crate::context::Context;
 use crate::policy::POLICY;
-use crate::speech::{api, node, synth};
+use crate::speech::{api, fetched, node, synth};
 use crate::store::{self, voices};
-use crate::wire::{Encoding, NewEncoding, Page, PageQuery, Voice, VoiceServer};
+use crate::wire::{Encoding, KeptVoice, NewEncoding, NewVoice, Page, PageQuery, Voice, VoiceServer};
+
+fn engine_of(row: &voices::VoiceRow) -> Result<String, Refused> {
+  row.engine().map_err(|why| Refused::failed(format!("voice {}: {why}", row.name)))
+}
+
+/// Whether the voice's folder names an engine the voice speaks.
+pub(super) fn served_engine(row: &voices::VoiceRow) -> Result<bool, Refused> {
+  engine_of(row).map(|engine| POLICY.engines.contains(&engine))
+}
+
+// What is kept of an account's own voice; none for a voice everyone speaks in.
+fn kept_of(row: &voices::VoiceRow) -> Result<Option<KeptVoice>, Refused> {
+  let Some(request) = &row.request else {
+    return Ok(None);
+  };
+  let mut asked: NewVoice = serde_json::from_str(request).map_err(Refused::failed)?;
+
+  if let Some(files) = &row.files {
+    asked.files = serde_json::from_str(files).map_err(Refused::failed)?;
+  }
+
+  Ok(Some(KeptVoice {
+    state: row.state,
+    failure: row.failure.clone(),
+    asked,
+  }))
+}
+
+/// The voice of `name` as the call may see it: with an `Owner-Key` the account's own, without one everyone's.
+pub(super) async fn seen(
+  context: &Context,
+  headers: &HeaderMap,
+  name: &str,
+) -> Result<voices::VoiceRow, Refused> {
+  let owner = callers::owner(headers)?;
+
+  voices::voice(&context.db, name)
+    .await?
+    .filter(|row| row.owner == owner)
+    .ok_or_else(|| missing(name))
+}
+
+fn missing(name: &str) -> Refused {
+  Refused::not_found(format!("there is no voice {name}"))
+}
+
+// The account a change of a voice is made for.
+fn changing_for(headers: &HeaderMap) -> Result<i64, Refused> {
+  callers::owner(headers)?
+    .ok_or_else(|| Refused::bad_request("a voice is changed for the account Owner-Key names"))
+}
 
 fn voice_of(row: &voices::VoiceRow) -> Result<Voice, Refused> {
-  let engine = row.engine().map_err(|why| Refused::failed(format!("voice {}: {why}", row.name)))?;
+  let engine = engine_of(row)?;
 
   Ok(Voice {
     name: row.name.clone(),
@@ -26,19 +78,23 @@ fn voice_of(row: &voices::VoiceRow) -> Result<Voice, Refused> {
     engine,
     emotions: POLICY.emotions.clone(),
     changed_at: row.set_at.saturating_mul(1_000),
+    kept: kept_of(row)?,
   })
 }
 
 /// `GET /voices`.
 pub(super) async fn list_voices(
   State(served): State<Served>,
+  headers: HeaderMap,
   read: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Page<Voice>>, Refused> {
+  let owner = callers::owner(&headers)?;
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
   let rows = voices::rows(&served.context.db).await?;
   let items: Vec<Voice> = rows
     .iter()
+    .filter(|row| row.owner == owner)
     .filter(|row| query.after.as_ref().is_none_or(|after| row.name > *after))
     .map(voice_of)
     .collect::<Result<_, _>>()?;
@@ -49,13 +105,61 @@ pub(super) async fn list_voices(
 /// `GET /voices/{voiceName}`.
 pub(super) async fn read_voice(
   State(served): State<Served>,
+  headers: HeaderMap,
   Path(voice_name): Path<String>,
 ) -> Result<Json<Voice>, Refused> {
-  let row = voices::voice(&served.context.db, &voice_name)
-    .await?
-    .ok_or_else(|| Refused::not_found(format!("there is no voice {voice_name}")))?;
+  let row = seen(&served.context, &headers, &voice_name).await?;
 
   Ok(Json(voice_of(&row)?))
+}
+
+/// `PUT /voices/{voiceName}`: an account's voice as asked, its files fetched apart.
+pub(super) async fn put_voice(
+  State(served): State<Served>,
+  headers: HeaderMap,
+  Path(voice_name): Path<String>,
+  read: Result<Json<NewVoice>, JsonRejection>,
+) -> Result<Json<Voice>, Refused> {
+  let owner = changing_for(&headers)?;
+  let row = voices::voice(&served.context.db, &voice_name).await?;
+
+  if row.is_some_and(|row| row.owner != Some(owner)) {
+    return Err(missing(&voice_name));
+  }
+
+  // The name becomes a folder's, so it is held to its shape before anything is made of it.
+  if !fetched::account_voice_name(&voice_name) {
+    return Err(Refused::bad_request(
+      "an account's voice is named i- or o- and 16 lower-case hex digits",
+    ));
+  }
+
+  let asked = body_of(read)?;
+
+  fetched::held_to_rules(&asked).map_err(Refused::bad_request)?;
+
+  if fetched::put(&served.context, &voice_name, owner, &asked).await? == fetched::Put::NotTheirs {
+    return Err(missing(&voice_name));
+  }
+
+  let row = seen(&served.context, &headers, &voice_name).await?;
+
+  Ok(Json(voice_of(&row)?))
+}
+
+/// `DELETE /voices/{voiceName}`: an account's voice, its files and its sample removed.
+pub(super) async fn delete_voice(
+  State(served): State<Served>,
+  headers: HeaderMap,
+  Path(voice_name): Path<String>,
+) -> Result<StatusCode, Refused> {
+  let owner = changing_for(&headers)?;
+
+  seen(&served.context, &headers, &voice_name).await?;
+  fetched::remove(&served.context, &voice_name, owner).await.map_err(Refused::failed)?;
+  fetched::lay_behind(&served.context);
+
+  Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /encodings`: a reference recording encoded into a sound here and now, answered once it stands.

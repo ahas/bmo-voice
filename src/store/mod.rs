@@ -31,6 +31,13 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
+impl StoreError {
+  /// A row holding what no writer of this service writes.
+  pub(crate) fn unreadable(what: impl std::fmt::Display) -> Self {
+    Self(format!("the voice's database holds {what}, which does not read"))
+  }
+}
+
 impl From<sea_orm::DbErr> for StoreError {
   fn from(why: sea_orm::DbErr) -> Self {
     Self(format!("the voice's database: {why}"))

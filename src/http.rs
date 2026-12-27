@@ -29,6 +29,7 @@ mod speech_api;
 mod speech_services;
 mod syntheses;
 mod transcriptions;
+mod voice_sample;
 mod voiceprints;
 mod voices;
 mod words;
@@ -164,7 +165,11 @@ pub fn router(served: Served) -> Router {
     .route("/health", get(health))
     .route("/events", get(events::events))
     .route("/voices", get(voices::list_voices))
-    .route("/voices/{voiceName}", get(voices::read_voice))
+    .route(
+      "/voices/{voiceName}",
+      get(voices::read_voice).put(voices::put_voice).delete(voices::delete_voice),
+    )
+    .route("/voices/{voiceName}/sample", get(voice_sample::read_sample))
     .route("/syntheses", post(syntheses::create_synthesis))
     .route("/syntheses/{synthesisId}", get(syntheses::read_synthesis))
     .route("/syntheses/{synthesisId}/sound", get(syntheses::synthesis_sound))

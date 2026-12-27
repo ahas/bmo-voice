@@ -695,7 +695,11 @@ async fn a_line_waiting_for_its_card_ends_once_nothing_grants_cards() {
 #[test]
 fn the_attachment_states_every_removal_kind_in_every_language() {
   let words = attach::offer(false, None).words;
-  let counted = serde_json::to_value(bmo_voice::wire::AccountHeld { speech_services: 0 }).expect("counts");
+  let held = bmo_voice::wire::AccountHeld {
+    speech_services: 0,
+    voices: 0,
+  };
+  let counted = serde_json::to_value(held).expect("counts");
   let kinds = counted.as_object().expect("kinds").keys().map(|kind| format!("removal.kind.{kind}"));
 
   for key in kinds.chain(["removal.unit".to_owned()]) {

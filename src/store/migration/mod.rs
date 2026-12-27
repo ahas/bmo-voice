@@ -11,6 +11,7 @@ mod m20261221_000002_print_counts;
 mod m20261222_000001_hearing_corrections;
 mod m20261222_000002_speech_services;
 mod m20261223_000001_briefing_service;
+mod m20261227_000001_account_voices;
 
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::prelude::*;
@@ -45,6 +46,9 @@ pub const SPEECH_SERVICES: &str = m20261222_000002_speech_services::NAME;
 /// The migration that keeps the registered speech service a line was asked of.
 pub const BRIEFING_SERVICE: &str = m20261223_000001_briefing_service::NAME;
 
+/// The migration that keeps the voices an account keeps of its own.
+pub const ACCOUNT_VOICES: &str = m20261227_000001_account_voices::NAME;
+
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
 pub const BEFORE: [&str; 9] = [
@@ -74,6 +78,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20261222_000001_hearing_corrections::Migration),
       Box::new(m20261222_000002_speech_services::Migration),
       Box::new(m20261223_000001_briefing_service::Migration),
+      Box::new(m20261227_000001_account_voices::Migration),
     ]
   }
 

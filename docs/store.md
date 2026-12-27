@@ -30,6 +30,11 @@ One row per voice.
 | `by_sentence` | 1 where a retired voice spoke a line a sentence at a time; not read for a served voice |
 | `prompt_clip`, `prompt_words` | a retired VoxCPM2 voice's Korean continuation prompt: a clip in its own directory and the words it says, both empty for none |
 | `prompt_en_clip`, `prompt_en_words` | its English continuation prompt, the same way |
+| `owner` | the account a voice is its own; null for a voice everyone speaks in |
+| `item`, `title`, `source`, `license`, `license_url` | of an account's voice: the plugin item it came with, its title (JSON where it has one per language), where its sound comes from and the terms it is used under |
+| `state`, `failure` | `fetching`, `ready` or `failed`, and why its files are not in place; `ready` for every voice with no owner |
+| `request` | the body an account's voice was asked with, as JSON |
+| `files` | the files in place in its folder, as JSON, each with its digest and length |
 
 ### `voice_names`
 
@@ -269,6 +274,8 @@ Under the data root's `voice/`:
 | `encodings/` | an encoding's sound, one `<id>.ogg` each, OGG/Opus |
 | `demands/` | the ledger of the demands of the card master the service holds, one empty file each, named by the demand's id: written as it is asked, removed once the master answers its give-back or answers `404` for its id, and every one left given back as the service starts, with every demand of a `voice:speech:` work key the master holds |
 | `speech-voices/` | the speech server's voices, a folder per voice, which every voice node's copy is pushed from |
+| `fetching/` | an account's voice's files while they are fetched, cleared as the service starts |
+| `samples/` | the sample heard of each voice, one `<name>.<digest>.ogg` |
 | `speech.token` | the bearer token every speech server checks, `0600` |
 | `studio/` | the script studio's data root where the settings name no other (`docs/script-studio.md`) |
 | `voice-lines/` | the training lines' files (`docs/voice-lines.md`) |

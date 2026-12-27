@@ -44,6 +44,11 @@ pub async fn serve() -> Result<(), String> {
       eprintln!("voice-server: the transcriptions an earlier process left were not failed: {why}")
     }
   }
+  match crate::speech::fetched::resume(&served.context).await {
+    Ok(0) => {}
+    Ok(taken) => eprintln!("voice-server: took up {taken} voices whose files were still being fetched"),
+    Err(why) => eprintln!("voice-server: the voices still being fetched were not taken up: {why}"),
+  }
   let listener = tokio::net::TcpListener::bind(&served.context.settings.listen)
     .await
     .map_err(|why| format!("{} could not be listened on: {why}", served.context.settings.listen))?;

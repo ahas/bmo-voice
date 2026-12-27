@@ -182,10 +182,10 @@
         "tags": [
           "voices"
         ],
-        "summary": "The trained voices, each with its model and emotions.",
+        "summary": "The voices everyone speaks in, or an account's own, each with its model and emotions.",
         "responses": {
           "200": {
-            "description": "The trained voices, each with its model and emotions.",
+            "description": "The voices everyone speaks in, or an account's own, each with its model and emotions.",
             "content": {
               "application/json": {
                 "schema": {
@@ -262,6 +262,175 @@
             "description": "The voice's name.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Owner-Key",
+            "in": "header",
+            "required": false,
+            "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "putVoice",
+        "tags": [
+          "voices"
+        ],
+        "summary": "Keep an account's own voice as asked; its files are fetched apart while what stood before goes on speaking.",
+        "responses": {
+          "200": {
+            "description": "Keep an account's own voice as asked; its files are fetched apart while what stood before goes on speaking.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voice"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "voiceName",
+            "in": "path",
+            "required": true,
+            "description": "The voice's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Owner-Key",
+            "in": "header",
+            "required": true,
+            "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVoice"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeVoice",
+        "tags": [
+          "voices"
+        ],
+        "summary": "Remove an account's own voice with its files and its sample.",
+        "responses": {
+          "204": {
+            "description": "Remove an account's own voice with its files and its sample.",
+            "content": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "voiceName",
+            "in": "path",
+            "required": true,
+            "description": "The voice's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Owner-Key",
+            "in": "header",
+            "required": true,
+            "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
+    "/voices/{voiceName}/sample": {
+      "get": {
+        "operationId": "readVoiceSample",
+        "tags": [
+          "voices"
+        ],
+        "summary": "One short line of the voice's language spoken in it, OGG/Opus, made once and kept until its files change.",
+        "responses": {
+          "200": {
+            "description": "One short line of the voice's language spoken in it, OGG/Opus, made once and kept until its files change.",
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "voice-not-ready",
+          "no-sample-sentence",
+          "reader-away",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "voiceName",
+            "in": "path",
+            "required": true,
+            "description": "The voice's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Owner-Key",
+            "in": "header",
+            "required": false,
+            "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           }
         ]
@@ -2449,6 +2618,17 @@
             "type": "integer",
             "format": "int64",
             "description": "Epoch milliseconds of its last change."
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeptVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is kept of an account's own voice; absent for a voice everyone speaks in."
           }
         },
         "required": [
@@ -2461,6 +2641,225 @@
           "changedAt"
         ],
         "description": "One trained voice."
+      },
+      "KeptVoice": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/VoiceState"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asked": {
+            "$ref": "#/components/schemas/NewVoice",
+            "description": "What was asked, its `files` the ones in place, with their digests and lengths, once they are."
+          }
+        },
+        "required": [
+          "state",
+          "asked"
+        ],
+        "description": "What is kept of an account's voice: how it stands, what was asked of it and the files in place."
+      },
+      "VoiceState": {
+        "type": "string",
+        "enum": [
+          "fetching",
+          "ready",
+          "failed"
+        ],
+        "description": "Where an account's voice stands: its files being fetched, in place, or never to be."
+      },
+      "NewVoice": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plugin's item it came with, where it came with one."
+          },
+          "title": {
+            "$ref": "#/components/schemas/VoiceTitle"
+          },
+          "speaks": {
+            "type": "string",
+            "description": "The language it speaks, as a tag such as `ko` or `en-US`."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where its sound comes from."
+          },
+          "license": {
+            "type": "string",
+            "description": "The terms it is used under."
+          },
+          "licenseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "type": "string",
+            "description": "`https://github.com/<owner>/<name>`."
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit its files are read at, 40 lower-case hex digits."
+          },
+          "reading": {
+            "$ref": "#/components/schemas/VoiceReading"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceFile"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "speaks",
+          "source",
+          "license",
+          "repository",
+          "commit",
+          "reading",
+          "files"
+        ],
+        "description": "An account's voice as it is asked: what is shown of it, how it is read and where its files are fetched from."
+      },
+      "VoiceTitle": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "A title in one language, or one in each of several, by its language."
+      },
+      "VoiceReading": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "referenceWords": {
+            "type": "string",
+            "description": "What the clip says."
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "topP": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "breaths": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "gainDb": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadingName"
+            }
+          }
+        },
+        "required": [
+          "referenceWords"
+        ],
+        "description": "How a voice is read after its clip."
+      },
+      "ReadingName": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "written": {
+            "type": "string"
+          },
+          "latin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "written"
+        ],
+        "description": "How a name is said by a voice that reads."
+      },
+      "VoiceFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "`reference.wav` or `adapter.safetensors`."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where it stands from the repository's top."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "description": "One file of a voice in its repository; its digest and length may be left out of a request, and always stand in an\nanswer for a file in place."
       },
       "NewSynthesis": {
         "type": "object",
@@ -4648,10 +5047,16 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0
+          },
+          "voices": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
           }
         },
         "required": [
-          "speechServices"
+          "speechServices",
+          "voices"
         ],
         "description": "How much the voice keeps of an account's own that goes with the account."
       },

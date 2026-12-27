@@ -444,13 +444,16 @@ async fn an_accounts_own_registrations_are_counted_and_go_with_it() {
   engine.register(None, hearing("ours")).await;
 
   let counted = engine.ask("GET", "/accounts/7/removal", None, None).await;
-  assert_eq!(counted, (StatusCode::OK, json!({ "counts": { "speechServices": 2 } })));
+  assert_eq!(counted, (StatusCode::OK, json!({ "counts": { "speechServices": 2, "voices": 0 } })));
 
   // A run that stopped is run again.
   for removed in [2, 0] {
     let answer = engine.ask("DELETE", "/accounts/7", None, None).await;
 
-    assert_eq!(answer, (StatusCode::OK, json!({ "removed": { "speechServices": removed } })));
+    assert_eq!(
+      answer,
+      (StatusCode::OK, json!({ "removed": { "speechServices": removed, "voices": 0 } }))
+    );
   }
 
   assert!(engine.labels(Some("7")).await.is_empty());

@@ -138,8 +138,11 @@ asking `Accept: application/json`.
 
 | Route | Query | Answer |
 |---|---|---|
-| `GET /voices` | `after`, `limit` | a page of voices, in name order |
-| `GET /voices/{voiceName}` | | one voice |
+| `GET /voices` | `after`, `limit` | a page of voices, in name order: with `Owner-Key` that account's own, without it everyone's |
+| `GET /voices/{voiceName}` | | one voice, seen by the same rule |
+| `PUT /voices/{voiceName}` | `item?`, `title`, `speaks`, `source`, `license`, `licenseUrl?`, `repository`, `commit`, `reading`, `files` | the account's voice, its files being fetched |
+| `DELETE /voices/{voiceName}` | | 204 |
+| `GET /voices/{voiceName}/sample` | | one short line spoken in the voice, `audio/ogg` |
 
 - **A voice:** `name` (its key), `language` (the language data's code for the language it speaks),
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
@@ -151,6 +154,35 @@ asking `Accept: application/json`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
   voice, each one English word: `neutral`, `happy`, `sad`, `surprised`, `angry`, `sleepy`, `laughing`,
   `worried`, `hurt` and `straining`. A name in any other language, as any name outside them, is refused.
+
+### Account voices
+
+An account may keep voices of its own beside everyone's: a plugin's (`i-`) and the ones it added itself (`o-`),
+named by 16 lower-case hex digits after that. `PUT` and `DELETE` need `Owner-Key`, else 400 `bad-request`; a voice that is not that
+account's, everyone's among them, is 404 `not-found`.
+
+- **The body** carries the voice's `title` (one string, or one per language), `speaks` (a language tag), `source`,
+  `license` and `licenseUrl?` (https), the `repository` (`https://github.com/<owner>/<name>`) and `commit` its files
+  are read at, `reading` (`referenceWords`, and `temperature?`, `topP?`, `breaths?`, `gainDb?`, `names?` as the
+  speech server takes them) and `files`: `reference.wav` (20 MiB at most, 3 to 60 seconds) and optionally
+  `adapter.safetensors` (100 MiB at most), each its `name`, `path` in the repository, and `sha256?` and `bytes?`.
+- **An account's voice answers `kept`:** `state` (`fetching`, `ready` or `failed`), `failure?`, and `asked`, the body,
+  its `files` carrying the digests and lengths of the files in place once they are.
+- **The files are fetched from `raw.githubusercontent.com` at the commit,** following no redirect. A file over its
+  length, one that does not match its `sha256` or `bytes`, a Git LFS pointer, a clip that is no WAV of that length and
+  an answer refusing the file end in `failed`, keeping nothing. A repository that does not answer, answers 5xx or
+  asks to wait is asked again, the wait doubling, as long as it takes; a fetch left unended is taken up at the next
+  start.
+- **A voice in place** is written for the speech server (`engine = "s2-pro"`, the numbers it leaves out from
+  `policy/voice.toml`), laid on the voice nodes (`scripts/voice-speech.ts lay`, tried until it succeeds), and only then
+  declared as an `openai-speech` voice of this service's own speech API and told `ready`.
+- **The same body again changes nothing,** a `failed` voice's among them. A different one is fetched while the voice
+  that stood goes on speaking, and stays so where the new one fails.
+- **`DELETE`,** as removing the account does, stops a fetch, removes the files and the sample, and lays the voice
+  nodes apart, tried until they are up to date.
+- **A sample** is made once by the voice's own speech API from the line of its language (`data/<language>/`), kept
+  under `voice/samples/`, outside the voice's folders, and made anew once the voice's files change. A voice not `ready` is 409
+  `voice-not-ready`; a language with no line is 422 `no-sample-sentence`.
 
 ## Syntheses
 
@@ -815,8 +847,8 @@ The hearing and speech services registered for a talk, a person's own or the pla
 | `DELETE /speech-services/{serviceId}` | | 204 |
 | `POST /speech-services/tests` | `id?`, `kind`, `provider`, `address`, `model`, `voice`, `key`, `sound`, `text`, `language` | 200, `{ms, text?, sound?}` |
 | `GET /room-holdings/{room}` | | `rows`, how many briefings name the room (bmo-app-sdk's `docs/slots.md`, 「receiver/room-holder」) |
-| `GET /accounts/{account}/removal` | | `counts.speechServices`, the account's own |
-| `DELETE /accounts/{account}` | | `removed.speechServices`, the account's own deleted |
+| `GET /accounts/{account}/removal` | | `counts.speechServices` and `counts.voices`, the account's own |
+| `DELETE /accounts/{account}` | | `removed.speechServices` and `removed.voices`, the account's own deleted |
 | `GET /org-units/{unit}/removal`, `DELETE /org-units/{unit}` | `company` | empty `counts` and `removed`: the voice keeps nothing of an organisation unit's |
 
 - **Both lists are whole,** in one page whose `more` is false.
@@ -902,6 +934,9 @@ its `GET /v1/voices` through its node's shell with no card.
 | `spoken-too-long` | 422 | the converted words run past 30,000 characters |
 | `unknown-model` | 400 | the speech API was asked for a model and no speech server is named to speak it |
 | `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` or `pcm` |
+| `voice-not-ready` | 409 | a sample was asked of a voice whose files are not in place, or of one the engine no longer speaks |
+| `no-sample-sentence` | 422 | a sample was asked of a voice in a language with no sample sentence |
+| `reader-away` | 503 | the speech server's reader made nothing of a sample's line, which only it speaks |
 | `failed` | 500 | the engine failed; the sentence is the failure |
 
 ## The voice servers and the card
@@ -1259,6 +1294,7 @@ tool」).
 | `data_root` | the runtime data root; everything the engine keeps stands under its `voice/` folder |
 | `synth` | optional, the folder of the engine's Python side, `synth/` where it is not in the release |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
+| `voice_source` | optional, where an account's voice's files are fetched from in place of `https://raw.githubusercontent.com`; a test's own |
 | `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」) |
 | `[units.receiver]` | optional, `address` of the receiver a screen's rooms are asked of |
 | `print_key_file` | optional, the file under the data root's `env/` whose token the voice prints are sealed under (「Voice prints」); where none is named, no print is kept |

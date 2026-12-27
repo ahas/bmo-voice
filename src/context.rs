@@ -41,6 +41,8 @@ pub struct Context {
   pub trackers: crate::speech::tracker::Trackers,
   pub speakers: crate::speech::speaker::Speakers,
   pub services: crate::speech::services::Services,
+  /// The accounts' voices: their fetches under way and the laying of them on the voice nodes.
+  pub shelf: crate::speech::fetched::Shelf,
 }
 
 /// What a synthesis waits on as its speaking tells it: its kind and an English sentence saying it.
@@ -187,6 +189,11 @@ pub struct Clocks {
   pub service_answer: Duration,
   /// How a line whose voice name table does not answer is asked again, and how many tries fail before the line does.
   pub names: Retries,
+  /// How a voice's file that did not come is asked for again; its count of tries is not read, the file being asked
+  /// for until it comes or cannot.
+  pub fetches: Retries,
+  /// How long the repository may take to answer a voice's file, and each piece of it.
+  pub fetch_answer: Duration,
   /// The clock every span is counted on.
   pub clock: Arc<dyn Clock>,
 }
@@ -257,6 +264,12 @@ impl Default for Clocks {
         longest_wait: Duration::from_secs(spans.names_longest_wait_seconds),
         tries: spans.names_tries,
       },
+      fetches: Retries {
+        first_wait: Duration::from_secs(spans.fetch_first_wait_seconds),
+        longest_wait: Duration::from_secs(spans.fetch_longest_wait_seconds),
+        tries: u32::MAX,
+      },
+      fetch_answer: Duration::from_secs(spans.fetch_answer_seconds),
       clock: Arc::new(RuntimeClock),
     }
   }
@@ -321,6 +334,7 @@ impl Context {
       trackers: Default::default(),
       speakers: Default::default(),
       services: Default::default(),
+      shelf: Default::default(),
     })
   }
 }

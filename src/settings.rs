@@ -60,6 +60,10 @@ pub struct Settings {
   /// names none, and no print is then kept or read.
   #[serde(default)]
   pub print_key_file: Option<String>,
+  /// Where an account's voice's files are fetched from; `https://raw.githubusercontent.com` where none is named, which
+  /// every deployment leaves so: a test names its own.
+  #[serde(default)]
+  pub voice_source: Option<String>,
   /// The speech server behind the speech API; none where the deployment names none.
   #[serde(default)]
   pub speech_server: Option<SpeechServer>,

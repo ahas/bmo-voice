@@ -1,5 +1,6 @@
 {
   "data/ko/speech-check.toml": 3,
+  "data/ko/voice-sample.toml": 1,
   "scripts/lib/hangul.ts": 1,
   "src/script/spoken.rs": 3,
   "src/studio/export.rs": 3,

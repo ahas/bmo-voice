@@ -34,6 +34,12 @@ service_answer_seconds = 10
 names_first_wait_seconds = 5
 names_longest_wait_seconds = 300
 names_tries = 10
+# A file of an account's voice that did not come is asked for again this long after, twice as long after each time up to
+# the longest wait, for as long as it takes; the repository answers its head, and each piece after it, within the answer
+# clock, or the try failed.
+fetch_first_wait_seconds = 5
+fetch_longest_wait_seconds = 3600
+fetch_answer_seconds = 60
 
 # What `bmo-voice speech-check` holds a voice's speech to (docs/boundary-api.md, 「The speech check」). A line's first
 # sound stands within the milliseconds its size names, counted from the synthesis being taken in; its whole sound is made
@@ -121,3 +127,10 @@ sure_threshold = 0.60
 talk_forget_minutes = 30
 # The most utterances a talk keeps the embeddings of, to learn a person's print from; the oldest is let go first.
 talk_utterances_most = 200
+
+# What an account's voice is read with where its own file leaves a number out (docs/boundary-api.md, 「Account voices」).
+[reading]
+temperature = 0.7
+top_p = 0.7
+breaths = true
+gain_db = 0.0

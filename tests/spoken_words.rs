@@ -99,6 +99,7 @@ async fn served(scratch: &Scratch, names: Retries) -> Served {
     trackers: Default::default(),
     speakers: Default::default(),
     services: Default::default(),
+    shelf: Default::default(),
   };
 
   Served {

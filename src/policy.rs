@@ -15,6 +15,8 @@ pub struct VoicePolicy {
   pub engines: Vec<String>,
   /// What every token the voice makes as a credential opens with.
   pub token_prefix: String,
+  /// What a voice is read with where its file leaves a number out.
+  pub reading: ReadingDefaults,
   /// The spans of the clocks that end a synthesis.
   pub clocks: ClockSpans,
   /// What `bmo-voice speech-check` holds a voice's speech to.
@@ -147,6 +149,22 @@ pub struct ClockSpans {
   pub names_longest_wait_seconds: u64,
   /// How many tries of such a line fail before the line does.
   pub names_tries: u32,
+  /// How long a voice's file that did not come waits after its first try, doubled after each one after it.
+  pub fetch_first_wait_seconds: u64,
+  /// The longest wait between two tries of such a file.
+  pub fetch_longest_wait_seconds: u64,
+  /// How long the repository may take to answer a file's head, and each piece after it.
+  pub fetch_answer_seconds: u64,
+}
+
+/// What a voice is read with where its file leaves a number out.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingDefaults {
+  pub temperature: f64,
+  pub top_p: f64,
+  pub breaths: bool,
+  pub gain_db: f64,
 }
 
 /// The policy, read once.

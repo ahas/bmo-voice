@@ -83,6 +83,7 @@ async fn engine(scratch: &Scratch, receiver: Option<String>) -> Router {
     trackers: Default::default(),
     speakers: Default::default(),
     services: Default::default(),
+    shelf: Default::default(),
   };
 
   router(Served {

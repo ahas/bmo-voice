@@ -18,8 +18,10 @@ use super::{MOST_SOUND, Refused, Served, body_of, live_speech, query_of};
 use crate::callers;
 use crate::context::Clocks;
 use crate::script::reading::Language;
+use crate::speech::fetched;
 use crate::speech::services::{self, Call, Failed, KEY_REFUSED, Provider, address};
 use crate::store::speech_services::{self, Registration, Row};
+use crate::store::voices;
 use crate::units::UnitError;
 use crate::wire::{
   AccountCounts, AccountHeld, AccountRemoved, NewSpeechService, Page, SpeechKind, SpeechOffer,
@@ -659,22 +661,40 @@ pub(super) async fn account_holds(
   State(served): State<Served>,
   account: Result<Path<i64>, PathRejection>,
 ) -> Result<Json<AccountCounts>, Refused> {
-  let speech_services = speech_services::count_owned(&served.context.db, account_of(account)?).await?;
+  let account = account_of(account)?;
+  let speech_services = speech_services::count_owned(&served.context.db, account).await?;
+  let voices = voices::owned(&served.context.db, account).await?.len() as u64;
 
   Ok(Json(AccountCounts {
-    counts: AccountHeld { speech_services },
+    counts: AccountHeld {
+      speech_services,
+      voices,
+    },
   }))
 }
 
-/// `DELETE /accounts/{account}`: the account's own registrations; its keys go with its secrets.
+/// `DELETE /accounts/{account}`: the account's own registrations and voices; its keys go with its secrets.
 pub(super) async fn remove_account(
   State(served): State<Served>,
   account: Result<Path<i64>, PathRejection>,
 ) -> Result<Json<AccountRemoved>, Refused> {
-  let speech_services = speech_services::remove_owned(&served.context.db, account_of(account)?).await?;
+  let account = account_of(account)?;
+  let speech_services = speech_services::remove_owned(&served.context.db, account).await?;
+  let names = voices::owned(&served.context.db, account).await?;
+
+  for name in &names {
+    fetched::remove(&served.context, name, account).await.map_err(Refused::failed)?;
+  }
+
+  if !names.is_empty() {
+    fetched::lay_behind(&served.context);
+  }
 
   Ok(Json(AccountRemoved {
-    removed: AccountHeld { speech_services },
+    removed: AccountHeld {
+      speech_services,
+      voices: names.len() as u64,
+    },
   }))
 }
 

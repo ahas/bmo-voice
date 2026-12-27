@@ -2,3 +2,4 @@
 [words]
 "removal.unit" = "语音"
 "removal.kind.speechServices" = "语音服务"
+"removal.kind.voices" = "声音"

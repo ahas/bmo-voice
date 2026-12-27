@@ -111,6 +111,7 @@ async fn engine(scratch: &Scratch) -> (Router, Arc<Stand>) {
     trackers: Default::default(),
     speakers: Default::default(),
     services: Default::default(),
+    shelf: Default::default(),
   };
   let served = Served {
     context: Arc::new(context),
@@ -167,8 +168,10 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   let scratch = Scratch::new().await;
   keep_key(&scratch.root, "voice", "key-voice");
   let (engine, stand) = engine(&scratch).await;
-  let table: [(&str, &str, &[&str]); 33] = [
-    ("GET", "/voices", &["agency", "speaking"]),
+  let table: [(&str, &str, &[&str]); 35] = [
+    ("GET", "/voices", &["agency", "web", "speaking"]),
+    ("PUT", "/voices/x", &["agency"]),
+    ("DELETE", "/voices/x", &["agency"]),
     ("POST", "/syntheses", &["agency", "speaking"]),
     ("POST", "/briefings", &["receiver"]),
     ("GET", "/briefings", &["receiver", "web", "listener"]),
@@ -258,7 +261,8 @@ async fn a_key_naming_a_person_holds_both_the_route_and_the_acting_for_them() {
   assert_ne!(heard, StatusCode::FORBIDDEN);
   // Acting for the person with no line on the route, and the line with no acting for them.
   assert_eq!(asked("acting", "7").await, StatusCode::FORBIDDEN);
-  assert_eq!(asked("agency", "7").await, StatusCode::FORBIDDEN);
+  let unacting = ask(&engine, "GET", "/health", "key-testbed", Some("7")).await.0;
+  assert_eq!(unacting, StatusCode::FORBIDDEN);
   assert_eq!(asked("speaking", "someone").await, StatusCode::FORBIDDEN);
   assert!(
     stand

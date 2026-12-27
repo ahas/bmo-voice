@@ -16,8 +16,8 @@ use crate::wire::{
   AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
   EventQuery, Health, Hearing, HearingCorrection, HearingEvent, ModelList, NewBriefing, NewEncoding,
   NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService, NewSpeechStream,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, RoomHeld, ScriptReading,
-  SpeechProvider, SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoice, NewVoiceName, Page, RoomHeld,
+  ScriptReading, SpeechProvider, SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest,
   SpeechServiceTested, SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint,
   VoiceServer, WireError,
 };
@@ -41,6 +41,17 @@ fn voice_key() -> Value {
     "required": true,
     "description": "The voice's name.",
     "schema": { "type": "string" },
+  })
+}
+
+/// The account a voice is an account's own of.
+fn owner_key(required: bool) -> Value {
+  json!({
+    "name": "Owner-Key",
+    "in": "header",
+    "required": required,
+    "description": "The account whose own voices the call reads and changes; without it everyone's voices are read.",
+    "schema": { "type": "integer", "format": "int64" },
   })
 }
 
@@ -288,7 +299,7 @@ pub fn openapi() -> Value {
     operation(
       "listVoices",
       "voices",
-      "The trained voices, each with its model and emotions.",
+      "The voices everyone speaks in, or an account's own, each with its model and emotions.",
       Asked {
         parameters: page_params("The last voice's name; the page starts past it."),
         body: None,
@@ -306,12 +317,64 @@ pub fn openapi() -> Value {
       "voices",
       "One voice.",
       Asked {
-        parameters: vec![voice_key()],
+        parameters: vec![voice_key(), owner_key(false)],
         body: None,
       },
       200,
       json_answer::<Voice>(&mut generator),
       &["unauthorized", "not-found"],
+    ),
+  );
+  path(
+    "/voices/{voiceName}",
+    "put",
+    operation(
+      "putVoice",
+      "voices",
+      "Keep an account's own voice as asked; its files are fetched apart while what stood before goes on speaking.",
+      Asked {
+        parameters: vec![voice_key(), owner_key(true)],
+        body: Some(generator.subschema_for::<NewVoice>().to_value()),
+      },
+      200,
+      json_answer::<Voice>(&mut generator),
+      &["unauthorized", "bad-request", "not-found"],
+    ),
+  );
+  path(
+    "/voices/{voiceName}",
+    "delete",
+    operation(
+      "removeVoice",
+      "voices",
+      "Remove an account's own voice with its files and its sample.",
+      Asked {
+        parameters: vec![voice_key(), owner_key(true)],
+        body: None,
+      },
+      204,
+      json!({}),
+      &["unauthorized", "bad-request", "not-found"],
+    ),
+  );
+  path(
+    "/voices/{voiceName}/sample",
+    "get",
+    operation(
+      "readVoiceSample",
+      "voices",
+      "One short line of the voice's language spoken in it, OGG/Opus, made once and kept until its files change.",
+      Asked {
+        parameters: vec![voice_key(), owner_key(false)],
+        body: None,
+      },
+      200,
+      json!({
+        "audio/ogg": {
+          "schema": { "type": "string", "contentEncoding": "binary" },
+        },
+      }),
+      &["unauthorized", "not-found", "voice-not-ready", "no-sample-sentence", "reader-away"],
     ),
   );
   path(

@@ -18,6 +18,7 @@ use bmo_voice::context::{Clocks, Context};
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::api;
 use bmo_voice::store::voices::VoiceRow;
+use bmo_voice::wire::VoiceState;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -314,6 +315,11 @@ fn a_voice_of_another_engine_has_no_speech_api_and_says_so() {
     language: "ko".to_owned(),
     set_at: 0,
     checkpoint: folder.to_string_lossy().into_owned(),
+    owner: None,
+    state: VoiceState::Ready,
+    failure: None,
+    request: None,
+    files: None,
   };
 
   assert_eq!(

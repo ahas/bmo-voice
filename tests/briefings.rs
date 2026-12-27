@@ -147,6 +147,7 @@ pub(crate) async fn served_with(
     trackers: Default::default(),
     speakers: Default::default(),
     services: Default::default(),
+    shelf: Default::default(),
   };
 
   Served {

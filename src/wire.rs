@@ -93,6 +93,9 @@ pub struct Voice {
   pub emotions: Vec<String>,
   /// Epoch milliseconds of its last change.
   pub changed_at: i64,
+  /// What is kept of an account's own voice; absent for a voice everyone speaks in.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub kept: Option<KeptVoice>,
 }
 
 /// Where a synthesis stands in its life.
@@ -1014,4 +1017,120 @@ pub struct AccountRemoved {
 #[serde(rename_all = "camelCase")]
 pub struct AccountHeld {
   pub speech_services: u64,
+  pub voices: u64,
+}
+
+/// Where an account's voice stands: its files being fetched, in place, or never to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceState {
+  Fetching,
+  Ready,
+  Failed,
+}
+
+impl VoiceState {
+  /// The word the store keeps it as, which is the word the wire says.
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Fetching => "fetching",
+      Self::Ready => "ready",
+      Self::Failed => "failed",
+    }
+  }
+
+  pub fn parse(said: &str) -> Option<Self> {
+    [Self::Fetching, Self::Ready, Self::Failed]
+      .into_iter()
+      .find(|state| state.as_str() == said)
+  }
+}
+
+/// A title in one language, or one in each of several, by its language.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VoiceTitle {
+  One(String),
+  Many(std::collections::BTreeMap<String, String>),
+}
+
+/// How a name is said by a voice that reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingName {
+  pub written: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub latin: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub other: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub address: Option<bool>,
+}
+
+/// How a voice is read after its clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VoiceReading {
+  /// What the clip says.
+  pub reference_words: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub temperature: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub top_p: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub breaths: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub gain_db: Option<f64>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub names: Vec<ReadingName>,
+}
+
+/// One file of a voice in its repository; its digest and length may be left out of a request, and always stand in an
+/// answer for a file in place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceFile {
+  /// `reference.wav` or `adapter.safetensors`.
+  pub name: String,
+  /// Where it stands from the repository's top.
+  pub path: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sha256: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub bytes: Option<u64>,
+}
+
+/// An account's voice as it is asked: what is shown of it, how it is read and where its files are fetched from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewVoice {
+  /// The plugin's item it came with, where it came with one.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub item: Option<String>,
+  pub title: VoiceTitle,
+  /// The language it speaks, as a tag such as `ko` or `en-US`.
+  pub speaks: String,
+  /// Where its sound comes from.
+  pub source: String,
+  /// The terms it is used under.
+  pub license: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub license_url: Option<String>,
+  /// `https://github.com/<owner>/<name>`.
+  pub repository: String,
+  /// The commit its files are read at, 40 lower-case hex digits.
+  pub commit: String,
+  pub reading: VoiceReading,
+  pub files: Vec<VoiceFile>,
+}
+
+/// What is kept of an account's voice: how it stands, what was asked of it and the files in place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptVoice {
+  pub state: VoiceState,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub failure: Option<String>,
+  /// What was asked, its `files` the ones in place, with their digests and lengths, once they are.
+  pub asked: NewVoice,
 }

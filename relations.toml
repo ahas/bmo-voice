@@ -13,6 +13,24 @@ why = "The voice tool reads the served voices."
 [[relation]]
 subject = "service:agency"
 relation = "editor"
+object = "voice/route:voices"
+why = "An account's voices, a plugin's and its own, are kept and removed for it."
+
+[[relation]]
+subject = "service:agency"
+relation = "act_for"
+object = "voice/user:*"
+why = "An account's voices are read, kept and removed as that account."
+
+[[relation]]
+subject = "service:web"
+relation = "viewer"
+object = "voice/route:voices"
+why = "A person hears a sample of a voice of their own before choosing it."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
 object = "voice/route:syntheses"
 why = "The voice tool makes a sound of any words and writes a finished synthesis's sound."
 

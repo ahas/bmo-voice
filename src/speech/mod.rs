@@ -8,6 +8,7 @@ pub mod alerts;
 pub mod api;
 pub mod card;
 pub mod correction;
+pub mod fetched;
 pub mod growing;
 pub mod live_models;
 pub mod node;
