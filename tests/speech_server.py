@@ -1724,6 +1724,19 @@ class ReadingVoiceTest(ServerCase):
         for passage in ("", "p" * 65, 1):
             self.assert_refused(self.speak(passage=passage), 400, "bad-request")
 
+    def test_a_recorded_line_waits_for_the_reader(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading()
+        connection = self.start_stream("One.")
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+
+        (self.room / "reader-load-hold").unlink()
+        sound = connection.getresponse().read()
+        connection.close()
+
+        self.assertAlmostEqual(self.seconds(sound), 1.0, delta=0.03)
+        self.assertEqual(self.reads(), [])
+
     def test_a_pcm_line_waits_for_the_reader_as_a_recorded_one_does(self) -> None:
         (self.room / "reader-load-hold").touch()
         self.start_reading()
