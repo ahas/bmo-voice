@@ -59,6 +59,9 @@ pub struct Speech {
   pub voice: String,
   /// The file under the data root's `env/` holding the API's key, where it wants one.
   pub key_file: Option<String>,
+  /// Whether the voice laughs where it is handed the mark of a line of laughter alone.
+  #[serde(default)]
+  pub laughs: bool,
 }
 
 impl Speech {

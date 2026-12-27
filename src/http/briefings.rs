@@ -13,8 +13,8 @@ use tokio_util::sync::CancellationToken;
 use super::screen::Screen;
 use super::speaking::{ByService, HeldBy, failed, sound_path, speak, speak_apart};
 use super::syntheses::{
-  Words, asked_voice, growing, held_under, keep_record, line_language, origin, record, served_voice,
-  sound_file, sounded_by, within_bounds, words_of,
+  Words, asked_voice, growing, held_under, keep_record, laughs, line_language, origin, record,
+  served_voice, sound_file, sounded_by, within_bounds, words_of,
 };
 use super::words::script_of;
 use super::{Refused, Served, body_of, page, page_size, query_of, speech_services};
@@ -24,7 +24,7 @@ use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
   SYNTHESIS_ENDED,
 };
-use crate::script::laughter::Noises;
+use crate::script::laughter::{LAUGH, Noises};
 use crate::script::reading::Language;
 use crate::speech::alerts::{Placed, place_in_spoken, place_in_text};
 use crate::store::{self, StoreError, voices};
@@ -59,7 +59,8 @@ const MOST_ALERTS: usize = 8;
 // out and told in the journal; where the spoken words do not stand yet, only one opening the line has a place. A line
 // a registered service says holds none.
 async fn placed_alerts(context: &Context, asked: &NewBriefing, words: &Words) -> Vec<Placed> {
-  if asked.service.is_some() || asked.alerts.is_empty() {
+  // A laughed line has no words an alert could stand before.
+  if asked.service.is_some() || asked.alerts.is_empty() || words.spoken.as_deref() == Some(LAUGH) {
     return vec![];
   }
 
@@ -158,6 +159,9 @@ pub(super) async fn create_briefing(
     sounded_by(&served.context, &voice, language)?;
   }
 
+  // A registered service says its line with its own engine, which knows no mark of laughter.
+  let said = asked.spoken.as_deref().unwrap_or(&script);
+  let laughs = by.is_none() && laughs(&voice, asked.laughs.as_deref(), said);
   let words = words_of(
     &served.context,
     script,
@@ -165,6 +169,7 @@ pub(super) async fn create_briefing(
     language,
     asked.asked_by.clone(),
     noises,
+    laughs,
   )
   .await?;
   let alerts = placed_alerts(&served.context, &asked, &words).await;

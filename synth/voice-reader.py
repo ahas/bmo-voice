@@ -785,7 +785,9 @@ class Reader:
                 self.standing = False
                 self.say_back({"did": "parked"})
             case "say":
-                voice, name = command["voice"], command.get("passage")
+                voice = command["voice"]
+                # A laugh carries nothing of a passage on, and with nothing said before it takes no breath.
+                name = None if command["text"] == reading.LAUGH else command.get("passage")
                 strand = Strand() if name is None else self.answers.of(name, Strand)
                 line = self.mouth.line(command["id"], voice, command["text"], strand, name)
                 self.lines.append(line)

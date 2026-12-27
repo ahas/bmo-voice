@@ -53,6 +53,7 @@ import card_turn  # noqa: E402
 import effect  # noqa: E402
 import intonation  # noqa: E402
 import level  # noqa: E402
+import reading  # noqa: E402
 
 TOKEN = "a-speech-token"
 # A line written out in Japanese, which the stood-in Supertonic reads, and one in Chinese, which it does not.
@@ -1863,6 +1864,31 @@ class ReadingVoiceTest(ServerCase):
         self.assertEqual(self.reads(), [])
         # A line written out in its language is read as written; the voice's own lines keep their names respelled.
         self.assertEqual([len(one["names"]) for one in self.asked() if one.get("narrator") == "say"], [0, 1])
+
+    def test_a_line_of_laughter_waits_for_the_reader_even_as_pcm(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading()
+        answered: list = []
+        asking = threading.Thread(target=lambda: answered.append(
+            self.speak(input=reading.LAUGH, response_format="pcm")))
+        asking.start()
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+
+        (self.room / "reader-load-hold").unlink()
+        asking.join(10)
+
+        self.assertEqual((answered[0][0], len(answered[0][2])), (200, 48_000))
+        self.assertEqual(self.reads(), [])
+
+    def test_a_line_of_laughter_is_never_spoken_without_the_reader(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading(BMO_READER_WAIT_S="0.2")
+
+        for format in ("opus", "pcm"):
+            self.assert_refused(self.speak(input=reading.LAUGH, response_format=format), 503, "reader-away")
+
+        self.assertEqual(self.reads(), [])
+        (self.room / "reader-load-hold").unlink()
 
     def test_a_language_supertonic_does_not_read_is_refused_where_the_reader_is_away(self) -> None:
         (self.room / "reader-load-hold").touch()

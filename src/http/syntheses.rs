@@ -16,11 +16,11 @@ use crate::context::Context;
 use crate::events::SYNTHESIS_CREATED;
 use crate::policy::POLICY;
 use crate::script::convert::Converted;
-use crate::script::laughter::Noises;
+use crate::script::laughter::{LAUGH, Noises};
 use crate::script::reading::Language;
 use crate::script::unconverted;
 use crate::speech::alerts::Placed;
-use crate::speech::languages;
+use crate::speech::{api, languages};
 use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, voices};
 use crate::wire::{NewSynthesis, Synthesis, SynthesisState};
@@ -51,6 +51,8 @@ pub(super) async fn create_synthesis(
 
   sounded_by(&served.context, &row, language)?;
 
+  let said = asked.spoken.as_deref().unwrap_or(&asked.text);
+  let laughs = laughs(&row, asked.laughs.as_deref(), said);
   let words = words_of(
     &served.context,
     asked.text,
@@ -58,6 +60,7 @@ pub(super) async fn create_synthesis(
     language,
     asked.asked_by.clone(),
     noises,
+    laughs,
   )
   .await?;
 
@@ -284,6 +287,18 @@ pub(super) fn checked_spoken(
   Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unconverted-run", found.to_string()))
 }
 
+// Whether the voice laughs a line of which nothing is said: it is a voice that laughs, and the line's author named
+// laughter that `said` holds.
+pub(super) fn laughs(row: &voices::VoiceRow, named: Option<&[String]>, said: &str) -> bool {
+  named.is_some_and(|named| {
+    Noises::Named(named.to_vec())
+      .stripped(said)
+      .removed
+      .iter()
+      .any(|noise| noise.written != LAUGH)
+  }) && api::of(row).is_ok_and(|speech| speech.laughs)
+}
+
 // A line as it is taken in: what the mechanical conversion made of its written words, the words the voice is handed,
 // and the stage they came from (`docs/boundary-api.md`, 「The spoken words」). A caller that wrote `spoken` itself is
 // the first word, held to the check against the conversion's line; where it wrote none, the conversion's own words are
@@ -298,9 +313,13 @@ pub(super) async fn words_of(
   language: Language,
   asked_by: Option<String>,
   noises: Noises,
+  laughs: bool,
 ) -> Result<Words, Refused> {
-  // Settled with no name table, so a line of which nothing is said is never taken in.
-  if given.is_none() && noises.stripped(&text).silent() {
+  let laughed =
+    laughs && noises.stripped(&text).silent() && given.is_none_or(|given| noises.stripped(given).silent());
+
+  // Settled with no name table, so a line of which nothing is said or laughed is never taken in.
+  if !laughed && given.is_none() && noises.stripped(&text).silent() {
     return Err(unspeakable(crate::speech::spoken::Unspeakable::NothingSaid));
   }
 
@@ -310,6 +329,11 @@ pub(super) async fn words_of(
     Err(crate::speech::spoken::NotConverted::Unfilled(why)) => return Err(Refused::failed(why)),
   };
   let (spoken, found, from) = match (given, &conversion) {
+    _ if laughed => (
+      Some(LAUGH.to_owned()),
+      None,
+      Some(given.map_or(SpokenFrom::Code, |_| SpokenFrom::Caller)),
+    ),
     (Some(given), _) => (
       Some(checked_spoken(&text, conversion.as_ref(), given, language, &noises)?),
       None,

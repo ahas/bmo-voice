@@ -46,6 +46,9 @@ OPENS = re.compile(r"""(?:
     Its|My|Now|On|Our|Please|Shall|She|Should|That|The|Their|Then|There|These|They|
     This|Those|Was|We|Were|What|When|Where|Which|Who|Why|Will|Would|Yes|You|Your
 )(?:[^\w.]|$)""", re.VERBOSE)
+# The mark the engine sends for a line of laughter alone, and what the model reads for it.
+LAUGH = "\ue020"
+LAUGHED = "[laughing] 하하하하하"
 # What the model reads as a tag or a control token, never as words: its brackets are taken out of a line.
 MARKS = re.compile(r"\[|\]|<\||\|>")
 # A line's sound starts at the first 10 ms louder than -45 dBFS, kept with 20 ms before it, and is held until 0.2 s of
@@ -145,7 +148,11 @@ def sentences(text: str, names: list = []) -> list[str]:
 
 
 def bundles(text: str, names: list = []) -> list[list[str]]:
-    """The line's sentences in runs of whole sentences, each run `MOST_BUNDLE` characters at most once joined."""
+    """The line's sentences in runs of whole sentences, each run `MOST_BUNDLE` characters at most once joined; a line
+    that is the mark of laughter alone is the laugh."""
+    if text == LAUGH:
+        return [[LAUGHED]]
+
     runs: list[list[str]] = []
     length = 0
 

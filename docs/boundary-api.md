@@ -417,7 +417,9 @@ any other way.
 - **Written laughter and crying are not spoken words.** A line's request may name them in `laughs` and `cries`, lists
   of words as `text` writes them; they are taken out of the converted words and of a caller's `spoken` before its check
   (`docs/voice-plan.md`, 「Written laughter and crying」). `text` keeps them. A line of which nothing is left to say is
-  refused 422 `nothing-said`.
+  refused 422 `nothing-said`, save where the voice laughs it: a synthesis or a briefing naming no registered service,
+  whose `laughs` names laughter the line holds, in a voice whose `[speech]` table says `laughs`, is taken in with
+  `spoken` the one character `U+E020`, the mark of laughter.
 
 ### A language with no reading rules
 

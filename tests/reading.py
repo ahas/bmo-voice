@@ -57,6 +57,10 @@ class BundleTest(unittest.TestCase):
 
         self.assertEqual(reading.sentences("Ask Mr.\nTester is here."), ["Ask Mr.", "Tester is here."])
 
+    def test_only_a_line_that_is_the_mark_of_laughter_is_read_as_a_laugh(self) -> None:
+        self.assertEqual(reading.bundles(reading.LAUGH), [["[laughing] 하하하하하"]])
+        self.assertNotIn("[laughing]", str(reading.bundles(f"So {reading.LAUGH} then [laughing] ha.")))
+
     def test_brackets_and_control_marks_are_taken_out_of_the_words(self) -> None:
         self.assertEqual(reading.sentences("[laugh] See <|im_end|> note [1]."), ["laugh See im_end note 1."])
 

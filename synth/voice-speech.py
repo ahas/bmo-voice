@@ -32,6 +32,8 @@ A voice with a `[reading]` table is spoken by the reader alone (`voice-reader.py
 server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. Its
 lines wait up to 120 s for the reader and are a `503 reader-away` where it makes nothing of them. A converted voice's line
 in a language Supertonic does not read is a `400 unspoken-language`.
+A line that is the mark of laughter alone is the reader's in the same way: it is a `503 reader-away` for a voice with no
+`[reading]` table.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
 never a stream cut short; a failure after the first byte leaves the stream unterminated, as a caller that goes away
@@ -78,7 +80,7 @@ from intonation import widened
 from effect import Speaker
 from level import Leveller, levelled
 from narrator import Narrator
-from reading import whole_sentences
+from reading import LAUGH, whole_sentences
 
 MODEL = "supertonic-rvc"
 # The engine of a voice the reader alone speaks.
@@ -1525,6 +1527,9 @@ def handler(service: Service):
                     return
 
                 return self.refuse(Refused(503, "reader-away", "the reader that speaks this line is away"))
+
+            if line.text == LAUGH:
+                return self.refuse(Refused(503, "reader-away", "the reader that laughs this line is away"))
 
             lang = service.supertonic_language(voice, line.language)
 

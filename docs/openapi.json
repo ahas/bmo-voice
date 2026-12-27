@@ -2949,7 +2949,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid."
+            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid.\nA voice that laughs laughs a line that is named laughter alone."
           },
           "cries": {
             "type": [
@@ -3374,7 +3374,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid."
+            "description": "The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list\nnaming none. Where both are absent, what has the shape of laughter or crying is left unsaid.\nA voice that laughs laughs a line that is named laughter alone."
           },
           "cries": {
             "type": [

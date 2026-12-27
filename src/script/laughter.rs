@@ -9,6 +9,10 @@ use regex::Regex;
 
 use super::spoken::is_syllable;
 
+/// What a voice that laughs is handed for a line of laughter alone (`docs/voice-plan.md`, 「Written laughter and
+/// crying」). A line's own words never hold it: it is taken out of them as laughter is.
+pub const LAUGH: &str = "\u{E020}";
+
 // The fewest times a unit stands in a word that is nothing but that unit repeated.
 const REPEATS: usize = 3;
 
@@ -54,6 +58,13 @@ impl Noises {
       Self::Shaped => shaped(line, &characters),
       Self::Named(words) => named(words, &characters),
     };
+    found.extend(
+      characters
+        .iter()
+        .enumerate()
+        .filter(|(_, character)| LAUGH.contains(**character))
+        .map(|(at, _)| at..at + 1),
+    );
     found.sort_by_key(|range| range.start);
 
     let mut left: Vec<Option<char>> = characters.iter().copied().map(Some).collect();

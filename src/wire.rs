@@ -539,6 +539,7 @@ pub struct NewSynthesis {
   pub asked_by: Option<String>,
   /// The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list
   /// naming none. Where both are absent, what has the shape of laughter or crying is left unsaid.
+  /// A voice that laughs laughs a line that is named laughter alone.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub laughs: Option<Vec<String>>,
   /// The words of the line that write crying, as `laughs`.
@@ -838,6 +839,7 @@ pub struct NewBriefing {
   pub alerts: Vec<BriefingAlert>,
   /// The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list
   /// naming none. Where both are absent, what has the shape of laughter or crying is left unsaid.
+  /// A voice that laughs laughs a line that is named laughter alone.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub laughs: Option<Vec<String>>,
   /// The words of the line that write crying, as `laughs`.

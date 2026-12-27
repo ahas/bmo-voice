@@ -994,3 +994,67 @@ async fn written_laughter_is_shown_and_never_handed_to_the_voice() {
   assert!(body_of(answer).await.is_empty());
   assert_eq!(server.asked.lock().unwrap().len(), asked, "no line of laughter alone reaches the voice");
 }
+
+#[tokio::test]
+async fn a_line_of_laughter_alone_is_laughed_only_by_a_voice_that_laughs() {
+  let scratch = Scratch::new().await;
+  let server = Arc::default();
+  let at = speech_server(Arc::clone(&server)).await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+  let declared = super::speech_road::declaration(at, NAMED);
+  let laughing = format!("{declared}laughs = true\n\n[alerts]\ndone = \"done.wav\"\n");
+
+  voice(&served.context, "laughing", &laughing).await;
+  voice(&served.context, "grave", &declared).await;
+  let alert = served.context.settings.voice_folder().join("voices/laughing/done.wav");
+  let tone = super::alerts::tone(24_000, 0.2, 0.3);
+  super::alerts::write(&alert, 24_000, &[&tone]);
+
+  let engine = router(served);
+  let briefing = |voice: &str, fields: Value| {
+    let mut body =
+      json!({ "voiceName": voice, "text": "ㅎㅎㅎ", "language": "ko", "chatId": ROOM, "kind": "summary" });
+    body
+      .as_object_mut()
+      .expect("an object")
+      .extend(fields.as_object().expect("fields").clone());
+    body
+  };
+  let named = json!({ "laughs": ["ㅎㅎㅎ"], "alerts": [{ "sound": "done", "at": 0 }] });
+  let (status, taken) =
+    call(&engine, "POST", "/briefings", Some(briefing("laughing", named.clone()))).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{taken}");
+  assert_eq!(taken["text"], "ㅎㅎㅎ");
+
+  let over = ended(&engine, taken["id"].as_i64().expect("an id")).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(server.asked.lock().unwrap().last().expect("asked").1["input"], "\u{E020}");
+
+  // The mark a caller writes is not the engine's.
+  let marked = briefing("laughing", json!({ "text": "다 됐어요 \u{E020}" }));
+  let (_, taken) = call(&engine, "POST", "/briefings", Some(marked)).await;
+
+  ended(&engine, taken["id"].as_i64().expect("an id")).await;
+  assert_eq!(server.asked.lock().unwrap().last().expect("asked").1["input"], "다 됐어요");
+
+  for refused in [
+    briefing("grave", named),
+    briefing("laughing", json!({})),
+    briefing("laughing", json!({ "text": "ㅜㅜ", "laughs": [], "cries": ["ㅜㅜ"] })),
+    briefing("laughing", json!({ "text": "\u{E020}" })),
+    briefing(
+      "laughing",
+      json!({ "text": "다 됐어요 ㅎㅎㅎ", "spoken": "ㅎㅎㅎ", "laughs": ["ㅎㅎㅎ"] }),
+    ),
+  ] {
+    let (status, answer) = call(&engine, "POST", "/briefings", Some(refused.clone())).await;
+
+    assert_eq!(
+      (status, answer["code"].as_str()),
+      (StatusCode::UNPROCESSABLE_ENTITY, Some("nothing-said")),
+      "{refused}: {answer}"
+    );
+  }
+}

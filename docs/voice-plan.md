@@ -311,13 +311,18 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   row, and a word of letters, not all capitals, that is a unit of one to three letters three times or more.
 - **What held them is tidied:** the spaces, commas and brackets around them, and a sentence left with no letter or
   figure goes whole.
-- **A line of which nothing is left is not said** (`docs/boundary-api.md`, 「The spoken words」).
+- **A line of which nothing is left is not said** (`docs/boundary-api.md`, 「The spoken words」), except that a voice
+  that laughs (「The voices」) laughs one whose caller named laughter in it: its spoken words are the mark of laughter,
+  the private-use character `U+E020`. A line of crying alone, a line a registered service says and a speech stream are
+  never laughed, and a laughed line is heard with no alert. The mark in a line's own words is taken out as laughter is.
 
 ## The voices
 
 - **A speech API's voice is a declaration.** Its folder under the voices folder holds `voice.toml` and no weights, with
   `engine = "openai-speech"` and a `[speech]` table: `address`, the API's base address, `model` and `voice`, as the
-  API knows them, and `key_file?`, the file under the data root's `env/` whose key is sent as the bearer.
+  API knows them, `key_file?`, the file under the data root's `env/` whose key is sent as the bearer, and `laughs?`,
+  false where absent: whether the voice laughs where its API is handed the mark of laughter (「Written laughter and
+  crying」).
 - **A speech API's voice may name alert sounds** in an `[alerts]` table of its `voice.toml`: each a name of the user's
   choosing with a WAV file, a path from the folder, as `done = "alerts/done.wav"`. A file is read for every line that
   asks it, at 8 to 192 kHz, and lasts 2 seconds and holds 4 MiB at most. It is a regular file inside the folder: a
@@ -511,7 +516,9 @@ A voice with a `[reading]` table is spoken by the reader alone. The server puts 
 stream as the reader makes it. A line, `pcm` or `opus`, waits up to 120 s for the reader and is `reader-away` where
 the reader makes nothing of it, at once where the card is banned or the server has no reader. The reader is put up with
 the card for the voice of a waiting line, else for a reading voice of the engine `supertonic-rvc` ahead of one of
-`s2-pro`. The converter leaves the card once the reader stands, and the card hearer stays on it.
+`s2-pro`. The converter leaves the card once the reader stands, and the card hearer stays on it. A line that is the mark of
+laughter (「Written laughter and crying」) is the reader's in the same way, and is `reader-away` for a voice with no
+`[reading]` table.
 
 ### The reader
 
@@ -525,6 +532,8 @@ model. What it works out without torch is `synth/reading.py`.
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
   one before; an abbreviation or an initial ends no sentence. With `breaths`, a sentence is breathed in before once 20
   characters (40 of a Latin script) have been said since the last breath. Square brackets in a line are taken out.
+- **A line that is the mark of laughter** (`U+E020`, the whole line) is read as a laugh, `[laughing] 하하하하하`, carrying
+  nothing of its passage on and with no breath.
 - **The sound streams** in blocks of 4 frames (0.19 s) until a line has sent 0.5 s and of 11 (0.51 s) from then on, the
   codec decoding each on the 8 frames before it; the opening silence of a line that carries nothing on is cut and its
   first 0.2 s of audible sound leave together.
