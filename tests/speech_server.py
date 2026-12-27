@@ -2174,7 +2174,7 @@ class HearingTest(ServerCase):
         self.start()
         self.wait_hearer()
         says = self.applio / "hearer-says"
-        query = f"?{urllib.parse.urlencode({'language': 'ko', 'names': 'Bimo,Ahas'})}"
+        query = f"?{urllib.parse.urlencode({'language': 'ko', 'names': 'Tovin,Marl'})}"
 
         def heard(plain: str, named: str, plainly: float = 0.0, namedly: float = 0.0) -> str:
             says.write_text(json.dumps({"plain": plain, "named": named,
@@ -2185,17 +2185,17 @@ class HearingTest(ServerCase):
             return answer[1]["text"]
 
         try:
-            self.assertEqual(heard("Imo can you hear", "Bimo can you hear", -3.0, -8.0), "Bimo can you hear")
+            self.assertEqual(heard("Ovin can you hear", "Tovin can you hear", -3.0, -8.0), "Tovin can you hear")
             self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
-                "<turn>language Korean<asr_text>", "<turn Vocabulary: Bimo, Ahas.>language Korean<asr_text>"])
-            self.assertEqual(heard("So then", "Bimo then", -3.0, -23.0), "So then")
+                "<turn>language Korean<asr_text>", "<turn Vocabulary: Tovin, Marl.>language Korean<asr_text>"])
+            self.assertEqual(heard("So then", "Tovin then", -3.0, -23.0), "So then")
             # A name brought nowhere leaves the other words of that answer unused.
             self.assertEqual(heard("go away", "come back"), "go away")
-            self.assertEqual(heard("Bimo here", "Bimo there"), "Bimo here")
+            self.assertEqual(heard("Tovin here", "Tovin there"), "Tovin here")
             # Names and nothing else are held to less.
-            self.assertEqual(heard("So.", "Bimo, Ahas.", -3.0, -15.0), "So.")
-            self.assertEqual(heard("Imo.", "Bimo.", -3.0, -10.0), "Bimo.")
-            self.assertEqual(self.hear(self.spoken(), "?names=Bimo")[0], 400)
+            self.assertEqual(heard("So.", "Tovin, Marl.", -3.0, -15.0), "So.")
+            self.assertEqual(heard("Ovin.", "Tovin.", -3.0, -10.0), "Tovin.")
+            self.assertEqual(self.hear(self.spoken(), "?names=Tovin")[0], 400)
 
             def prompts(seconds: float, asked: str) -> list[str]:
                 says.write_text(json.dumps({"plain": "on", "named": "on", "likelihood": {}}))
@@ -2206,7 +2206,7 @@ class HearingTest(ServerCase):
             # The answer with the names goes on from no prefix.
             self.assertEqual(prompts(1.5, f"{query}&prefix=go+on+over+there"), [
                 "<turn>language Korean<asr_text>go on over ",
-                "<turn Vocabulary: Bimo, Ahas.>language Korean<asr_text>"])
+                "<turn Vocabulary: Tovin, Marl.>language Korean<asr_text>"])
             # A sound over the longest names are listened for in is heard without them.
             self.assertEqual(prompts(3.5, query), ["<turn>language Korean<asr_text>"])
         finally:
