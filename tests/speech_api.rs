@@ -68,8 +68,12 @@ pub(crate) struct Server {
   pub(crate) takes_no_names: AtomicBool,
   /// Set where the server is one that takes a WAV alone, with no lines said before it.
   pub(crate) takes_no_lines: AtomicBool,
+  /// Set where the server is one that takes no `heard`.
+  pub(crate) takes_no_heard: AtomicBool,
   /// The language a hearing is answered in, where the server names one.
   pub(crate) names_language: Mutex<Option<String>>,
+  /// Whether that language is sure, where the server says.
+  pub(crate) language_sure: Mutex<Option<bool>>,
   /// What a hearing says of a WAV of at least so many bytes, the shortest first; "heard" where none is named.
   pub(crate) says: Mutex<Vec<(usize, &'static str)>>,
 }
@@ -98,6 +102,14 @@ async fn hearing(
       .into_response();
   }
 
+  if server.takes_no_heard.load(Ordering::SeqCst) && query.contains("heard=") {
+    return (
+      StatusCode::BAD_REQUEST,
+      "a hearing's query names its language, its prefix and its names alone",
+    )
+      .into_response();
+  }
+
   if server.takes_no_lines.load(Ordering::SeqCst) && kind == "application/json" {
     return (StatusCode::BAD_REQUEST, "a sound to hear is a WAV").into_response();
   }
@@ -118,6 +130,10 @@ async fn hearing(
 
   if let Some(language) = server.names_language.lock().unwrap().as_deref() {
     heard["language"] = language.into();
+  }
+
+  if let Some(sure) = *server.language_sure.lock().unwrap() {
+    heard["languageSure"] = sure.into();
   }
 
   Json(heard).into_response()

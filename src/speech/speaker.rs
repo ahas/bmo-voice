@@ -93,7 +93,7 @@ pub struct Judged {
 }
 
 /// A voice of a live talk as a tracker numbers it; a number holds for that tracker alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Tracked {
   pub tracker: u64,
   pub number: u32,

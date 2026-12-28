@@ -690,7 +690,7 @@ a written line as it is made. A fourth times the words of a kept sound.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, language?, timings, speaker?}`: what was heard, the sound's length, its language, the stages of the hearing, and who spoke where a talk is named |
+| `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, language?, languageSure?, timings, speaker?}`: what was heard, the sound's length, its language, whether that language can be relied on, the stages of the hearing, and who spoke where a talk is named |
 | `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>&expected=<key,…>&names=<name,…>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
 | `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 | `POST /alignments` | `audio`: a WAV or an OGG/Opus of at most 10 MiB in base64; `text` | 200, `{marks: [{text, start_ms, end_ms}]}`: each word of the text and when it is said |
@@ -705,7 +705,7 @@ a written line as it is made. A fourth times the words of a kept sound.
   400 `bad-request`, and `timings` carries `hearMs`, `service` and `provider`, the form's key.
 - **A hearing that names no service** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
   one (「The speech API」), and lets go of it as the hearing ends or its caller goes. `language` is a two or
-  three letter code, detected where absent; where the speech server names the language it heard, the answer's `language` is its English name. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear, a sound of up to 3 s with no words in it among them (`docs/voice-plan.md`, 「The speech server」). `timings` carries
+  three letter code, detected where absent; where the speech server names the language it heard, the answer's `language` is its English name, and `languageSure` whether that name can be relied on, absent counting as true. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear, a sound of up to 3 s with no words in it among them (`docs/voice-plan.md`, 「The speech server」). `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
 - **A hearing names its speaker only where `talk` is given,** a name its caller chooses for the talk, 1 to 64
@@ -732,7 +732,9 @@ a written line as it is made. A fourth times the words of a kept sound.
   `live-models` and `speaker-model`), `failed`.
 - **The language of a talk** is told by whoever hears it, sound by sound, where the stream names none, so a talk may
   change languages and a sentence may mix them. A `language` given is handed as it is to the speech server or the
-  service with every sound. What a service does with no language is under 「A registered speech service」.
+  service with every sound. With none, the words so far that a sound over 3 s goes on from are sent to the speech server
+  with `heard`, the language they were heard in, and it drops them where it now hears another; a server that refuses
+  `heard` hears the sound again from its start. What a service does with no language is under 「A registered speech service」.
 - **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as every
   language with reading rules says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped, and the
   spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server
@@ -746,8 +748,9 @@ a written line as it is made. A fourth times the words of a kept sound.
   leaves none. Any other text is passed over. A caller may put first the line the speaker was last heard saying in an
   earlier talk; as each message replaces the last, it sends that line again for as long as it should stand. The line
   counts among the 3, and is the first left out. A sound of up to 3 s goes to the speech server after the first 200
-  characters of the last part the talk told and then those lines, 3 in all, the oldest of the message's left out first;
-  the part's words go with no message too (`docs/voice-plan.md`, 「The speech server」). The talk holds both in memory,
+  characters of the last part told of the same voice whose `languageSure` was not false, where the talk has one, and
+  then those lines, 3 in all, the oldest of the message's left out first; the part's words go with no message too
+  (`docs/voice-plan.md`, 「The speech server」). The talk holds both in memory,
   puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is
   removed as the call ends. A server that refuses them hears the sound again without them; a longer sound, and a talk
   heard by a `service`, goes without.
@@ -759,7 +762,7 @@ a written line as it is made. A fourth times the words of a kept sound.
   open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
   last part, once every opened part was told or dropped and nobody speaks.
 - **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","speaksOn",
-  "afterMs","beganMs","quietMs","timings","speaker","pauses"}`, in the order said.
+  "afterMs","beganMs","quietMs","languageSure","timings","speaker","pauses"}`, in the order said.
 - **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
   speech no number is given to included; a later hearing does not take that last word back. Where another number in it
   spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
@@ -778,6 +781,7 @@ a written line as it is made. A fourth times the words of a kept sound.
   `speaksOn` says by itself. `afterMs` is the silence between the part told before and this one, absent from the
   first; `beganMs` is the time since its voice began it and `quietMs` the time since its voice stopped, both counted
   back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
+  `languageSure` is a hearing's, absent where the ear does not say.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
   `behindMs`, the sound received that the talk had not yet taken in at the cut.
 - **A part's `pauses`** are `[{"from","at"}]`, the lulls its speaker went on after, absent where none is told: `from`

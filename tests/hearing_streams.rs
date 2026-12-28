@@ -794,6 +794,27 @@ async fn a_socket_opens_only_for_the_token_and_a_service_the_person_may_use_and_
   assert_eq!(next(&mut socket, "part").await["text"], "model-h no key");
 }
 
+// Speaks until a sound over 3 s is heard and another hearing follows it, and answers how many went before that one.
+async fn past_a_long_sound(socket: &mut Socket, server: &Server) -> usize {
+  for _ in 0..3 {
+    sound(socket, 400, FIRST).await;
+    next(socket, "partial").await;
+  }
+
+  sound(socket, 2_000, FIRST).await;
+
+  while !heard(server).iter().any(|&(samples, _)| samples > 48_000) {
+    next(socket, "partial").await;
+  }
+
+  let short_and_first_long = heard(server).len();
+
+  sound(socket, 400, FIRST).await;
+  until("a hearing follows the long one", async || heard(server).len() > short_and_first_long).await;
+
+  heard(server).iter().position(|&(samples, _)| samples > 48_000).expect("a long sound") + 1
+}
+
 #[tokio::test]
 async fn a_talk_that_names_no_language_carries_on_only_one_heard_in_a_long_sound() {
   let scratch = Scratch::new().await;
@@ -802,76 +823,95 @@ async fn a_talk_that_names_no_language_carries_on_only_one_heard_in_a_long_sound
   *stand.server.names_language.lock().unwrap() = Some("English".to_owned());
 
   let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
-
-  for _ in 0..3 {
-    sound(&mut socket, 400, FIRST).await;
-    next(&mut socket, "partial").await;
-  }
-
-  sound(&mut socket, 2_000, FIRST).await;
-
-  while !heard(&stand.server).iter().any(|&(samples, _)| samples > 48_000) {
-    next(&mut socket, "partial").await;
-  }
-
-  let short_and_first_long = heard(&stand.server).len();
-
-  sound(&mut socket, 400, FIRST).await;
-  until("a hearing follows the long one", async || {
-    heard(&stand.server).len() > short_and_first_long
-  })
-  .await;
-
+  let carried = past_a_long_sound(&mut socket, &stand.server).await;
   let asked = heard(&stand.server);
-  let long = asked.iter().position(|&(samples, _)| samples > 48_000).expect("a long sound");
 
   assert!(
-    asked[..=long]
+    asked[..carried]
       .iter()
-      .all(|(_, query)| !query.contains("language=") && !query.contains("prefix=")),
+      .all(|(_, query)| !query.contains("heard=") && !query.contains("prefix=")),
     "{asked:?}"
   );
   assert!(
-    asked[long + 1..]
+    asked[carried..]
       .iter()
-      .all(|(_, query)| query.contains("language=English") && query.contains("prefix=heard")),
+      .all(|(_, query)| query.contains("heard=English") && query.contains("prefix=heard")),
+    "{asked:?}"
+  );
+  assert!(asked.iter().all(|(_, query)| !query.contains("language=")), "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_speech_server_that_takes_no_heard_still_hears_the_part() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  *stand.server.names_language.lock().unwrap() = Some("English".to_owned());
+  stand.server.takes_no_heard.store(true, Ordering::SeqCst);
+
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  past_a_long_sound(&mut socket, &stand.server).await;
+  sound(&mut socket, 400, NOBODY).await;
+
+  assert_eq!(next(&mut socket, "part").await["text"], "heard");
+
+  let asked = heard(&stand.server);
+  let carried: Vec<usize> = (0..asked.len()).filter(|&at| asked[at].1.contains("heard=")).collect();
+
+  assert!(!carried.is_empty(), "the words are never carried: {asked:?}");
+  assert!(
+    carried.iter().all(|&at| {
+      asked[at + 1..]
+        .iter()
+        .any(|(samples, query)| *samples == asked[at].0 && !query.contains("prefix="))
+    }),
     "{asked:?}"
   );
 }
 
 #[tokio::test]
-async fn the_last_part_told_goes_first_among_the_lines_of_a_short_sound() {
+async fn a_short_sound_goes_after_its_own_voices_last_sure_line_alone() {
   let scratch = Scratch::new().await;
   let stand = stand(&scratch, stub(0.95, true)).await;
   let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+  let told = ["The kettle is on.", "Bring the lantern.", "Close the gate."];
+  let after = |own: &str| json!([own, told[1], told[2]]);
 
-  for (told, after) in [
-    (&["The kettle is on.", "Bring the lantern.", "Close the gate."][..], 0),
-    (&["The kettle is on.", "Bring the lantern.", "Close the gate."][..], 1),
-    (&[][..], 2),
+  // Who speaks, what is heard and whether its language is sure, the lines told, and the lines that go.
+  for (who, says, sure, said, lines) in [
+    (FIRST, "one", Some(true), &told[..], json!(told)),
+    (FIRST, "two", Some(false), &told[..], after("one")),
+    (SECOND, "three", None, &told[..], json!(told)),
+    (FIRST, "four", Some(true), &[][..], json!(["one"])),
+    (SECOND, "five", Some(true), &[][..], json!(["three"])),
   ] {
     let before = heard_after(&stand.server).len();
 
-    said_before(&mut socket, told).await;
-    sound(&mut socket, 400, FIRST).await;
+    *stand.server.says.lock().unwrap() = vec![(0, says)];
+    *stand.server.language_sure.lock().unwrap() = sure;
+    said_before(&mut socket, said).await;
+    sound(&mut socket, 400, who).await;
     sound(&mut socket, 400, NOBODY).await;
-    next(&mut socket, "part").await;
 
-    let lines = match after {
-      0 => json!(told),
-      1 => json!(["heard", "Bring the lantern.", "Close the gate."]),
-      _ => json!(["heard"]),
-    };
+    let part = next(&mut socket, "part").await;
     let asked = heard_after(&stand.server);
 
+    assert_eq!((&part["text"], &part["languageSure"]), (&json!(says), &json!(sure)), "{part}");
     assert!(
       asked[before..].iter().all(|(_, sent)| sent.as_ref() == Some(&lines)),
-      "{after} {asked:?}"
+      "{says} {asked:?}"
     );
   }
 
   assert!(
-    heard(&stand.server).iter().all(|(_, query)| !query.contains("heard")),
+    stand
+      .server
+      .heard
+      .lock()
+      .unwrap()
+      .iter()
+      .all(|(_, query, _)| !query.contains("lantern")),
     "a line stood in a URL"
   );
 }

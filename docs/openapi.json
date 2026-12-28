@@ -4452,6 +4452,13 @@
             ],
             "description": "The language heard, by its English name, where the speech server on a node names one."
           },
+          "languageSure": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether that language can be relied on, where the speech server says; absent counts as true."
+          },
           "timings": {
             "description": "What the hearing took, stage by stage."
           },
@@ -4795,6 +4802,13 @@
                 "format": "uint64",
                 "minimum": 0,
                 "description": "How long before this event its speaker stopped speaking, in milliseconds."
+              },
+              "languageSure": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Whether the language it was heard in can be relied on, where the speech server says; absent counts as true."
               },
               "timings": true,
               "speaker": {

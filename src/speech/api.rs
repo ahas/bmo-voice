@@ -434,12 +434,15 @@ struct Installed {
   voices: Vec<String>,
 }
 
-/// What a sound is heard by beside itself. A `prefix` is taken with a `language` alone.
+/// What a sound is heard by beside itself. A `prefix` is taken with a `language`, or with `heard`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Asked<'a> {
   pub language: Option<&'a str>,
   /// What was already heard of the sound's start, which the words go on from.
   pub prefix: Option<&'a str>,
+  /// The language the prefix was heard in, where `language` names none; the server drops a prefix of another language
+  /// than the one it then hears.
+  pub heard: Option<&'a str>,
   /// Names to listen for.
   pub names: &'a [String],
   /// The lines said just before the sound.
@@ -458,6 +461,7 @@ pub async fn hear(
   let Asked {
     language,
     prefix,
+    heard,
     names,
     lines,
   } = asked;
@@ -467,7 +471,12 @@ pub async fn hear(
   let names = (!names.is_empty()).then(|| names.join(","));
 
   if language.is_some() || prefix.is_some() || names.is_some() {
-    let asked = [("language", language), ("prefix", prefix), ("names", names.as_deref())];
+    let asked = [
+      ("language", language),
+      ("prefix", prefix),
+      ("heard", heard),
+      ("names", names.as_deref()),
+    ];
 
     url
       .query_pairs_mut()

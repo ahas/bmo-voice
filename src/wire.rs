@@ -330,6 +330,9 @@ pub struct Hearing {
   /// The language heard, by its English name, where the speech server on a node names one.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub language: Option<String>,
+  /// Whether that language can be relied on, where the speech server says; absent counts as true.
+  #[serde(default, rename = "languageSure", skip_serializing_if = "Option::is_none")]
+  pub language_sure: Option<bool>,
   /// What the hearing took, stage by stage.
   pub timings: Value,
   /// Who spoke, where the hearing named a talk and the speaker could be told apart; absent otherwise.
@@ -461,6 +464,9 @@ pub enum HearingEvent {
     began_ms: u64,
     /// How long before this event its speaker stopped speaking, in milliseconds.
     quiet_ms: u64,
+    /// Whether the language it was heard in can be relied on, where the speech server says; absent counts as true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language_sure: Option<bool>,
     timings: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     speaker: Option<Speaker>,
