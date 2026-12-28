@@ -192,7 +192,8 @@ account's, everyone's among them, is 404 `not-found`.
   nodes apart, tried until they are up to date.
 - **A sample** is made once by the voice's own speech API from the line of its language (`data/<language>/`), kept
   under `voice/samples/`, outside the voice's folders, and made anew once the voice's files change. A voice not `ready` is 409
-  `voice-not-ready`; a language with no line is 422 `no-sample-sentence`.
+  `voice-not-ready`; a language with no line is 422 `no-sample-sentence`. A 503 of the speech API is 503 `reader-away`,
+  and any other failure or refusal of it is 500 `failed`.
 
 ## Syntheses
 
@@ -645,7 +646,8 @@ API's own, and its failures are this engine's (`code` and `error`).
   it is neither `ko` nor `en`.
 - **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice`,
   `input`, `passage`, `live` and, as above, `language`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
-  `unknown-model`. The speech server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`;
+  `unknown-model`. The speech server's 400 is answered 400 `bad-request`, or 400 `unsayable-input` where that is its own
+  code, and its 404 is answered 404 `not-found`;
   its 503, a voice whose reader is away, is answered 503 `reader-away`, and
   any other failure of it is 500 `failed`, the sentence naming the node and the address.
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
@@ -828,7 +830,9 @@ a written line as it is made. A fourth times the words of a kept sound.
   It takes no `spoken`, so a line that needs one is 422 `spoken-needed`, and a language the voice cannot sound is 422
   `unspoken-language`. Its first sound is waited for on the line clock, 503 `reader-away` past it (「The clocks」).
   Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
-  caller that goes away closes the call of the speech API.
+  refusal of the speech API with the code `unsayable-input` is 400 `bad-request`, its 503 is 503 `reader-away`, and
+  any other failure or refusal of it, its 400 and 404 among them, is 500 `failed`, the sentence carrying what it said.
+  A caller that goes away closes the call of the speech API.
 - **A speech stream of laughter or crying alone** (`docs/voice-plan.md`, 「Written laughter and crying」), of a voice or
   a service, is answered 200 with an empty `audio/pcm`; nothing is asked to say it.
 

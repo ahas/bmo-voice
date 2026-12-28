@@ -410,6 +410,7 @@
           "voice-not-ready",
           "no-sample-sentence",
           "reader-away",
+          "failed",
           "forbidden",
           "access-unchecked"
         ],
@@ -2064,6 +2065,7 @@
           "unauthorized",
           "bad-request",
           "unsupported-format",
+          "unsayable-input",
           "reader-away",
           "unknown-model",
           "not-found",

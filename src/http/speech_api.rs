@@ -275,13 +275,20 @@ pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result
 
 /// A call of the speech server on `node` that came to nothing, the server's refusal of the request keeping its status.
 pub(super) fn refused(node: &str, why: api::Unspoken) -> Refused {
-  refused_by(why.status, format!("on {node}: {}", why.why))
+  let said = format!("on {node}: {}", why.why);
+
+  match why.status {
+    _ if why.unsayable() => Refused::new(StatusCode::BAD_REQUEST, api::UNSAYABLE, said),
+    Some(StatusCode::BAD_REQUEST) => Refused::bad_request(said),
+    Some(StatusCode::NOT_FOUND) => Refused::not_found(said),
+    status => refused_by(status, said),
+  }
 }
 
+/// A failure of a speech API this service asked on its own account: a refusal of what it sent is no fault of the
+/// caller's.
 pub(super) fn refused_by(status: Option<StatusCode>, why: String) -> Refused {
   match status {
-    Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
-    Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
     Some(StatusCode::SERVICE_UNAVAILABLE) => {
       Refused::new(StatusCode::SERVICE_UNAVAILABLE, "reader-away", why)
     }

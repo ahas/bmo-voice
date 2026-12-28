@@ -470,6 +470,7 @@ async fn said_by_a_voice(
     .await
     .map_err(|why| match why {
       Silence::Away(why) => speech_api::refused_by(Some(StatusCode::SERVICE_UNAVAILABLE), why),
+      Silence::Failed(why) if why.unsayable() => Refused::bad_request(why.why),
       Silence::Failed(why) => speech_api::refused_by(why.status, why.why),
     })?;
 

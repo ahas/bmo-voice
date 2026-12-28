@@ -99,12 +99,23 @@ pub fn of(voice: &VoiceRow) -> Result<Speech, String> {
     .map_err(|why| format!("{} does not read: {why}", file.display()))
 }
 
-/// A call of a speech API that came to nothing: the status it refused with, none where no refusal of it stands, and
-/// the sentence saying what happened.
+/// The code a speech server refuses a line it cannot read with.
+pub const UNSAYABLE: &str = "unsayable-input";
+
+/// A call of a speech API that came to nothing: the status and the error code it refused with, none where no refusal
+/// of it stands, and the sentence saying what happened.
 #[derive(Debug)]
 pub struct Unspoken {
   pub status: Option<StatusCode>,
+  pub code: Option<String>,
   pub why: String,
+}
+
+impl Unspoken {
+  /// Whether the refusal is of the line's own words.
+  pub fn unsayable(&self) -> bool {
+    self.status == Some(StatusCode::BAD_REQUEST) && self.code.as_deref() == Some(UNSAYABLE)
+  }
 }
 
 impl std::fmt::Display for Unspoken {
@@ -114,7 +125,11 @@ impl std::fmt::Display for Unspoken {
 }
 
 fn unanswered(why: String) -> Unspoken {
-  Unspoken { status: None, why }
+  Unspoken {
+    status: None,
+    code: None,
+    why,
+  }
 }
 
 /// A line as the speech API is asked it: its words, who says them, the passage it is a sentence of, where its caller
@@ -554,11 +569,20 @@ fn speech_url(address: &str, path: &str) -> String {
   format!("{}{path}", address.trim_end_matches('/'))
 }
 
+// A speech server names its code at `error.code`, this service's own speech API at `code`.
+fn refusal_code(said: &str) -> Option<String> {
+  let said: serde_json::Value = serde_json::from_str(said).ok()?;
+
+  said["error"]["code"].as_str().or_else(|| said["code"].as_str()).map(str::to_owned)
+}
+
 fn refusal(address: &str, status: StatusCode, said: &str) -> Unspoken {
+  let code = refusal_code(said);
   let said: String = said.trim().chars().take(MOST_SAID).collect();
 
   Unspoken {
     status: Some(status),
+    code,
     why: format!("the speech API at {address} answered {status}: {said}"),
   }
 }

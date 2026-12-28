@@ -50,9 +50,9 @@ async fn serve(router: Router) -> SocketAddr {
   at
 }
 
-/// A stand-in speech server: each call's bearer and body. It refuses the voice `nobody` and the model `nothing`, and
-/// never answers the voice `slow`. The voice `pieces` sends the first half of the sound and the rest once the test
-/// lets it; `cut` sends the first half and breaks off.
+/// A stand-in speech server: each call's bearer and body. It refuses the voices `nobody`, `unsayable` and
+/// `unsayable-relayed` and the model `nothing`, and never answers the voice `slow`. The voice `pieces` sends the
+/// first half of the sound and the rest once the test lets it; `cut` sends the first half and breaks off.
 #[derive(Default)]
 pub(crate) struct Server {
   pub(crate) asked: Mutex<Vec<(Option<String>, Value)>>,
@@ -214,16 +214,29 @@ async fn speech(
     std::future::pending::<()>().await;
   }
 
-  if body["response_format"] == "pcm" || body["voice"] == "bare" {
-    return vec![1_u8, 0, 2, 0].into_response();
-  }
-
   if body["voice"] == "nobody" {
     return (StatusCode::NOT_FOUND, "no voice nobody").into_response();
   }
 
   if body["model"] == "nothing" {
     return (StatusCode::BAD_REQUEST, "no model nothing").into_response();
+  }
+
+  if body["voice"] == "unsayable" {
+    let refusal = json!({ "error": { "code": "unsayable-input", "message": "a sign" } });
+
+    return (StatusCode::BAD_REQUEST, Json(refusal)).into_response();
+  }
+
+  // The same refusal as this service's own speech API words it.
+  if body["voice"] == "unsayable-relayed" {
+    let refusal = json!({ "code": "unsayable-input", "error": "a sign" });
+
+    return (StatusCode::BAD_REQUEST, Json(refusal)).into_response();
+  }
+
+  if body["response_format"] == "pcm" || body["voice"] == "bare" {
+    return vec![1_u8, 0, 2, 0].into_response();
   }
 
   sound().into_response()
@@ -528,6 +541,7 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
   for (model, voice, expected, said) in [
     ("model-b", "nobody", (StatusCode::NOT_FOUND, "not-found"), "no voice nobody"),
     ("nothing", "tester", (StatusCode::BAD_REQUEST, "bad-request"), "no model nothing"),
+    ("model-b", "unsayable", (StatusCode::BAD_REQUEST, "unsayable-input"), "a sign"),
   ] {
     let (status, _, bytes) = say(&engine, Some(TOKEN), asked_for(model, voice)).await;
 
@@ -536,7 +550,7 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
   }
 
   until("a line kept its card", async || {
-    stand.given.lock().unwrap().len() == 3
+    stand.given.lock().unwrap().len() == 4
       && std::fs::read_dir(&ledger).expect("the ledger stands").next().is_none()
   })
   .await;
@@ -546,7 +560,7 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
   let asked = stand.asked.lock().unwrap().clone();
   let keys: BTreeSet<&str> = asked.iter().filter_map(|ask| ask["workKey"].as_str()).collect();
 
-  assert_eq!(keys.len(), 3, "each line asks under a key of its own: {asked:?}");
+  assert_eq!(keys.len(), 4, "each line asks under a key of its own: {asked:?}");
   assert!(keys.iter().all(|key| key.starts_with(WORK)), "{keys:?}");
   assert_eq!(
     (&asked[0]["serviceName"], &asked[0]["count"], &asked[0]["ref"]),
@@ -1292,4 +1306,55 @@ async fn a_speech_api_is_told_the_language_of_a_line_that_is_not_in_korean_or_en
     server.asked.lock().unwrap().iter().map(|(_, body)| body["language"].clone()).collect();
 
   assert_eq!(heard, told);
+}
+
+#[tokio::test]
+async fn a_speech_streams_refusal_by_the_speech_api_is_the_callers_fault_only_where_its_words_are_unsayable()
+ {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+  let refused = [
+    (
+      "gone",
+      "model-a",
+      "nobody",
+      (StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+      "no voice nobody",
+    ),
+    (
+      "unmodelled",
+      "nothing",
+      "tester",
+      (StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+      "no model nothing",
+    ),
+    ("direct", "model-a", "unsayable", (StatusCode::BAD_REQUEST, "bad-request"), "a sign"),
+    (
+      "relayed",
+      "model-a",
+      "unsayable-relayed",
+      (StatusCode::BAD_REQUEST, "bad-request"),
+      "a sign",
+    ),
+  ];
+
+  for (name, model, theirs, ..) in refused {
+    let named = format!("model = \"{model}\"\nvoice = \"{theirs}\"\n");
+
+    voice(&served.context, name, &declaration(at, &named)).await;
+  }
+
+  let engine = router(served);
+
+  for (name, _, _, expected, said) in refused {
+    let asked = json!({ "voiceName": name, "text": "One.", "language": "en" }).to_string().into_bytes();
+    let answer = posted(&engine, "/speech-streams", "application/json", asked).await;
+    let status = answer.status();
+    let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.expect("a body");
+
+    assert_eq!((status, code(&body).as_str()), expected, "{name}");
+    assert!(String::from_utf8_lossy(&body).contains(said), "{name}: the server's own words are lost");
+  }
 }

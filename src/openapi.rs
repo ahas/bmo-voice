@@ -385,7 +385,14 @@ pub fn openapi() -> Value {
           "schema": { "type": "string", "contentEncoding": "binary" },
         },
       }),
-      &["unauthorized", "not-found", "voice-not-ready", "no-sample-sentence", "reader-away"],
+      &[
+        "unauthorized",
+        "not-found",
+        "voice-not-ready",
+        "no-sample-sentence",
+        "reader-away",
+        "failed",
+      ],
     ),
   );
   path(
@@ -1032,6 +1039,7 @@ pub fn openapi() -> Value {
         "unauthorized",
         "bad-request",
         "unsupported-format",
+        "unsayable-input",
         "reader-away",
         "unknown-model",
         "not-found",
