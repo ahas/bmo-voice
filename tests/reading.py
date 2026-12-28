@@ -1,7 +1,8 @@
 """What the reader works out without torch (`synth/reading.py`): a line is cut into bundles of whole sentences of 600
 characters at most, its brackets taken out; a breath goes before a sentence once enough has been said since the last;
 only the earliest line of an answer takes a turn, a line with no sound first and then the one with the least sound ahead,
-and a live talk's playing line stays ahead of its playing while its other lines and everything else are still made;
+and a live talk's playing line stays ahead of its playing while its other lines and everything else are still made,
+an answer's later sentence among them waiting for the one before it alone;
 the end of a reading is carried on from at a pause near where its words are counted to start; the last four answers are
 carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
 its blocks small until 0.5 s of it has gone out. What `synth/stray.py` judges of the sound, on made tones and noise: a
@@ -12,6 +13,7 @@ Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/readin
 """
 
 import json
+import subprocess
 import sys
 import unittest
 from dataclasses import dataclass
@@ -103,6 +105,7 @@ class Asked:
     seconds: float
     talk: str | None = "talk"
     ahead_of: tuple[str, ...] = ()
+    passage: str | None = None
 
 
 def six() -> list:
@@ -120,7 +123,7 @@ def made(lines: list, speed: float, at_once: int = 1) -> dict:
         while waiting and waiting[0].at <= now:
             line = waiting.pop(0)
             live = None if line.talk is None else {"talk": line.talk, "line": line.name, "ahead_of": list(line.ahead_of)}
-            turns.add(line.name, line.at, live=live)
+            turns.add(line.name, line.at, line.passage, live)
 
         name = turns.next(now)
 
@@ -271,6 +274,14 @@ class TurnTest(unittest.TestCase):
                 self.assertEqual(dry(events, [str(number) for number in range(6)]), 0)
                 self.assertEqual([events[one.name][-1][1] for one in beside], [200, 20])
 
+    def test_an_answers_later_sentence_beside_a_narration_waits_for_the_one_before_it_alone(self) -> None:
+        answer = [Asked(name, at, 10, passage="answer") for name, at in (("first", 5.0), ("second", 6.0))]
+        events = made([Asked("narration", 0.0, 200, talk=None), *answer], 1.4)
+
+        self.assertEqual(dry(events, ["first"]), 0)
+        self.assertLess(events["second"][0][0] - answer[1].at, 20)
+        self.assertEqual(events["narration"][-1][1], 200)
+
     def test_a_playing_line_whose_block_sends_nothing_is_made_again_before_one_not_playing(self) -> None:
         turns = Turns()
         turns.add("playing", 0.0, live={"talk": "talk", "line": "playing", "ahead_of": []})
@@ -351,6 +362,16 @@ class CarryTest(unittest.TestCase):
 
 def pair(layer: str, a: list, b: list) -> dict:
     return {f"{layer}.lora_A": a, f"{layer}.lora_B": b}
+
+
+class ReaderTest(unittest.TestCase):
+    def test_the_reader_stands_up_from_its_command_line(self) -> None:
+        script = Path(__file__).resolve().parent.parent / "synth" / "voice-reader.py"
+        words = ["--fish", "fish", "--base", "base", "--compiled", "compiled", "--lines-at-once", "1"]
+        # Its commands end at once, and it ends with them, before anything of the card is touched.
+        ran = subprocess.run([sys.executable, str(script), *words], stdin=subprocess.DEVNULL, capture_output=True)
+
+        self.assertEqual(ran.returncode, 0, ran.stderr.decode())
 
 
 class AdapterTest(unittest.TestCase):

@@ -15,6 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::OwnedMutexGuard;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::speech_api::{self, TIMING};
@@ -395,16 +396,18 @@ pub(super) async fn speech_streams(
   within_passage(asked.passage.as_deref())?;
 
   let said = match asked.service {
-    Some(id) => said_by_a_service(&served, callers::owner(&headers)?, id, &asked).await?,
+    Some(id) => said_by_a_service(&served, callers::owner(&headers)?, id, &asked)
+      .await?
+      .map(|(said, clocks)| (said, clocks, None)),
     None => said_by_a_voice(&served.context, &asked)
       .await?
-      .map(|said| (said, served.context.clocks.clone())),
+      .map(|(said, turn)| (said, served.context.clocks.clone(), turn)),
   };
-  let Some((answering, clocks)) = said else {
+  let Some((answering, clocks, turn)) = said else {
     return Ok(([(header::CONTENT_TYPE, "audio/pcm")], Body::empty()).into_response());
   };
   let timing = answering.timing.as_deref().and_then(|said| HeaderValue::from_str(said).ok());
-  let mut answer = Response::new(Body::from_stream(handed_on(clocks, answering)));
+  let mut answer = Response::new(Body::from_stream(handed_on(clocks, answering, turn)));
 
   answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/pcm"));
 
@@ -421,11 +424,18 @@ async fn named_voice(context: &Context, name: &str) -> Result<voices::VoiceRow, 
     .ok_or_else(|| Refused::not_found(format!("there is no voice {name}")))
 }
 
-// The line as the speech API of the voice named says it; none where nothing of it is said.
+// The line as the speech API of the voice named says it, and its passage's turn, held while its sound is handed on;
+// none where nothing of it is said. The wait for a first sound starts once the passage's earlier lines have ended.
 async fn said_by_a_voice(
   context: &Context,
   asked: &NewSpeechStream,
-) -> Result<Option<api::Answering>, Refused> {
+) -> Result<Option<(api::Answering, Option<OwnedMutexGuard<()>>)>, Refused> {
+  // Taken before anything else is awaited, so lines keep the order they came in.
+  let (turn, live) = match &asked.passage {
+    Some(passage) => Some(context.passages.turn(passage).await),
+    None => None,
+  }
+  .unzip();
   let Some(name) = &asked.voice_name else {
     return Err(Refused::bad_request("a speech stream names its voice or a service"));
   };
@@ -450,7 +460,7 @@ async fn said_by_a_voice(
     input: &words,
     passage: asked.passage.as_deref(),
     language: language.unruled_code(),
-    live: None,
+    live: live.as_ref(),
   };
   let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, SoundFormat::Pcm);
 
@@ -463,7 +473,7 @@ async fn said_by_a_voice(
       Silence::Failed(why) => speech_api::refused_by(why.status, why.why),
     })?;
 
-  Ok(Some(answering))
+  Ok(Some((answering, turn)))
 }
 
 // The line as the registered service says it, and the clocks its sound goes on by. A voice named beside it only says
@@ -535,18 +545,19 @@ async fn converted(context: &Context, language: Language, script: &str) -> Resul
 fn handed_on(
   clocks: Clocks,
   mut answering: api::Answering,
+  turn: Option<OwnedMutexGuard<()>>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> {
   let first = Bytes::from(std::mem::take(&mut answering.first));
 
-  futures_util::stream::unfold(Some((Some(first), answering, clocks)), |state| async move {
-    let (first, mut answering, clocks) = state?;
+  futures_util::stream::unfold(Some((Some(first), answering, clocks, turn)), |state| async move {
+    let (first, mut answering, clocks, turn) = state?;
 
     if let Some(first) = first {
-      return Some((Ok(first), Some((None, answering, clocks))));
+      return Some((Ok(first), Some((None, answering, clocks, turn))));
     }
 
     match answering.next(&clocks).await {
-      Ok(Some(bytes)) => Some((Ok(bytes), Some((None, answering, clocks)))),
+      Ok(Some(bytes)) => Some((Ok(bytes), Some((None, answering, clocks, turn)))),
       Ok(None) => None,
       Err(why) => {
         eprintln!("voice: a speech stream was cut after its first sound: {why}");

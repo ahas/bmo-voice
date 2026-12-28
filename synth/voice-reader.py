@@ -17,7 +17,7 @@ line: `{did: "ready"}`, `{did: "parked"}`, `{did: "block", id, bytes}` followed 
 samples at 44.1 kHz, `{did: "end", id}` and `{did: "failed", id, why}`, the id null where the load failed. A closed
 standard input ends the process.
 
-usage: <fish-speech>/.venv/bin/python voice-reader.py --fish <dir> --base <dir> --compiled <dir>
+usage: <fish-speech>/.venv/bin/python voice-reader.py --fish <dir> --base <dir> --compiled <dir> --lines-at-once <n>
 """
 
 import argparse
@@ -979,7 +979,7 @@ def main() -> None:
     out = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
 
-    Reader(Mouth(Path(args.base).resolve()), out).run()
+    Reader(Mouth(Path(args.base).resolve()), out, args.lines_at_once).run()
 
 
 if __name__ == "__main__":

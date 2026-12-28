@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -36,6 +37,8 @@ enum Answers {
   Refusal,
   Nothing,
   NoReader,
+  /// Half the sound at once, and the rest once the test lets it.
+  Halves,
 }
 
 /// A stand-in speech API: what it was asked, and whether the one call it never answers was let go.
@@ -43,6 +46,7 @@ struct Api {
   answers: Answers,
   asked: Mutex<Vec<(Option<String>, Value)>>,
   let_go: AtomicBool,
+  release: tokio::sync::Notify,
 }
 
 struct LetGo(Arc<Api>);
@@ -88,6 +92,27 @@ async fn speech(State(api): State<Arc<Api>>, headers: HeaderMap, Json(body): Jso
       std::future::pending().await
     }
     Answers::NoReader => (StatusCode::SERVICE_UNAVAILABLE, "node-a is busy").into_response(),
+    Answers::Halves => {
+      let pieces = futures_util::stream::unfold(0, move |step| {
+        let api = Arc::clone(&api);
+        let whole = sound();
+        let half = whole.len() / 2;
+
+        async move {
+          match step {
+            0 => Some((Ok::<_, std::io::Error>(whole[..half].to_vec()), 1)),
+            1 => {
+              api.release.notified().await;
+
+              Some((Ok(whole[half..].to_vec()), 2))
+            }
+            _ => None,
+          }
+        }
+      });
+
+      Body::from_stream(pieces).into_response()
+    }
   }
 }
 
@@ -96,6 +121,7 @@ async fn speech_api(answers: Answers) -> (Arc<Api>, SocketAddr) {
     answers,
     asked: Default::default(),
     let_go: Default::default(),
+    release: Default::default(),
   });
   let router = Router::new().route("/v1/audio/speech", post(speech)).with_state(Arc::clone(&api));
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -324,6 +350,63 @@ async fn a_room_and_a_talk_wait_only_so_long_for_a_first_sound_and_a_synthesis_l
   }
 
   assert!(api.let_go.load(Ordering::SeqCst), "the line's call stayed open");
+}
+
+#[tokio::test]
+async fn a_passages_next_line_waits_its_turn_without_its_first_sounds_clock_running() {
+  let scratch = Scratch::new().await;
+  let (api, at) = speech_api(Answers::Halves).await;
+  let hand = HandClock::new();
+  let clocks = Clocks {
+    line_wait: Clocks::default().line_wait,
+    ..long_on(&hand)
+  };
+  let (_, engine) = engine(&scratch, at, NAMED, clocks).await;
+  let said = |text: &str| {
+    let body = json!({ "voiceName": "voice-api", "text": text, "language": "ko", "passage": "answer" });
+    let request = Request::builder()
+      .method("POST")
+      .uri("/speech-streams")
+      .header("authorization", format!("Bearer {TOKEN}"))
+      .header("content-type", "application/json")
+      .body(Body::from(body.to_string()))
+      .expect("a request");
+
+    engine.clone().oneshot(request)
+  };
+
+  let first = said("A first line.").await.expect("an answer");
+  assert_eq!(first.status(), StatusCode::OK);
+
+  let mut second = Box::pin(said("A second line."));
+
+  assert!(futures_util::poll!(&mut second).is_pending());
+  hand.advance(Clocks::default().line_wait * 2);
+  assert!(futures_util::poll!(&mut second).is_pending());
+  assert_eq!(api.asked.lock().unwrap().len(), 1);
+
+  api.release.notify_one();
+  axum::body::to_bytes(first.into_body(), 1 << 20).await.expect("the first line's sound");
+
+  let second = second.await.expect("an answer");
+
+  assert_eq!(second.status(), StatusCode::OK);
+
+  // A caller that goes gives the passage's turn up too.
+  let mut third = Box::pin(said("A third line."));
+
+  assert!(futures_util::poll!(&mut third).is_pending());
+  drop(second);
+  assert_eq!(third.await.expect("an answer").status(), StatusCode::OK);
+
+  let asked = api.asked.lock().unwrap();
+  let live: Vec<&Value> = asked.iter().map(|(_, body)| &body["live"]).collect();
+
+  assert!(
+    live.iter().all(|live| live["talk"] == "answer" && live["ahead_of"] == json!([])),
+    "{live:?}"
+  );
+  assert!(live[0]["line"] != live[1]["line"] && live[1]["line"] != live[2]["line"], "{live:?}");
 }
 
 #[tokio::test]

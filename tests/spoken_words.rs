@@ -96,6 +96,7 @@ async fn served(scratch: &Scratch, names: Retries) -> Served {
     cards: Default::default(),
     away: Default::default(),
     sounds: Default::default(),
+    passages: Default::default(),
     turns: Default::default(),
     ears: Default::default(),
     trackers: Default::default(),

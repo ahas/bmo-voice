@@ -634,7 +634,10 @@ API's own, and its failures are this engine's (`code` and `error`).
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
 - **A `passage`,** 1 to 64 characters, names the answer a line is a sentence of: a voice that reads carries the lines
-  of one passage on from each other, in the order they come. A speech stream hands it to its voice's speech API.
+  of one passage on from each other, in the order they come. A speech stream hands it to its voice's speech API, one
+  line of a passage at a time in the order they came: a later line is asked once the sound of the one before has been
+  handed on to its end or its caller has gone, and its wait for a first sound starts then. Each goes with a `live` whose
+  `talk` is the passage, so the speech server makes it as a line that is heard now.
 - **A `live`,** `{talk, line, ahead_of}`, marks a line of a live talk: the talk's name, the line's name and the
   names of the lines it is played before, each name 1 to 64 characters and the list possibly empty. The speech
   server orders its making by it (`docs/voice-plan.md`).

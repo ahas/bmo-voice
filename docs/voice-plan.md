@@ -572,7 +572,8 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
   characters: the talk plays its lines in the order their names first came, a new one going before those named in
   `ahead_of`, and the earliest line in hand has the talk's turn. A turn line with no sound goes first, then any line that
   has waited 10 s for its first sound, then a turn line less than 3 s ahead of its playing, unless the other lines have
-  had nothing for 5 s.
+  had nothing for 5 s. A speech stream that names a passage is such a line, the passage its talk (`docs/boundary-api.md`,
+  「The speech API」).
 - **Lines are made one at a time unless the settings say more.** `[speech_server].lines_at_once`, 1 where none is named
   and refused below 1, reaches each engine as `--lines-at-once`: the number of lines it carries on past their first
   sound, which every line gets as above. The talks' turn lines are carried on whatever their number, then the others in

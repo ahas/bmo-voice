@@ -15,6 +15,7 @@ pub mod languages;
 pub mod live_models;
 pub mod node;
 pub mod parts;
+pub mod passages;
 pub mod pauses;
 pub mod runtime;
 pub mod services;
