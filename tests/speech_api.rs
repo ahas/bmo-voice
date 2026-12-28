@@ -1491,7 +1491,13 @@ async fn a_room_and_a_talk_are_not_given_up_while_the_reader_gets_ready() {
 
   hand.advance(Duration::from_secs(5));
   until("the node was not asked again", async || server.card_asks.load(Ordering::SeqCst) > asks).await;
-  hand.advance(line_wait);
+  // An ask answered before the change may still start the clock once more, so it is run out until the line ends.
+  until("the line was never given up", async || {
+    hand.advance(line_wait);
+
+    call(&engine, "GET", &format!("/syntheses/{briefing}"), None).await.1["state"] == "failed"
+  })
+  .await;
 
   let over = ended(&engine, briefing).await;
 
