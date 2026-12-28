@@ -68,9 +68,17 @@ async fn said(engine: &Engine, person: Option<&str>, body: Value) -> (StatusCode
   }
 }
 
-// The speech server stood in for: each unit marked at its place in the list.
+// The speech server stood in for: each unit marked at its place in the list. A first unit `unreadable` is refused as a
+// sound it cannot read, and `absent` as by a server with no such route.
 async fn marking(Json(asked): Json<Value>) -> Response {
   let units = asked["units"].as_array().expect("units");
+
+  match units[0].as_str() {
+    Some("unreadable") => return StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+    Some("absent") => return StatusCode::NOT_FOUND.into_response(),
+    _ => {}
+  }
+
   let marks: Vec<Value> = units
     .iter()
     .enumerate()
@@ -89,8 +97,8 @@ async fn the_words_of_a_sound_are_timed_in_the_order_written_with_and_without_sp
   tokio::spawn(async move { axum::serve(listener, server).await });
   let (served, _) = served_on_nodes(&scratch, address, None, &["node-a"]).await;
   let routes = bmo_voice::http::router(served);
-  let asked = async |bearer: &str, text: &str| {
-    let body = json!({ "audio": STANDARD.encode(sound(1.0, 16_000).0), "text": text });
+  let sent = async |bearer: &str, audio: String, text: &str| {
+    let body = json!({ "audio": audio, "text": text });
     let request = Request::post("/alignments")
       .header("authorization", format!("Bearer {bearer}"))
       .header("content-type", "application/json")
@@ -102,6 +110,8 @@ async fn the_words_of_a_sound_are_timed_in_the_order_written_with_and_without_sp
 
     (status, serde_json::from_slice::<Value>(&body).expect("it reads"))
   };
+  let asked =
+    async |bearer: &str, text: &str| sent(bearer, STANDARD.encode(sound(1.0, 16_000).0), text).await;
   let lines: Value = serde_json::from_str(include_str!("other_languages.json")).expect("the lines");
   let unspaced = lines["lines"][0]["spoken"].as_str().expect("a line");
 
@@ -128,6 +138,28 @@ async fn the_words_of_a_sound_are_timed_in_the_order_written_with_and_without_sp
   }
 
   assert_eq!(asked(TOKEN, "...").await, (StatusCode::OK, json!({ "marks": [] })));
+
+  // Only a sound that will never give times is refused for good; past the body's bound as past the sound's.
+  let past_the_sound = STANDARD.encode(vec![0; 10 * 1024 * 1024 + 1]);
+  let past_the_body = "A".repeat(15 * 1024 * 1024);
+  let refused = [
+    (asked(TOKEN, "unreadable").await, StatusCode::UNPROCESSABLE_ENTITY, "unreadable-sound"),
+    (asked(TOKEN, "absent").await, StatusCode::SERVICE_UNAVAILABLE, "aligner-away"),
+    (
+      sent(TOKEN, past_the_sound, "one").await,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "unreadable-sound",
+    ),
+    (
+      sent(TOKEN, past_the_body, "one").await,
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "unreadable-sound",
+    ),
+  ];
+
+  for ((status, answer), expected, code) in refused {
+    assert_eq!((status, &answer["code"]), (expected, &json!(code)), "{answer}");
+  }
 }
 
 #[tokio::test]

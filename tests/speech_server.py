@@ -290,7 +290,7 @@ import contextlib
 
 import numpy
 
-float32, float16 = "float32", "float16"
+float32, float16, bfloat16 = "float32", "float16", "bfloat16"
 inference_mode = contextlib.nullcontext
 full_like, stack = numpy.full_like, numpy.stack
 

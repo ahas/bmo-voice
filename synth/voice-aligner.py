@@ -29,7 +29,7 @@ class Model:
                                    cache_dir=os.environ["ALIGNER_CACHE_DIR"], local_files_only=True)
         self.torch = torch
         self.processor = AutoProcessor.from_pretrained(folder)
-        self.model = AutoModelForTokenClassification.from_pretrained(folder, dtype=torch.float32)
+        self.model = AutoModelForTokenClassification.from_pretrained(folder, dtype=torch.bfloat16)
 
     def times(self, sound, units: list[str]) -> list[list[float]]:
         # The turn is built here rather than by `prepare_forced_aligner_inputs`, which splits the words itself and takes

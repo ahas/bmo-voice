@@ -311,6 +311,13 @@ pub(super) async fn alignments(
   State(served): State<Served>,
   read: Result<Json<NewAlignment>, JsonRejection>,
 ) -> Result<Json<Alignment>, Refused> {
+  // A body past the route's bound carries a sound past its own.
+  if let Err(why) = &read
+    && why.status() == StatusCode::PAYLOAD_TOO_LARGE
+  {
+    return Err(unreadable(format!("a sound to align is at most {MOST_SOUND} bytes")));
+  }
+
   let asked = body_of(read)?;
   let sound = BASE64
     .decode(&asked.audio)

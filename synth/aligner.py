@@ -20,7 +20,7 @@ PAUSE_FRAMES = 5
 LONGEST_S = 300
 # How long the model stays loaded with nothing asked of it, and how long it may take to answer, its load included.
 IDLE_S = 600.0
-ANSWER_S = 300.0
+ANSWER_S = 540.0
 
 
 class Away(Exception):
