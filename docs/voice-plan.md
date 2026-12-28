@@ -409,10 +409,14 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
 - **Words are timed by Qwen3-ForcedAligner on the processor** (`synth/aligner.py`, its model in the child
-  `synth/voice-aligner.py` at the lowest priority), loaded at the first alignment and ended when left alone, so no
-  hearing or line waits on it. Where the model is unsure of a word, the time is shared over the sounding stretches
-  between the sure ones by count of characters, so a pause holds no word; where it is unsure of the line, or the
-  sound is over 5 minutes, every word is shared so. The two thresholds stand in `synth/speech.toml`.
+  `synth/voice-aligner.py` at the lowest priority), so no hearing or line waits on it. The child stands from the
+  server's start with its libraries loaded (about 0.9 GB); the model is loaded at the first alignment, and a child
+  left alone for 10 minutes is ended and replaced, which gives the model's memory back. The model computes in bfloat16
+  where the processor has its instructions and in float32 elsewhere; in float32 a loaded child holds about 4.5 to 5
+  GB, and up to 9 GB for a sound near 5 minutes. Where memory runs out, the child is the first ended and the server
+  stands on, the request answered `aligner-away`. Where the model is unsure of a word, the time is shared over the
+  sounding stretches between the sure ones by count of characters, so a pause holds no word; where it is unsure of the
+  line, or the sound is over 5 minutes, every word is shared so. The two thresholds stand in `synth/speech.toml`.
 - **Without a `language` the model names the one it hears** at the start of its answer, one for every answer weighed
   of that sound, so words are written in the language spoken. A sound of up to 1.5 s takes the one named after the
   lines and names, and its own where none are given or they are named no language; a longer sound tells its own. A

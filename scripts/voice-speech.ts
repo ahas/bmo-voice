@@ -231,6 +231,8 @@ function unitText(): string {
     "Environment=TQDM_DISABLE=1",
     "Restart=always",
     "RestartSec=5",
+    // The aligner's process is the first ended where memory runs out, and its end leaves the server standing.
+    "OOMPolicy=continue",
     "",
     "[Install]",
     "WantedBy=default.target",

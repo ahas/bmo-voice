@@ -1,6 +1,6 @@
-"""The speech server's side of the aligner: its process (`voice-aligner.py`) started at the first request and ended once
-it has been left alone, and the times of a sound's words worked out from what the model says of them and from where the
-sound is heard (docs/voice-plan.md, 「The speech server」). Nothing here touches the card."""
+"""The speech server's side of the aligner: its process (`voice-aligner.py`), stood with its libraries loaded and replaced
+once its model has been left alone, and the times of a sound's words worked out from what the model says of them and
+from where the sound is heard (docs/voice-plan.md, 「The speech server」). Nothing here touches the card."""
 
 import json
 import subprocess
@@ -96,6 +96,11 @@ class Aligner:
         # How many requests the process has taken, so a timer armed before the latest one ends nothing.
         self.asked = 0
 
+    def stand(self) -> None:
+        """Start the process where none runs, so a request finds its libraries loaded."""
+        with self.lock:
+            self._start()
+
     def marks(self, sound, units: list[str]) -> list[dict]:
         """The units' times in the sound, mono float32 at `RATE`."""
         if len(sound) > LONGEST_S * RATE:
@@ -121,9 +126,7 @@ class Aligner:
 
     def _answer(self, sound, units: list[str]) -> np.ndarray:
         try:
-            if self.process is None or self.process.poll() is not None:
-                self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-
+            self._start()
             overdue = threading.Timer(ANSWER_S, self.process.kill)
             overdue.start()
 
@@ -146,6 +149,11 @@ class Aligner:
         with self.lock:
             if asked == self.asked:
                 self._end()
+                self._start()
+
+    def _start(self) -> None:
+        if self.process is None or self.process.poll() is not None:
+            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def _end(self) -> None:
         if self.process is None:

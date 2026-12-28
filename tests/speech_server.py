@@ -53,6 +53,7 @@ HERE = Path(__file__).resolve().parent
 SERVER = HERE.parent / "synth" / "voice-speech.py"
 sys.path.insert(0, str(HERE.parent / "synth"))
 
+import aligner  # noqa: E402
 import card_turn  # noqa: E402
 import effect  # noqa: E402
 import intonation  # noqa: E402
@@ -287,6 +288,7 @@ class InferenceSession:
 
 TORCH = """
 import contextlib
+import os
 
 import numpy
 
@@ -297,6 +299,12 @@ full_like, stack = numpy.full_like, numpy.stack
 
 def set_num_threads(count):
     pass
+
+
+class cpu:
+    @staticmethod
+    def get_capabilities():
+        return {"avx512_bf16": True} if os.path.exists("cpu-bf16") else {"avx512_bf16": False}
 
 
 class cuda:
@@ -416,7 +424,7 @@ class AutoModelForTokenClassification:
         if os.path.exists("aligner-gone"):
             raise OSError("no such model")
 
-        said(aligner_loaded=folder)
+        said(aligner_loaded=folder, dtype=dtype)
 
         return cls(dtype)
 
@@ -2568,6 +2576,18 @@ def sounded(*parts: tuple[float, float], format: str = "WAV", subtype: str = "PC
     return file.getvalue()
 
 
+# An aligner's process that places every word at the sound's start.
+ANSWERING = """
+import json
+import sys
+
+while head := sys.stdin.buffer.readline():
+    asked = json.loads(head)
+    sys.stdin.buffer.read(4 * asked["samples"])
+    sys.stdout.write(json.dumps({"times": [[0, 0, 0, 0]] * len(asked["units"])}) + "\\n")
+    sys.stdout.flush()
+"""
+
 # Two stretches of sound with a second of silence between them.
 PAUSED = ((1.0, 0.2), (1.0, 0.0), (1.0, 0.2))
 
@@ -2629,6 +2649,38 @@ class AlignmentTest(ServerCase):
             self.assertAlmostEqual(self.marks(sound, ["one"])[0][1], 1000, delta=60)
 
         self.assertEqual(len(self.logged("aligner_loaded")), 1)
+
+    def test_the_model_is_loaded_in_the_format_the_processor_computes_itself(self) -> None:
+        for own in (False, True):
+            if own:
+                (self.applio / "cpu-bf16").touch()
+
+            self.start()
+            self.marks(sounded((1.0, 0.2)), ["one"])
+
+        self.assertEqual([one["dtype"] for one in self.asked() if "aligner_loaded" in one], ["float32", "bfloat16"])
+
+    def test_a_process_left_alone_is_replaced_by_one_that_answers(self) -> None:
+        answering = self.write("answering.py", ANSWERING)
+        asked = aligner.Aligner([sys.executable, str(answering)], 0.4, 0.35, self.fail)
+        self.addCleanup(setattr, aligner, "IDLE_S", aligner.IDLE_S)
+        aligner.IDLE_S = 0.05
+        sound = np.zeros(aligner.RATE, dtype=np.float32)
+        asked.stand()
+        first = asked.process.pid
+
+        try:
+            asked.marks(sound, ["one"])
+            self.assertTrue(until(lambda: asked.process is not None and asked.process.pid != first), "not replaced")
+            second = asked.process.pid
+            aligner.IDLE_S = 600.0
+            self.assertEqual(len(asked.marks(sound, ["one"])), 1)
+            self.assertEqual(asked.process.pid, second)
+        finally:
+            with asked.lock:
+                asked.asked += 1
+                asked.idle.cancel()
+                asked._end()
 
     def test_what_cannot_be_aligned_is_refused(self) -> None:
         self.start()

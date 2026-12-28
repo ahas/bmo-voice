@@ -1979,6 +1979,7 @@ def serve(args: argparse.Namespace) -> int:
 
     service = Service(args, token)
     service.load()
+    service.aligner.stand()
     server = ThreadingHTTPServer((args.listen, args.port), handler(service))
     server.daemon_threads = True
     host, port = server.server_address[:2]
