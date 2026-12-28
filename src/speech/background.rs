@@ -12,13 +12,20 @@ const FRAME_MS: u64 = 10;
 // How many frames each voice spoke in.
 type Counts = BTreeMap<u32, u64>;
 
+// How long a voice spoke within reach before an utterance, and how much of that along with its speaker.
+#[derive(Clone, Copy, Debug, Default)]
+struct Before {
+  spoke: u64,
+  along: u64,
+}
+
 // An utterance still going: where it began, the frame after its speaker's latest, and how long the others spoke
 // before it, within it, and since its speaker last did.
 #[derive(Debug)]
 struct Utterance {
   from: u64,
   to: u64,
-  before: Counts,
+  before: BTreeMap<u32, Before>,
   within: Counts,
   since: Counts,
 }
@@ -41,9 +48,8 @@ struct Pair {
 pub struct Tally {
   policy: BackgroundPolicy,
   heard: u64,
-  /// The voices of the frames within reach before the next one, and how many each spoke in.
+  /// The voices of the frames within reach before the next one.
   near: VecDeque<Vec<u32>>,
-  counts: Counts,
   open: BTreeMap<u32, Utterance>,
   /// By the voice that spoke the utterances and the voice that spoke over them.
   pairs: BTreeMap<(u32, u32), Pair>,
@@ -56,7 +62,6 @@ impl Tally {
       policy,
       heard: 0,
       near: VecDeque::new(),
-      counts: Counts::new(),
       open: BTreeMap::new(),
       pairs: BTreeMap::new(),
       restored: BTreeSet::new(),
@@ -107,7 +112,7 @@ impl Tally {
       self.open.entry(speaker).or_insert_with(|| Utterance {
         from: at,
         to: at,
-        before: self.counts.clone(),
+        before: before(&self.near, speaker),
         within: Counts::new(),
         since: Counts::new(),
       });
@@ -127,31 +132,17 @@ impl Tally {
       }
     }
 
-    self.reach(voices);
-    self.heard += 1;
-  }
-
-  // Keeps the frames within reach of an utterance that begins at the next one.
-  fn reach(&mut self, voices: &[u32]) {
-    for &voice in voices {
-      *self.counts.entry(voice).or_default() += 1;
-    }
-
     self.near.push_back(voices.to_vec());
 
     while self.near.len() as u64 > frames(self.policy.near_ms) {
-      for voice in self.near.pop_front().into_iter().flatten() {
-        if let Some(count) = self.counts.get_mut(&voice) {
-          *count -= 1;
-        }
-      }
-
-      self.counts.retain(|_, count| *count > 0);
+      self.near.pop_front();
     }
+
+    self.heard += 1;
   }
 
-  // Holds an ended utterance against every voice heard within reach of it. One that spoke nearly only inside it says
-  // nothing: it may be the speaker under a second number.
+  // Holds an ended utterance against every voice heard within reach of it. One that has spoken nearly only along with
+  // the speaker says nothing: it may be the speaker under a second number.
   fn count(&mut self, speaker: u32, utterance: Utterance) {
     let policy = self.policy;
     let span = utterance.to - utterance.from;
@@ -166,7 +157,7 @@ impl Tally {
       let within = utterance.within.get(&over).copied().unwrap_or_default();
       let before = utterance.before.get(&over).copied().unwrap_or_default();
 
-      if within * 100 >= policy.same_voice_percent * (before + within) {
+      if (before.along + within) * 100 >= policy.same_voice_percent * (before.spoke + within) {
         continue;
       }
 
@@ -191,6 +182,24 @@ impl Tally {
       }
     }
   }
+}
+
+// What every other voice said in the frames `near`, as it stands to `speaker`.
+fn before(near: &VecDeque<Vec<u32>>, speaker: u32) -> BTreeMap<u32, Before> {
+  let mut before: BTreeMap<u32, Before> = BTreeMap::new();
+
+  for voices in near {
+    let along = voices.contains(&speaker);
+
+    for &over in voices.iter().filter(|&&over| over != speaker) {
+      let one = before.entry(over).or_default();
+
+      one.spoke += 1;
+      one.along += u64::from(along);
+    }
+  }
+
+  before
 }
 
 // The whole frames of `ms`.

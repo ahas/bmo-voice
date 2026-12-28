@@ -114,7 +114,7 @@ sounds_most = 3
 # How a voice from a game's or a video's loudspeaker is told from a person's (docs/boundary-api.md, 「The policy」):
 # people mostly stop while another speaks, a device goes on. A voice's utterances, breaks up to `join_ms` joined, of
 # `utterance_ms` or longer, are counted against each voice heard from `near_ms` before them to their end, unless
-# `same_voice_percent` of what that voice said then lies inside the utterance. A voice that spoke over
+# `same_voice_percent` of what that voice said then was said along with the utterance's speaker. A voice that spoke over
 # `covered_percent` of `covered_least` of a known person's `latest` utterances, or `mostly_percent` of
 # `mostly_least`, is a device's, until a full count holds at most `released_most` it spoke over.
 [background]

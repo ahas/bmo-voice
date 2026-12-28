@@ -113,7 +113,8 @@ pub struct BackgroundPolicy {
   pub mostly_least: usize,
   /// At most this many of a full count spoken over make it a person's again.
   pub released_most: usize,
-  /// The share of a voice's own speech, in percent, inside an utterance from which that utterance says nothing of it.
+  /// The share of a voice's speech around and within an utterance, in percent, spoken along with the utterance's
+  /// speaker from which that utterance says nothing of it.
   pub same_voice_percent: u64,
 }
 

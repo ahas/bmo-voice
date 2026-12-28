@@ -72,6 +72,17 @@ fn a_voice_that_takes_turns_or_talks_over_once_is_not_background() {
 }
 
 #[test]
+fn a_speaker_heard_under_a_second_number_every_time_is_not_background() {
+  let mut tally = Tally::new(POLICY.background);
+  let mut said = turns(PERSON, 9);
+
+  said.extend(turns(OTHER, 9));
+  hear(&mut tally, 90.0, &said);
+
+  assert!(background(&tally).is_empty());
+}
+
+#[test]
 fn a_second_number_heard_only_now_and_then_alongside_its_speaker_is_not_background() {
   let mut tally = Tally::new(POLICY.background);
   let mut said = turns(PERSON, 9);
