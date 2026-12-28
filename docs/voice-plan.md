@@ -402,7 +402,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | Route | What it answers |
 |---|---|
 | `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?`, `live?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
-| `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
+| `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, languageSure?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in, whether that name can be relied on and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `POST /v1/audio/alignments` with `audio`, a WAV or an OGG/Opus in base64, and `units`, the words said in it | `{marks: [{text, start_ms, end_ms}]}`, a mark a unit; 422 `unreadable-sound` or 503 `aligner-away` |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
@@ -417,14 +417,18 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   stands on, the request answered `aligner-away`. Where the model is unsure of a word, the time is shared over the
   sounding stretches between the sure ones by count of characters, so a pause holds no word; where it is unsure of the
   line, or the sound is over 5 minutes, every word is shared so. The two thresholds stand in `synth/speech.toml`.
-- **Without a `language` the model names the one it hears** at the start of its answer, one for every answer weighed
-  of that sound, so words are written in the language spoken. A sound of up to 1.5 s takes the one named after the
-  lines and names, and its own where none are given or they are named no language; a longer sound tells its own. A
-  sound the model names no language for without them answers an empty `text`. A `language` given fixes it.
-- **A one-word sound with little said before it may be named another language.** Of 32 one-word Korean lines read by
-  a synthetic voice, all were heard in Korean after Korean lines, 30 with names alone and 18 with neither.
-- **A `prefix` is taken with a `language` alone,** and a sound over 3 s goes on from it; a shorter one is heard from
-  its start. A caller that keeps what it heard of a sound's start sends back the answer's `language` with it.
+- **Without a `language` the model names the one it hears** at the start of its answer, so words are written in the
+  language spoken, any it can name. A sound it names none for, heard alone, answers an empty `text`. A `language` given
+  fixes it.
+- **A short sound's language is weighed against what was said before.** Where the lines and names name another than
+  the sound alone does, the words are taken down in both, and the sound's own is taken where its name and its words
+  stand far enough above the other's, which counts for more the longer the sound is. A longer sound takes its own.
+- **`languageSure` is true** where the query named the language, where the sound alone and after the context name the
+  same one, and otherwise only where the sound's own naming is strong.
+- **A sound of up to 3 s is heard from its start.** A longer one goes on from its `prefix`: given `language`, always;
+  given `heard`, where the sound is still named that language, and otherwise from its start. A caller that keeps what it
+  heard of a sound's start sends back the answer's `language` as `heard`. A `prefix` with neither, and a `heard`
+  without a `prefix` or beside a `language`, are refused.
 - **A sound of up to 3 s is heard after what was said before it.** The JSON body carries the WAV in base64 as
   `audio` and up to 3 lines of up to 200 characters as `lines`, kept and journalled nowhere. The model's answer after
   them, and after the `names` asked for, is taken only where the sound bears it: its answer without them is weighed

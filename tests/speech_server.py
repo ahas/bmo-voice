@@ -307,6 +307,10 @@ class cpu:
         return {"avx512_bf16": True} if os.path.exists("cpu-bf16") else {"avx512_bf16": False}
 
 
+def tensor(data, device=None):
+    return numpy.array(data)
+
+
 class cuda:
     @staticmethod
     def empty_cache():
@@ -320,6 +324,9 @@ def snapshot_download(model, revision, cache_dir, local_files_only):
 """
 
 QWEN3_ASR = """
+SUPPORTED_LANGUAGE_NAMES = ["Korean", "English"]
+
+
 def resolve_language(code):
     names = {"ko": "Korean", "en": "English"}
 
@@ -361,12 +368,24 @@ class Features(dict):
 
 class Tokenizer:
     # A token for each byte, so a text cut by tokens can be left with part of a character.
+    pad_token_id = PAD
 
     def convert_tokens_to_ids(self, token):
         return {**ENDS, **NAMING}[token]
 
     def encode(self, text, add_special_tokens):
+        name = text.removesuffix("<asr_text>")
+
+        if name != text and name in NAMING:
+            return [NAMING[name], NAMING["<asr_text>"]]
+
         return [NAMING[text]] if text in NAMING else list(text.encode())
+
+    def decode_written(self, ids):
+        words = {token: word for word, token in NAMING.items()}
+        marks = "".join(words[one] for one in ids if one in words)
+
+        return marks + bytes(one for one in ids if one not in words).decode(errors="replace")
 
     def decode(self, ids):
         words = {token: word for word, token in NAMING.items()}
@@ -462,8 +481,9 @@ class AutoProcessor:
         rows = [list(one.encode()) for one in text]
         width = max(map(len, rows))
 
-        return Features(input_ids=np.array([[PAD] * (width - len(row)) + row for row in rows]), prompt=text[0],
-                        prompts=text, samples=len(audio[0]))
+        return Features(input_ids=np.array([[PAD] * (width - len(row)) + row for row in rows]),
+                        attention_mask=np.array([[0] * (width - len(row)) + [1] * len(row) for row in rows]),
+                        prompt=text[0], prompts=text, samples=len(audio[0]))
 
     def decode(self, new, return_format):
         if os.path.exists("hearer-says"):
@@ -512,6 +532,36 @@ class Heard:
         self.sequences, self.logits = sequences, logits
 
 
+def told():
+    if not os.path.exists("hearer-says"):
+        return {}
+
+    with open("hearer-says") as file:
+        return json.load(file)
+
+
+def of(value, language, otherwise):
+    '''What the test says of a language: one value for every language, or one for each.'''
+    if isinstance(value, dict):
+        return value.get(language, otherwise)
+
+    return otherwise if value is None else value
+
+
+class Cache:
+    # What the naming keeps of its prompts, its rows picked and repeated as the decoding after it asks.
+    def __init__(self, prompts, samples, width):
+        self.prompts, self.samples, self.width = prompts, samples, width
+
+    def batch_select_indices(self, rows):
+        self.prompts = [self.prompts[row] for row in rows]
+
+
+class Named:
+    def __init__(self, logits, past_key_values):
+        self.logits, self.past_key_values = logits, past_key_values
+
+
 class AutoModelForMultimodalLM:
     def __init__(self, dtype):
         self.device, self.dtype = "cpu", dtype
@@ -524,29 +574,49 @@ class AutoModelForMultimodalLM:
         said(hearer_moved=device)
         self.device = device
 
-    def generate(self, input_ids, prompt, prompts, samples, max_new_tokens, output_logits, return_dict_in_generate,
-                 logits_processor=()):
+    def room(self):
         if self.device == "cuda" and os.path.exists("hearer-full"):
             raise RuntimeError("CUDA out of memory")
 
-        said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompt, prompts=prompts, most=max_new_tokens)
-        says = {}
+    def __call__(self, input_ids, attention_mask, prompt, prompts, samples, position_ids, use_cache, logits_to_keep):
+        self.room()
 
-        if os.path.exists("hearer-says"):
-            with open("hearer-says") as told:
-                says = json.load(told)
+        # The decoding that goes on from the cache numbers each row from its own start.
+        for places, seen in zip(position_ids, attention_mask):
+            assert places[seen == 1].tolist() == list(range(seen.sum())), "a padded row is numbered from the padding"
 
+        said(naming=samples, prompts=prompts)
+        says = told()
+        logits = np.full((len(prompts), 1, max(NAMING.values()) + 1), -1000.0).view(Scores)
+
+        for row, one in enumerate(prompts):
+            after = one.startswith("<turn ")
+            top = says.get("named_language" if after else "language", "Korean")
+            chances = says.get("naming", {}).get("named" if after else "plain", {top: 0.0})
+
+            for name in ("Korean", "English", "None"):
+                logits[row, 0, NAMING[f" {name}"]] = chances.get(name, -20.0)
+
+        return Named(logits, Cache(prompts, samples, len(input_ids[0])))
+
+    def generate(self, input_ids, attention_mask, max_new_tokens, output_logits, return_dict_in_generate, prompt=None,
+                 prompts=None, samples=None, past_key_values=None, logits_processor=()):
+        self.room()
+
+        if past_key_values is not None:
+            cache = past_key_values
+            samples = cache.samples
+            prompts = [before + AutoProcessor.tokenizer.decode_written(
+                           [token for token, seen in zip(row[cache.width:], mask[cache.width:]) if seen])
+                       for before, row, mask in zip(cache.prompts, input_ids.tolist(), attention_mask.tolist())]
+
+        said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompts[0], prompts=prompts,
+             most=max_new_tokens)
+        says = told()
+        languages = [one.split("language ")[-1].split("<asr_text>")[0] for one in prompts]
         # A prompt after some context is answered "named", one without "plain".
-        wanted = [list(says["named" if one.startswith("<turn ") else "plain"].encode()) if says else [samples]
-                  for one in prompts]
-        # A prompt that leaves the language open is answered by naming it first.
-        opened = prompt.endswith("language")
-
-        if opened:
-            for r, one in enumerate(prompts):
-                name = says.get("named_language" if one.startswith("<turn ") else "language", "Korean")
-                wanted[r] = [NAMING[f" {name}"], NAMING["<asr_text>"], *wanted[r]]
-
+        wanted = [list(of(says["named" if one.startswith("<turn ") else "plain"], language, "").encode())
+                  if "plain" in says else [samples] for one, language in zip(prompts, languages)]
         rows = [[] for _ in prompts]
         logits = []
         ids = input_ids
@@ -572,8 +642,10 @@ class AutoModelForMultimodalLM:
                 rows[r].append(token)
                 chances[r, token] = says.get("likelihood", {}).get(spoken(rows[r]), 0.0) if token == END else raw[r, token]
 
-            if step == (2 if opened else 0) and picked[0] != END:
-                chances[0, END] = says.get("ending", -100.0)
+            if step == 0:
+                for r, token in enumerate(picked):
+                    if token != END:
+                        chances[r, END] = of(says.get("ending"), languages[r], -100.0)
 
             logits.append(Step(chances))
             ids = np.array([[*before, token] for before, token in zip(ids, picked)])
@@ -2496,7 +2568,8 @@ class HearingTest(ServerCase):
 
         self.hear(self.spoken(seconds=31), "")
         said = [one for one in self.asked() if "hearing" in one][-1]
-        self.assertEqual((said["prompt"], said["hearing"], said["most"]), ("<turn>language", 496_000, 312))
+        self.assertEqual((said["prompt"], said["hearing"], said["most"]),
+                         ("<turn>language Korean<asr_text>", 496_000, 312))
 
     def test_an_utterance_is_heard_on_the_processor_once_the_card_is_given_up(self) -> None:
         self.start()
@@ -2527,40 +2600,82 @@ class HearingTest(ServerCase):
         # A short sound is heard from its start.
         self.assertEqual(heard("go on over there", 1.5), ("heard 24000 samples", ""))
 
-    def test_the_language_heard_is_answered_and_taken_back_with_a_prefix(self) -> None:
+    def test_a_prefix_goes_on_only_in_the_language_it_was_heard_in(self) -> None:
         self.start()
         self.wait_hearer()
 
-        status, heard = self.hear(self.spoken(seconds=3.5), "")
-        self.assertEqual((status, heard["text"], heard["language"]), (200, "heard 56000 samples", "Korean"), heard)
+        def heard(heard_in: str) -> tuple[str, str]:
+            query = f"?{urllib.parse.urlencode({'heard': heard_in, 'prefix': 'go on over there'})}"
+            answer = self.hear(self.spoken(seconds=3.5), query)
+            self.assertEqual(answer[0], 200, answer)
 
-        query = f"?{urllib.parse.urlencode({'language': heard['language'], 'prefix': 'go on over there'})}"
-        status, heard = self.hear(self.spoken(seconds=3.5), query)
-        self.assertEqual((status, heard["text"]), (200, "go on over  heard 56000 samples"), heard)
-        self.assertEqual(self.hear(self.spoken(), "?prefix=go")[0], 400)
+            return answer[1]["text"], answer[1]["language"]
 
-    def test_the_context_names_the_language_of_the_shortest_sounds_alone(self) -> None:
+        self.assertEqual(heard("Korean"), ("go on over  heard 56000 samples", "Korean"))
+        self.assertEqual(heard("ko"), ("go on over  heard 56000 samples", "Korean"))
+        self.assertEqual(heard("English"), ("heard 56000 samples", "Korean"))
+
+        for query in ("?prefix=go", "?heard=ko", "?heard=ko&prefix=go&language=ko", "?heard=xx&prefix=go"):
+            self.assertEqual(self.hear(self.spoken(), query)[0], 400, query)
+
+    def test_a_short_sound_is_weighed_against_what_was_said_before(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+        words = {"Korean": "Ne.", "English": "Yeah."}
+
+        def heard(seconds: float, name_gap: float, context_gap: float, **told) -> tuple:
+            says.write_text(json.dumps({
+                "plain": words, "named": words, "named_language": "English",
+                "naming": {"plain": {"Korean": 0.0, "English": -name_gap},
+                           "named": {"English": 0.0, "Korean": -context_gap}}} | told))
+            answer = self.hear_after(["Bring the lantern."], self.spoken(seconds=seconds), "")
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1]["text"], answer[1].get("language"), answer[1].get("languageSure")
+
+        try:
+            self.assertEqual(heard(1.0, 1.0, 4.0), ("Yeah.", "English", False))
+            self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
+                f"<turn{context}>language {name}<asr_text>" for name in ("Korean", "English")
+                for context in ("", "", " Bring the lantern.")])
+            # A clear sound keeps its own language however short, by 0.27 here and short of it by 0.07.
+            self.assertEqual(heard(1.5, 8.0, 2.0), ("Ne.", "Korean", False))
+            self.assertEqual(heard(1.5, 8.0, 4.0), ("Yeah.", "English", False))
+            # Its words count too, and past 10 the language is sure.
+            self.assertEqual(heard(1.5, 8.0, 2.0, likelihood={"Yeah.": -6.0}), ("Ne.", "Korean", False))
+            self.assertEqual(heard(1.5, 8.0, 2.0, likelihood={"Yeah.": -8.0}), ("Ne.", "Korean", True))
+            # Whether there are words at all is weighed on the answer of the language taken.
+            self.assertEqual(heard(1.0, 1.0, 4.0, ending={"English": -5.0}), ("", "English", False))
+            self.assertEqual(heard(1.0, 1.0, 4.0, ending={"Korean": -5.0}), ("Yeah.", "English", False))
+            self.assertEqual(heard(1.5, 1.0, 4.0, language="None", naming={}), ("", None, None))
+        finally:
+            says.unlink(missing_ok=True)
+
+    def test_a_language_is_sure_where_given_agreed_on_or_strongly_named(self) -> None:
         self.start()
         self.wait_hearer()
         says = self.applio / "hearer-says"
 
-        def heard(plain: str, after: str, seconds: float, lines: list[str]) -> tuple[str, str | None]:
-            says.write_text(json.dumps({"plain": "Yes.", "named": "Yes.", "language": plain,
-                                        "named_language": after}))
-            answer = self.hear_after(lines, self.spoken(seconds=seconds), "") if lines \
-                else self.hear(self.spoken(seconds=seconds), "")
-            self.assertEqual(answer[0], 200, answer)
+        def sure(seconds: float, gap: float, lines: list[str], after: str = "Korean", query: str = "") -> bool:
+            says.write_text(json.dumps({"plain": "Yes.", "named": "Yes.", "named_language": after,
+                                        "naming": {"plain": {"Korean": 0.0, "English": -gap}} |
+                                        ({"named": {after: 0.0}} if lines else {})}))
+            sound = self.spoken(seconds=seconds)
+            answer = self.hear_after(lines, sound, query) if lines else self.hear(sound, query)
+            self.assertEqual((answer[0], answer[1]["language"]), (200, "Korean"), answer)
 
-            return answer[1]["text"], answer[1].get("language")
+            return answer[1]["languageSure"]
 
         try:
-            lines = ["Bring the lantern."]
-            self.assertEqual(heard("Korean", "English", 1.5, lines), ("Yes.", "English"))
-            self.assertEqual(heard("Korean", "English", 1.6, lines), ("Yes.", "Korean"))
-            self.assertEqual(heard("Korean", "None", 1.5, lines), ("Yes.", "Korean"))
-            self.assertEqual(heard("None", "English", 1.5, lines), ("", None))
-            self.assertEqual(heard("None", "None", 1.5, []), ("", None))
-            self.assertEqual(heard("None", "None", 3.5, []), ("", None))
+            self.assertFalse(sure(3.0, 5.0, []))
+            self.assertTrue(sure(3.0, 6.0, []))
+            self.assertFalse(sure(3.5, 4.0, []))
+            self.assertTrue(sure(3.5, 5.0, []))
+            self.assertTrue(sure(1.0, 0.5, ["Bring the lantern."]))
+            # A context that names no language is as none.
+            self.assertFalse(sure(1.0, 0.5, ["Bring the lantern."], after="None"))
+            self.assertTrue(sure(1.0, 0.5, [], query="?language=ko"))
         finally:
             says.unlink(missing_ok=True)
 
