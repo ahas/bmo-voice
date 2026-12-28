@@ -197,8 +197,13 @@ pub(crate) async fn ended(engine: &axum::Router, id: i64) -> Value {
   for _ in 0..400 {
     let (_, briefing) = call(engine, "GET", &format!("/briefings/{id}"), None).await;
 
+    // The end is stored before it is told, so both are waited for.
     if briefing["finishedAt"].is_i64() {
-      return briefing;
+      let (_, told) = call(engine, "GET", "/events?kinds=briefing.ended", None).await;
+
+      if told["items"].as_array().expect("a page").iter().any(|event| event["data"]["id"] == id) {
+        return briefing;
+      }
     }
 
     tokio::time::sleep(Duration::from_millis(25)).await;
