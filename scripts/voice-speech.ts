@@ -83,9 +83,9 @@ const speechBuild = { name: "speech-setup", left: `${VOICE_PLACE}/speech-environ
 const readerBuild = { name: "reader-setup", left: `${VOICE_PLACE}/reader-environment`, steps: readerSteps, digest: readerDigest };
 // How long one question of the running server waits for its answer before it counts as unanswered.
 const askMs = 10_000;
-// How long the card policy call waits: a ban is answered only once the card stands empty, and the piece in
-// hand on it can run a few seconds.
-const cardAskMs = 30_000;
+// How long the card policy call waits: a ban is answered only once the card stands empty, and a reader loading
+// onto it is waited for and parked first.
+const cardAskMs = 360_000;
 
 function fail(why: string): never {
   console.error(`voice-speech: ${why}`);

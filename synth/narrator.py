@@ -8,9 +8,9 @@ import subprocess
 import threading
 import time
 
-# How long a load still under way is waited for when the card is to be left: coming back to the card takes a second or
-# two, and a first load, which takes minutes, is ended instead.
-LOAD_WAIT_S = float(os.environ.get("BMO_READER_LOAD_WAIT_S", "10"))
+# How long one load may take before its process is ended. A card to be left waits for the load under way, so this bounds
+# that wait too.
+LOAD_WAIT_S = float(os.environ.get("BMO_READER_LOAD_WAIT_S", "300"))
 # How long the reader has to empty the card before its process is ended.
 PARK_WAIT_S = float(os.environ.get("BMO_READER_PARK_WAIT_S", "30"))
 # How often a waiting line looks whether it is still wanted.
@@ -55,10 +55,27 @@ class Narrator:
         self.asked = 0
         # How many times the process has ended or failed to start.
         self.losses = 0
+        self.loads = 0
+        # Whether the process that runs has stood on the card, and whether the last one ended while loading.
+        self.stood = False
+        self.failed = False
 
     def ready(self) -> bool:
         with self.changed:
             return self.state == READY
+
+    def loading(self) -> bool:
+        with self.changed:
+            return self.state == LOADING
+
+    def standing(self) -> str:
+        """`prepared` once the running process has stood on the card, on it or parked; `failed` where a load ended it
+        and none has begun since; `preparing` otherwise."""
+        with self.changed:
+            if self.stood:
+                return "prepared"
+
+            return "failed" if self.failed else "preparing"
 
     def holds_card(self) -> bool:
         with self.changed:
@@ -70,12 +87,15 @@ class Narrator:
             if self.state in (LOADING, READY):
                 return
 
+            self.failed = False
+
             if self.state == GONE:
                 try:
                     self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
                 except OSError as failure:
                     self.log(f"the reader did not start: {failure}")
                     self.losses += 1
+                    self.failed = True
                     self.changed.notify_all()
                     threading.Thread(target=self.on_lost, daemon=True).start()
 
@@ -84,19 +104,29 @@ class Narrator:
                 threading.Thread(target=self._listen, args=(self.process,), daemon=True, name="reader-answers").start()
 
             self.state = LOADING
+            self.loads += 1
+            watch = threading.Timer(LOAD_WAIT_S, self._overdue, (self.loads,))
+            watch.daemon = True
+            watch.start()
             self._send({"do": "load", "voice": voice})
+
+    def _overdue(self, load: int) -> None:
+        with self.changed:
+            if self.state == LOADING and self.loads == load:
+                self.log("the reader did not stand in time, so it is ended")
+                self._end()
 
     def leave(self) -> None:
         """The card left, its lines kept in the reader; returns once nothing of it is on the card."""
         with self.changed:
-            self.changed.wait_for(lambda: self.state != LOADING, LOAD_WAIT_S)
+            self.changed.wait_for(lambda: self.state != LOADING)
 
             if self.state == READY:
                 self.state = PARKING
                 self._send({"do": "park"})
                 self.changed.wait_for(lambda: self.state != PARKING, PARK_WAIT_S)
 
-            if self.state in (LOADING, PARKING):
+            if self.state == PARKING:
                 self.log("the reader did not leave the card in time, so it is ended")
                 self._end()
 
@@ -161,6 +191,7 @@ class Narrator:
 
             if answer["did"] == "ready" and self.state == LOADING:
                 self.state = READY
+                self.stood = True
                 threading.Thread(target=self.on_ready, daemon=True).start()
             elif answer["did"] == "parked" and self.state == PARKING:
                 self.state = PARKED
@@ -187,6 +218,8 @@ class Narrator:
         if process is not self.process or self.state == GONE:
             return
 
+        self.failed = self.state == LOADING
+        self.stood = False
         self.state = GONE
         self.losses += 1
 

@@ -12,10 +12,11 @@ The turn follows the server's work on a thread of its own, so no spoken line eve
 - `keep` is asked before every piece, with how long that piece has waited: kept, the turn carries on
   and the weights stay where they are; not kept, the card is let go — `on_yield` takes the weights off,
   then the lock is released and the ticket given back — and a new ticket is asked, standing by that
-  piece's wait.
+  piece's wait. A held turn whose weights are still loading is kept without asking.
 - `rest` says nothing is left to serve: the turn rests with its weights on the card and one ask after
   the ticket is kept open until the card is wanted by another. Told to give way, the card is let go as
-  under `keep`, and a `rest: true` ticket asks for the seat back once the card stands free.
+  under `keep`, and a `rest: true` ticket asks for the seat back once the card stands free. A held turn whose
+  weights are still loading does not rest yet.
 - `start`, at the server's own beginning, asks one normal ticket, and the turn rests once the weights stand,
   so the first line finds them already there.
 - `forbid` empties the card and waits for it; `allow` comes back to the rest seat.
@@ -98,17 +99,19 @@ class CardTurn:
     weights on the card; `on_yield` is called with `card_lock` held before the lock is let go, to take
     them off again. Whoever works on the card holds `card_lock` across the work. It is taken before the turn
     is told as held, so whoever waits for it on a held turn is let through once the weights are there.
+    `loading` says whether weights `on_ready` set on their way are still loading.
 
     `log` hears what the queue says that is worth a journal line."""
 
     def __init__(self, service: str, lock: Path | str, port: int = PORT, on_ready=None, on_yield=None,
-                 log=lambda said: None) -> None:
+                 log=lambda said: None, loading=lambda: False) -> None:
         self.service = service
         self.lock_path = Path(lock).expanduser()
         self.base = f"http://127.0.0.1:{port}/tickets"
         self.on_ready = on_ready or (lambda: None)
         self.on_yield = on_yield or (lambda: None)
         self.log = log
+        self.loading = loading
         self.card_lock = threading.Lock()
         self._mutex = threading.Lock()
         self._leaving = threading.Lock()
@@ -148,10 +151,10 @@ class CardTurn:
             if self._state not in (HOLDING, RESTING):
                 return False
 
-            ticket = self._ticket
+            ticket, holding = self._ticket, self._state == HOLDING
 
-        # No queue keeps a queue here, so nobody else waits for the card.
-        if ticket is None:
+        # No queue keeps a queue here, so nobody else waits for the card; and a load under way is finished first.
+        if ticket is None or (holding and self.loading()):
             return True
 
         try:
@@ -187,7 +190,7 @@ class CardTurn:
                 ticket = self._ticket
 
             # Nor is there anyone to rest for: the card stays as it is.
-            if ticket is None:
+            if ticket is None or self.loading():
                 return
 
             try:
@@ -213,6 +216,11 @@ class CardTurn:
         """Whether the turn is held, its weights there or on their way."""
         with self._mutex:
             return self._state in (HOLDING, RESTING)
+
+    def usable(self) -> bool:
+        """False once the queue has said this node has no place for the service."""
+        with self._mutex:
+            return self._usable
 
     def state(self) -> str:
         with self._mutex:

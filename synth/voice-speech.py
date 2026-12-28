@@ -25,7 +25,7 @@ Every request carries the server's bearer token:
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
-  stands empty.
+  stands empty. The `GET` also answers `reader`: `preparing`, `prepared`, `failed`, or null where no reader is to stand.
 
 The models stand up once when the server starts and stay: Supertonic on the processor, the Applio converter's
 processor copy, and the hearing model's processor copy beside its card copy in host memory. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
@@ -39,7 +39,8 @@ it is played before, so the line the talk is playing is made first.
 
 A voice with a `[reading]` table is spoken by the reader alone (`voice-reader.py`, run through `narrator.py`), which the
 server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. Its
-lines wait up to 120 s for the reader and are a `503 reader-away` where it makes nothing of them. A converted voice's line
+lines wait up to 600 s for the reader and are a `503 reader-away` where it makes nothing of them, at once where the card
+is banned or the node has no place for the server. A converted voice's line
 in a language Supertonic does not read is a `400 unspoken-language`.
 A line that is the mark of laughter alone is the reader's in the same way: it is a `503 reader-away` for a voice with no
 `[reading]` table.
@@ -181,8 +182,8 @@ PAGE_LATENCY_MS = 100.0
 CALLER_POLL_S = 0.25
 # The rate the reader's codec makes sound at.
 READ_RATE = 44_100
-# How long a line waits for the reader.
-READER_WAIT_S = float(os.environ.get("BMO_READER_WAIT_S", "120"))
+# How long a line waits for the reader: as long as its caller waits for the answer.
+READER_WAIT_S = float(os.environ.get("BMO_READER_WAIT_S", "600"))
 # How often the maker asks whether the turn carries on while the reader has lines in hand.
 KEEP_S = float(os.environ.get("BMO_READER_KEEP_S", "1"))
 
@@ -252,6 +253,14 @@ class Asked:
     passage: str | None
     language: str | None
     live: dict | None
+
+
+@dataclass(eq=False)
+class Waiting:
+    """A line waiting for the reader or being read by it; `silent_since` is None once it has made sound."""
+
+    voice: Voice
+    silent_since: float | None
 
 
 class Refused(Exception):
@@ -1024,6 +1033,7 @@ class Service:
         self.card = CardTurn(
             os.environ.get("BMO_CARD_SERVICE", "voice"), Path(args.gpu_lock).expanduser(),
             on_ready=self.card_ready, on_yield=self.card_yield, log=journal,
+            loading=lambda: self.narrator is not None and self.narrator.loading(),
         )
         self.hearer = Hearer(self.card)
         self.aligner = Aligner([sys.executable, str(Path(__file__).with_name("voice-aligner.py"))],
@@ -1032,8 +1042,7 @@ class Service:
         self.producer = Producer(self, args.lines_at_once)
         # The reader's process, None where the server is given no reader.
         self.narrator = None
-        # The voices of the lines waiting for the reader or being read by it.
-        self.narrating: list[Voice] = []
+        self.narrating: list[Waiting] = []
         self.narrating_lock = threading.Lock()
 
         if args.reader is not None:
@@ -1172,7 +1181,7 @@ class Service:
         `supertonic-rvc` ahead of one of `s2-pro`."""
         with self.narrating_lock:
             if self.narrating:
-                return self.narrating[0]
+                return self.narrating[0].voice
 
         reading = [voice for voice in self._installed_voices() if voice.reading is not None]
 
@@ -1188,26 +1197,34 @@ class Service:
                     self.card_reader = None
                     self._park_converter()
 
+        # Outside the card lock: the maker rests the turn under its own, which may wait for the card's.
+        self.producer.wake()
+
     def narrator_lost(self) -> None:
         """The reader ended: where the turn holds the card and a voice is converted, the converter and Supertonic go
         back on it."""
         journal("the reader has ended")
 
         with self.card.card_lock:
-            if not self.card.ready():
-                return
+            held = self.card.ready()
 
-            if self.card_converter is None and self.parked_converter is not None and self._warm_voice() is not None:
+            if held and self.card_converter is None and self.parked_converter is not None \
+                    and self._warm_voice() is not None:
                 self.card_converter, self.parked_converter = self.parked_converter, None
                 move_converter(self.card_converter, self.card_converter.config.device)
 
-        self._stand_reader()
+        if held:
+            self._stand_reader()
 
-    def narrate(self, voice: Voice) -> None:
+        self.producer.wake()
+
+    def narrate(self, voice: Voice, asked_at: float) -> Waiting:
         """A line for the reader is in hand: the turn is asked for, and a reader that does not stand is put up where
         the card is already held."""
+        waiting = Waiting(voice, asked_at)
+
         with self.narrating_lock:
-            self.narrating.append(voice)
+            self.narrating.append(waiting)
 
         self.card.want()
 
@@ -1218,21 +1235,34 @@ class Service:
 
         self.producer.wake()
 
-    def narrated_line_done(self, voice: Voice) -> None:
+        return waiting
+
+    def narrated_line_sounds(self, waiting: Waiting) -> None:
         with self.narrating_lock:
-            self.narrating.remove(voice)
+            waiting.silent_since = None
+
+    def narrated_line_done(self, waiting: Waiting) -> None:
+        with self.narrating_lock:
+            self.narrating.remove(waiting)
 
         self.producer.wake()
 
     def keep_narrating(self) -> None:
-        """The turn asked, between the reader's blocks, whether it carries on."""
+        """The turn asked, between the reader's blocks, whether it carries on: by the longest wait of a line that has
+        made no sound."""
         if not self.card_allowed:
             return
 
-        self.card.want()
+        now = time.monotonic()
+
+        with self.narrating_lock:
+            waited_s = max((now - one.silent_since for one in self.narrating if one.silent_since is not None),
+                           default=0.0)
+
+        self.card.want(waited_s)
 
         if self.card.ready():
-            self.card.keep(0.0)
+            self.card.keep(waited_s)
 
     def _stand_reader(self) -> None:
         with self.reader_lock:
@@ -1437,6 +1467,17 @@ class Service:
             self.card.allow()
         else:
             self.card.forbid()
+
+    def card_barred(self) -> bool:
+        return not self.card_allowed or not self.card.usable()
+
+    def reader_state(self) -> str | None:
+        """Where the reader stands (`Narrator.standing`), None where none is to stand."""
+        if (self.narrator is None or self.card_barred()
+                or all(voice.reading is None for voice in self._installed_voices())):
+            return None
+
+        return self.narrator.standing()
 
     def hear(self, raw: bytes, query: str, kind: str) -> dict:
         fields = urllib.parse.parse_qs(query, keep_blank_values=True)
@@ -1695,7 +1736,7 @@ def handler(service: Service):
             elif self.path == "/v1/voices":
                 self.answer_json(200, {"voices": installed(service.voices)})
             elif self.path == "/v1/card":
-                self.answer_json(200, {"use": service.card_allowed})
+                self.answer_json(200, {"use": service.card_allowed, "reader": service.reader_state()})
             else:
                 self.refuse(Refused(404, "not-found", "GET /v1/models, /v1/voices or /v1/card"))
 
@@ -1783,16 +1824,17 @@ def handler(service: Service):
             answer sent yet."""
             voice, format = asked.voice, asked.format
 
-            if not service.card_allowed:
+            if service.card_barred():
                 return False
 
             began = time.monotonic()
             deadline = began + READER_WAIT_S
             losses = service.narrator.losses
-            service.narrate(voice)
+            waiting = service.narrate(voice, began)
 
             try:
-                service.narrator.wait_ready(losses, deadline, self.caller_gone)
+                service.narrator.wait_ready(losses, deadline,
+                                            lambda: service.card_barred() or self.caller_gone())
 
                 if self.caller_gone():
                     self.close_connection = True
@@ -1805,20 +1847,21 @@ def handler(service: Service):
                     return False
 
                 try:
-                    return self.stream(line, voice, format, began, deadline)
+                    return self.stream(line, waiting, format, began, deadline)
                 finally:
                     service.narrator.drop(line)
             finally:
-                service.narrated_line_done(voice)
+                service.narrated_line_done(waiting)
 
-        def stream(self, line, voice: Voice, format: str, began: float, deadline: float) -> bool:
+        def stream(self, line, waiting: Waiting, format: str, began: float, deadline: float) -> bool:
+            voice = waiting.voice
             asked = time.monotonic()
 
             def waited_out() -> bool:
                 # Before its first sound a line is not held for a reader that left the card.
                 away = not service.narrator.ready() and time.monotonic() >= deadline
 
-                return away or self.caller_gone()
+                return away or service.card_barred() or self.caller_gone()
 
             event = line.take(waited_out)
 
@@ -1837,6 +1880,7 @@ def handler(service: Service):
 
                 return True
 
+            service.narrated_line_sounds(waiting)
             now = time.monotonic()
             timing = {"queueMs": round((asked - began) * 1000), "readMs": round((now - asked) * 1000), "convertMs": 0,
                       "readDevice": "card", "device": "card", "firstMs": round((now - began) * 1000)}

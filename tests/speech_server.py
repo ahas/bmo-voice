@@ -153,7 +153,7 @@ while True:
         if "die-first" in text or ("die-after" in text and made == 1):
             os._exit(1)
 
-        if "held" in text and made == 1 and not there("release"):
+        if ("held" in text and made == 1 and not there("release")) or ("mute" in text and not there("sound")):
             continue
 
         sound = np.full(22050, 0.25, dtype="<f4").tobytes()
@@ -1160,6 +1160,25 @@ class CardTurnTest(unittest.TestCase):
 
         return release
 
+    def test_a_load_under_way_is_neither_asked_about_nor_rested(self) -> None:
+        loading = threading.Event()
+        loading.set()
+        self.turn.loading = loading.is_set
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+        self.queue.keep = False
+
+        self.turn.rest()
+
+        self.assertTrue(self.turn.keep(5.0))
+        self.assertEqual([call for call in self.queue.calls if call[0] in ("PATCH", "DELETE") or "nextWaitedMs" in call[2]],
+                         [])
+        self.assertTrue(self.lock_held())
+        loading.clear()
+        self.queue.turn = False
+        self.assertFalse(self.turn.keep(5.0))
+        self.assertFalse(self.lock_held())
+
     def test_allowing_a_card_the_turn_already_holds_changes_nothing(self) -> None:
         self.turn.want(0.0)
         self.assertTrue(until(self.turn.ready))
@@ -2148,6 +2167,117 @@ class ReadingVoiceTest(ServerCase):
         self.assertEqual((self.reads(), self.converts()), ([], []))
 
 
+    def card(self) -> dict:
+        return json.loads(self.call("/v1/card")[2])
+
+    def speaking(self, input: str) -> tuple[threading.Thread, list]:
+        answered: list = []
+        asking = threading.Thread(target=lambda: answered.append(self.speak(input=input, response_format="pcm")))
+        asking.start()
+
+        return asking, answered
+
+    def test_a_load_is_finished_before_the_card_is_handed_on(self) -> None:
+        hold = self.room / "reader-load-hold"
+        hold.touch()
+        self.start_reading()
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+        self.queue.keep = False
+        self.queue.turn = False
+        asking, answered = self.speaking("held.")
+
+        self.assertFalse(until(lambda: self.queue.count("DELETE") > 0, 0.3))
+        hold.unlink()
+
+        self.assertTrue(until(lambda: "park" in self.narrated()))
+        self.assertTrue(until(lambda: self.queue.count("DELETE") > 0))
+        self.assertEqual(self.narrated().count("load"), 1)
+        self.queue.turn = True
+        self.queue.keep = True
+        self.release.touch()
+        asking.join(10)
+        self.assertEqual(answered[0][0], 200)
+
+    def test_a_ban_during_a_load_refuses_the_line_at_once_and_empties_the_card_after_it(self) -> None:
+        hold = self.room / "reader-load-hold"
+        hold.touch()
+        self.start_reading()
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+        asking, answered = self.speaking("One.")
+        self.assertTrue(until(lambda: self.queue.count("POST") > 0))
+        ban = threading.Thread(target=self.call, args=("/v1/card", {"use": False}))
+        ban.start()
+
+        asking.join(10)
+
+        self.assert_refused(answered[0], 503, "reader-away")
+        self.assertEqual((ban.is_alive(), self.queue.count("DELETE")), (True, 0))
+        hold.unlink()
+        ban.join(10)
+        self.assertFalse(ban.is_alive())
+        self.assertIn("park", self.narrated())
+        self.assertEqual(self.queue.count("DELETE"), 1)
+
+    def test_a_load_past_its_limit_is_ended_and_the_turn_is_handed_on(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading(BMO_READER_LOAD_WAIT_S="0.5")
+
+        self.assertTrue(self.journalled("the reader did not stand in time"))
+        self.wait_turn()
+        self.assertEqual(self.card()["reader"], "failed")
+        self.queue.grants_rest = False
+        self.queue.told_to_give_way("comfyui")
+        self.assertTrue(until(lambda: self.queue.count("DELETE") > 0))
+
+    def test_the_card_is_asked_about_with_the_wait_of_a_line_that_has_made_no_sound(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+
+        def waits(since: int) -> list[int]:
+            return [int(call[2]["nextWaitedMs"]) for call in self.queue.calls[since:] if "nextWaitedMs" in call[2]]
+
+        connection = self.start_stream("mute held.")
+        self.assertTrue(until(lambda: any(waited > 0 for waited in waits(0))))
+        (self.room / "sound").touch()
+        answer = connection.getresponse()
+        self.assertTrue(answer.read(1))
+        heard = len(self.queue.calls)
+
+        self.assertTrue(until(lambda: len(waits(heard)) >= 3))
+        self.assertEqual(waits(heard)[1:], [0] * (len(waits(heard)) - 1))
+        self.release.touch()
+        answer.read()
+        connection.close()
+
+    def test_the_card_route_says_where_the_reader_stands(self) -> None:
+        hold = self.room / "reader-load-hold"
+        hold.touch()
+        self.start_reading()
+        self.assertEqual(self.card(), {"use": True, "reader": "preparing"})
+        hold.unlink()
+        self.assertTrue(until(lambda: self.card()["reader"] == "prepared"))
+        self.queue.keep = False
+        self.queue.turn = False
+        asking, _ = self.speaking("held.")
+        self.assertTrue(until(lambda: "park" in self.narrated()))
+        self.assertEqual(self.card()["reader"], "prepared")
+        self.queue.turn = True
+        self.queue.keep = True
+        self.release.touch()
+        asking.join(10)
+
+        self.call("/v1/card", {"use": False})
+
+        self.assertEqual(self.card(), {"use": False, "reader": None})
+
+    def test_a_reader_whose_load_failed_is_said_to_have_failed(self) -> None:
+        (self.room / "reader-load-fail").touch()
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader has ended"))
+
+        self.assertEqual(self.card()["reader"], "failed")
+
+
 class CardSpeechTest(ServerCase):
     """Lines as the card is held, refused, filled, given up and taken back."""
 
@@ -2272,7 +2402,7 @@ class CardSpeechTest(ServerCase):
         self.assertTrue(until(lambda: self.logged("held")))
         ban = threading.Thread(target=self.call, args=("/v1/card", {"use": False}))
         ban.start()
-        self.assertTrue(until(lambda: json.loads(self.call("/v1/card")[2]) == {"use": False}))
+        self.assertTrue(until(lambda: json.loads(self.call("/v1/card")[2]) == {"use": False, "reader": None}))
 
         hold.unlink()
         ban.join(5)
@@ -2314,7 +2444,7 @@ class CardSpeechTest(ServerCase):
     def test_the_card_may_be_banned_and_allowed_again(self) -> None:
         self.start()
 
-        self.assertEqual(json.loads(self.call("/v1/card")[2]), {"use": True})
+        self.assertEqual(json.loads(self.call("/v1/card")[2]), {"use": True, "reader": None})
         self.assertTrue(until(lambda: self.queue.saw("POST", "/tickets") is not None))
 
         self.assertEqual(json.loads(self.call("/v1/card", {"use": False})[2]), {"use": False})

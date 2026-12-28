@@ -406,7 +406,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | `POST /v1/audio/alignments` with `audio`, a WAV or an OGG/Opus in base64, and `units`, the words said in it | `{marks: [{text, start_ms, end_ms}]}`, a mark a unit; 422 `unreadable-sound` or 503 `aligner-away` |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
-| `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
+| `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty. The `GET` also answers `reader`: `preparing`, `prepared`, `failed`, or null where no reader is to stand |
 
 - **Words are timed by Qwen3-ForcedAligner on the processor** (`synth/aligner.py`, its model in the child
   `synth/voice-aligner.py` at the lowest priority), so no hearing or line waits on it. The child stands from the
@@ -540,8 +540,10 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 
 A voice with a `[reading]` table is spoken by the reader alone. The server puts the reader on the card with its turn
 (through `synth/narrator.py`) and parks when the card is let go, the lines in hand going on when it returns. Each line is one
-stream as the reader makes it. A line, `pcm` or `opus`, waits up to 120 s for the reader and is `reader-away` where
-the reader makes nothing of it, at once where the card is banned or the server has no reader. The reader is put up with
+stream as the reader makes it. A line, `pcm` or `opus`, waits up to 600 s for the reader and is `reader-away` where
+the reader makes nothing of it, at once where the card is banned, the node has no place for the server or the server has
+no reader. A load under way is finished before the card is handed on, and ended after 300 s. While lines that have made
+no sound wait, the card is asked about with the longest of their waits. The reader is put up with
 the card for the voice of a waiting line, else for a reading voice of the engine `supertonic-rvc` ahead of one of
 `s2-pro`. The converter leaves the card once the reader stands, and the card hearer stays on it. A line that is the mark of
 laughter (「Written laughter and crying」) is the reader's in the same way, and is `reader-away` for a voice with no
