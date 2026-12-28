@@ -36,6 +36,7 @@ use super::voiceprints::{KEY, keyed};
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const STREAM: &str = "/hearing-streams?language=ko&talk=7-1&silenceMs=300&patienceMs=1200";
+const UNNAMED: &str = "/hearing-streams?talk=7-1&silenceMs=300&patienceMs=1200";
 
 /// Judges every pause `probability`, once `open` lets it.
 #[derive(Debug)]
@@ -514,15 +515,12 @@ fn names_of(query: &str) -> Option<String> {
 }
 
 #[tokio::test]
-async fn a_talks_names_reach_the_speech_server_as_its_language_says_them() {
+async fn a_talks_names_reach_the_speech_server_as_every_ruled_language_says_them() {
   let scratch = Scratch::new().await;
   let stand = stand(&scratch, stub(0.95, true)).await;
-  let bmo = voices::seeds()
-    .into_iter()
-    .find(|name| name.written == "BMO")
-    .expect("a seeded name")
-    .ko;
-  let given = format!("{STREAM}&names=BMO,{bmo},one,two,three,four");
+  let bmo = voices::seeds().into_iter().find(|name| name.written == "BMO").expect("a seeded name");
+  // Two names of one spelling count once towards the four listened for.
+  let given = format!("{STREAM}&names=BMO,{},one,two,three,four", bmo.ko);
   let path = reqwest::Url::parse(&format!("ws://server{given}")).expect("a path");
   let path = format!("{}?{}", path.path(), path.query().expect("a query"));
   let mut socket = open(stand.engine, &path, TOKEN, None).await.expect("the socket opens");
@@ -533,7 +531,7 @@ async fn a_talks_names_reach_the_speech_server_as_its_language_says_them() {
   next(&mut socket, "part").await;
 
   let asked = heard(&stand.server);
-  let listened = format!("{bmo},one,two,three");
+  let listened = format!("{},{},one,two,three", bmo.ko, bmo.en);
 
   assert!(!asked.is_empty());
   assert!(
@@ -762,8 +760,102 @@ async fn a_socket_opens_only_for_the_token_and_a_service_the_person_may_use_and_
 
   let part = of(&events, "part")[0];
 
-  assert_eq!((&part["text"], &part["more"]), (&json!("model-h no key"), &json!(false)), "{part}");
+  assert_eq!(
+    (&part["text"], &part["more"]),
+    (&json!("model-h no key in ko"), &json!(false)),
+    "{part}"
+  );
   assert_eq!(part["timings"]["service"], own, "{part}");
+
+  let path = format!("{UNNAMED}&service={own}").replace("talk=7-1", "talk=7-2");
+  let mut socket = open(at, &path, TOKEN, Some("7")).await.expect("its owner opens it");
+
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 1_200, NOBODY).await;
+
+  assert_eq!(next(&mut socket, "part").await["text"], "model-h no key");
+}
+
+#[tokio::test]
+async fn a_talk_that_names_no_language_carries_on_only_one_heard_in_a_long_sound() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  *stand.server.names_language.lock().unwrap() = Some("English".to_owned());
+
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  for _ in 0..3 {
+    sound(&mut socket, 400, FIRST).await;
+    next(&mut socket, "partial").await;
+  }
+
+  sound(&mut socket, 2_000, FIRST).await;
+
+  while !heard(&stand.server).iter().any(|&(samples, _)| samples > 48_000) {
+    next(&mut socket, "partial").await;
+  }
+
+  let short_and_first_long = heard(&stand.server).len();
+
+  sound(&mut socket, 400, FIRST).await;
+  until("a hearing follows the long one", async || {
+    heard(&stand.server).len() > short_and_first_long
+  })
+  .await;
+
+  let asked = heard(&stand.server);
+  let long = asked.iter().position(|&(samples, _)| samples > 48_000).expect("a long sound");
+
+  assert!(
+    asked[..=long]
+      .iter()
+      .all(|(_, query)| !query.contains("language=") && !query.contains("prefix=")),
+    "{asked:?}"
+  );
+  assert!(
+    asked[long + 1..]
+      .iter()
+      .all(|(_, query)| query.contains("language=English") && query.contains("prefix=heard")),
+    "{asked:?}"
+  );
+}
+
+#[tokio::test]
+async fn the_last_part_told_goes_first_among_the_lines_of_a_short_sound() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  for (told, after) in [
+    (&["The kettle is on.", "Bring the lantern.", "Close the gate."][..], 0),
+    (&["The kettle is on.", "Bring the lantern.", "Close the gate."][..], 1),
+    (&[][..], 2),
+  ] {
+    let before = heard_after(&stand.server).len();
+
+    said_before(&mut socket, told).await;
+    sound(&mut socket, 400, FIRST).await;
+    sound(&mut socket, 400, NOBODY).await;
+    next(&mut socket, "part").await;
+
+    let lines = match after {
+      0 => json!(told),
+      1 => json!(["heard", "Bring the lantern.", "Close the gate."]),
+      _ => json!(["heard"]),
+    };
+    let asked = heard_after(&stand.server);
+
+    assert!(
+      asked[before..].iter().all(|(_, sent)| sent.as_ref() == Some(&lines)),
+      "{after} {asked:?}"
+    );
+  }
+
+  assert!(
+    heard(&stand.server).iter().all(|(_, query)| !query.contains("heard")),
+    "a line stood in a URL"
+  );
 }
 
 #[tokio::test]

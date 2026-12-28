@@ -221,6 +221,15 @@ async fn deepgram_is_handed_the_wav_and_asked_to_tell_the_language_where_none_is
 }
 
 #[tokio::test]
+async fn a_hearing_with_no_language_sends_no_language_field() {
+  for form in ["openai", "groq", "openai-compatible", "elevenlabs"] {
+    let (_, asked) = asked_of(form, SpeechKind::Hearing, words("said"), None).await;
+
+    assert!(!String::from_utf8_lossy(&asked.body).contains("name=\"language"), "{form}");
+  }
+}
+
+#[tokio::test]
 async fn cartesia_is_asked_for_bare_samples() {
   let (sound, asked) = asked_of("cartesia", SpeechKind::Speech, SAMPLES.to_vec(), Some("ko")).await;
 

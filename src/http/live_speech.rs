@@ -145,6 +145,7 @@ pub(super) async fn hearings(
         Ok(Hearing {
           text: text.trim().to_owned(),
           seconds: *seconds,
+          language: None,
           timings: json!({ "hearMs": hear_ms, "service": id, "provider": reached.form }),
           speaker: None,
         })

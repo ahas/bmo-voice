@@ -857,7 +857,12 @@ pub fn openapi() -> Value {
     "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound and the lines said before in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech out.",
     Asked {
       parameters: vec![
-        asked("language", true, "string", "The spoken language's code."),
+        asked(
+          "language",
+          false,
+          "string",
+          "The spoken language's code; where absent the ear tells it from the sound.",
+        ),
         asked("talk", true, "string", "The talk, a name its caller chooses, 1 to 64 characters."),
         asked(
           "silenceMs",

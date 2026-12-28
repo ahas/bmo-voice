@@ -656,7 +656,7 @@ a written line as it is made.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
+| `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, language?, timings, speaker?}`: what was heard, the sound's length, its language, the stages of the hearing, and who spoke where a talk is named |
 | `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>&expected=<key,…>&names=<name,…>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
 | `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
@@ -665,7 +665,7 @@ a written line as it is made.
   400 `bad-request`, and `timings` carries `hearMs`, `service` and `provider`, the form's key.
 - **A hearing that names no service** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
   one (「The speech API」), and lets go of it as the hearing ends or its caller goes. `language` is a two or
-  three letter code, detected where absent. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear, a sound of up to 3 s with no words in it among them (`docs/voice-plan.md`, 「The speech server」). `timings` carries
+  three letter code, detected where absent; where the speech server names the language it heard, the answer's `language` is its English name. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear, a sound of up to 3 s with no words in it among them (`docs/voice-plan.md`, 「The speech server」). `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
 - **A hearing names its speaker only where `talk` is given,** a name its caller chooses for the talk, 1 to 64
@@ -684,24 +684,32 @@ a written line as it is made.
   installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
   is what judging took. `number` is null and `settled` true here, and `sure` true where the sound cleared the
   registration threshold or scores `sure_threshold` against its person. Telling a voice apart grants nothing, and the engine answers a key and never a name.
-- **A hearing stream** takes `language` and `talk` as a hearing does, both required, `silenceMs`, the silence of a
+- **A hearing stream** takes `talk` as a hearing does, `silenceMs`, the silence of a
   part's voice at which its pause is judged, and `patienceMs`, the pause that ends a part whatever it sounds like, at
-  least `silenceMs` and at most 60000, and optionally `expected`, the keys of the voices the caller expects, separated
-  by commas. A call that could not be heard is refused before the upgrade, as a hearing is,
+  least `silenceMs` and at most 60000, and optionally `language`, `expected`, the keys of the voices the caller
+  expects, separated by commas, and `names`.
+- **The language of a talk** is told by whoever hears it, sound by sound, where the stream names none, so a talk may
+  change languages and a sentence may mix them. A `language` given is handed as it is to the speech server or the
+  service with every sound. What a service does with no language is under 「A registered speech service」.
+  A call that could not be heard is refused before the upgrade, as a hearing is,
   and so is one while the diarizer, the speaker model or the sound model is not installed (`install.toml`,
   `live-models` and `speaker-model`), `failed`.
-- **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as the
-  talk's language says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped and the first four listened for, in the words so
-  far as in a part's. The speech server answers each sound of up to 3 s with and without them, the answer with them
-  made from the sound's start, and takes a name only where the sound bears it; a longer sound is heard without them. A server that refuses `names` hears the sound again without them. A talk heard by a `service` sends it no
-  name.
+- **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as every
+  language with reading rules says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped, and the
+  spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server
+  answers each sound of up to 3 s with and without them, the answer with them made from the sound's start, and takes a
+  name only where the sound bears it; a longer sound is heard without them. A server that refuses `names` hears the
+  sound again without them. A talk heard by a `service` sends it no name.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
   holds at most 1 MiB.
 - **The lines said before** come in as a text message `{"lines": [<line>, …]}`, what was said to the speaker just
-  before, at most 3 of at most 200 characters each; the latest such message stands, and an empty list leaves none. Any
-  other text is passed over. The talk holds them in memory, puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is removed as the call ends. A sound of up
-  to 3 s goes to the speech server with them (`docs/voice-plan.md`, 「The speech server」), and one that refuses them hears
-  it again without them; a longer sound, and a talk heard by a `service`, goes without.
+  before, oldest first, at most 3 of at most 200 characters each; the latest such message stands, and an empty list
+  leaves none. Any other text is passed over. A sound of up to 3 s goes to the speech server after the first 200
+  characters of the last part the talk told and then those lines, 3 in all, the oldest of the message's left out first;
+  the part's words go with no message too (`docs/voice-plan.md`, 「The speech server」). The talk holds both in memory,
+  puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is
+  removed as the call ends. A server that refuses them hears the sound again without them; a longer sound, and a talk
+  heard by a `service`, goes without.
 - **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), up to `step_most_ms` of whole steps in one
   hearing where it has fallen behind, each voice keeping its number for the talk.
   A voice that speaks 0.3 s opens a part, from 300 ms before its first word, and the part is its own; while no part is
@@ -738,7 +746,9 @@ a written line as it is made.
   or scores `sure_threshold` against them.
 - **The words so far** are told as `{"type":"partial","text","speaker"}`, `speaker` who the voice now speaking seems
   to be, which writes nothing down and has no `utterance`: the part is heard again once `partial_new_ms` of new
-  sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A talk
+  sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A stream
+  that names no `language` goes on from words only where they were heard in a sound of over 3 s whose language the
+  speech server named, and hands that language with them; otherwise the part is heard afresh. A talk
   whose service cannot go on from words is told no partial, and hears each part whole once it ends.
 - **What sounds** is heard by the sound tagger every `sound_every_ms`, from the frames of the latest
   `sound_window_ms` nobody speaks in, where they run `sound_least_ms`. A class of `policy/sounds.toml` is heard from
@@ -1083,6 +1093,14 @@ A call follows no redirect. It comes to `service-key-refused` (401 or 403), `ser
 `service-refused` (any other status), `service-slow`, `service-unreachable` or `service-bad-answer` (an answer
 that holds no words, or no bare samples). What is told of it carries at most 300 characters of the service's words,
 and neither its key nor its address.
+
+A hearing given no language sends the service none:
+
+- `openai`, `groq` and `elevenlabs` tell the language themselves.
+- `deepgram` is asked `detect_language`, which picks one main language of each sound, so words of a second language in
+  it may be written as that one.
+- `openai-compatible` is up to the server: one that requires a language refuses the call, and the sound fails as
+  `service-refused` with the server's reason; one that falls back to a language of its own writes in that one.
 
 ### The slots
 

@@ -49,6 +49,9 @@ impl Code {
 }
 
 impl Language {
+  /// The languages the engine has reading rules for.
+  pub const RULED: [Self; 2] = [Self::Ko, Self::En];
+
   /// The word that names the language.
   pub fn code(&self) -> &str {
     match self {
@@ -71,7 +74,7 @@ impl Language {
 
   /// Whether the engine has reading rules for the language.
   pub fn has_rules(self) -> bool {
-    matches!(self, Self::Ko | Self::En)
+    Self::RULED.contains(&self)
   }
 
   /// The language a tag names by its first part, or none where that is no language code.

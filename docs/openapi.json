@@ -1689,8 +1689,8 @@
           {
             "name": "language",
             "in": "query",
-            "required": true,
-            "description": "The spoken language's code.",
+            "required": false,
+            "description": "The spoken language's code; where absent the ear tells it from the sound.",
             "schema": {
               "type": "string"
             }
@@ -4302,6 +4302,13 @@
             "type": "number",
             "format": "double",
             "description": "The sound's length."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language heard, by its English name, where the speech server on a node names one."
           },
           "timings": {
             "description": "What the hearing took, stage by stage."

@@ -40,15 +40,20 @@ const MOST_PATIENCE_MS: u64 = 60_000;
 /// The most one message of the socket holds.
 const MOST_MESSAGE: usize = 1024 * 1024;
 const PER_MS: u64 = turn::SAMPLE_RATE as u64 / 1_000;
-/// The longest sound the lines said before go with: the speech server hears a longer one without them.
-const MOST_AFTER_LINES: u64 = 3_000 * PER_MS;
+/// The longest sound that is short: the lines said before go with such a one alone, and the language heard in it is
+/// not carried to the next hearing.
+const MOST_SHORT: u64 = 3_000 * PER_MS;
+/// The most lines a short sound is heard after, and the most characters of the talk's own last line, as the speech
+/// server takes them.
+const MOST_LINES: usize = 3;
+const MOST_LINE: usize = 200;
 /// The sound between two tellings that no part holds any before it, while nobody speaks.
 const QUIET_EVERY: u64 = 5_000 * PER_MS;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct StreamQuery {
-  language: String,
+  language: Option<String>,
   talk: String,
   silence_ms: u64,
   patience_ms: u64,
@@ -70,7 +75,7 @@ struct SaidBefore {
   lines: Vec<String>,
 }
 
-// The names a talk listens for, as its language says them.
+// The names a talk listens for, each as every language with reading rules says it, since the one spoken is not known.
 async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<String>, Refused> {
   let given: Vec<&str> = asked.names.split(',').map(str::trim).filter(|name| !name.is_empty()).collect();
 
@@ -78,28 +83,31 @@ async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<Stri
     return Ok(Vec::new());
   }
 
-  let table = match Language::parse(&asked.language).filter(|language| language.has_rules()) {
-    Some(language) => Some((language, voices::said_names(&context.db).await?)),
-    None => None,
-  };
-  let mut names: Vec<String> = Vec::new();
+  let rows = voices::said_names(&context.db).await?;
+  let mut spellings: Vec<String> = Vec::new();
+  let mut listened = 0;
 
   for name in given {
-    let said = match &table {
-      Some((language, rows)) => {
-        convert::convert(name, *language, rows, &Noises::Named(vec![]))
-          .map_err(|why| Refused::failed(format!("a name was not said: {why}")))?
-          .line
-      }
-      None => name.to_owned(),
-    };
-
-    if names.len() < MOST_NAMES && !names.contains(&said) {
-      names.push(said);
+    if listened == MOST_NAMES {
+      break;
     }
+
+    let before = spellings.len();
+
+    for language in Language::RULED {
+      let said = convert::convert(name, language, &rows, &Noises::Named(vec![]))
+        .map_err(|why| Refused::failed(format!("a name was not said: {why}")))?
+        .line;
+
+      if !spellings.contains(&said) {
+        spellings.push(said);
+      }
+    }
+
+    listened += usize::from(spellings.len() > before);
   }
 
-  Ok(names)
+  Ok(spellings)
 }
 
 /// `GET /hearing-streams`: refused before the upgrade where the talk could not be heard.
@@ -111,7 +119,9 @@ pub(super) async fn hearing_streams(
 ) -> Result<Response, Refused> {
   let asked = query_of(query)?;
 
-  language_code(&asked.language)?;
+  if let Some(language) = &asked.language {
+    language_code(language)?;
+  }
 
   if !(1..=MOST_TALK).contains(&asked.talk.chars().count()) {
     return Err(Refused::bad_request(format!("a talk is named by 1 to {MOST_TALK} characters")));
@@ -178,7 +188,15 @@ impl From<Refused> for Unheard {
 #[derive(Clone, Debug)]
 struct Words {
   text: String,
+  /// The language heard, where the ear names one.
+  language: Option<String>,
   timings: Value,
+}
+
+// What a hearing goes on from: the words so far of its part, and the language they are in.
+struct Onward {
+  language: String,
+  prefix: String,
 }
 
 type Hearing<'a> = Shared<BoxFuture<'a, Result<Words, Unheard>>>;
@@ -223,6 +241,8 @@ struct Said<'a> {
   /// The words last heard, and where the sound they were heard in ended.
   text: String,
   heard_to: u64,
+  /// The language those words were heard in, where the sound was long enough to tell it.
+  language: Option<String>,
   /// The hearings started, and those not yet answered.
   started: u32,
   running: u32,
@@ -241,6 +261,8 @@ struct Talk<'a> {
   names: Arc<Vec<String>>,
   /// The latest lines told as said before, held here alone.
   lines: Arc<Vec<String>>,
+  /// The last part's words as they were told, held here alone.
+  last_line: Option<String>,
   /// The tracker that numbers the voices heard.
   tracker: u64,
   policy: TalkPolicy,
@@ -306,8 +328,8 @@ impl<'a> Talk<'a> {
 
   // A hearing of the part from its start to where the sound stands, going on from `prefix`, its answer the part's
   // words so far.
-  fn listen(&mut self, prefix: Option<String>) -> Hearing<'a> {
-    let hearing = self.hearing(self.parts.samples().len(), turn::wav(self.parts.samples()), prefix);
+  fn listen(&mut self, onward: Option<Onward>) -> Hearing<'a> {
+    let hearing = self.hearing(self.parts.samples().len(), turn::wav(self.parts.samples()), onward);
     let (from, to) = (self.parts.from(), self.parts.end());
     let answered = hearing.clone();
     let guessing = self.guessing();
@@ -367,15 +389,28 @@ impl<'a> Talk<'a> {
     .boxed()
   }
 
+  // The lines a sound of `samples` is heard after: none for a long one, else the last part's words and as many of the
+  // latest lines told as there is room for.
+  fn lines_for(&self, samples: usize) -> Vec<String> {
+    if samples as u64 > MOST_SHORT {
+      return Vec::new();
+    }
+
+    let room = MOST_LINES - usize::from(self.last_line.is_some());
+    let told = &self.lines[self.lines.len().saturating_sub(room)..];
+
+    self.last_line.iter().chain(told).cloned().collect()
+  }
+
   // The words of a WAV as the talk's ear hears them.
-  fn hearing(&mut self, samples: usize, wav: Vec<u8>, prefix: Option<String>) -> Hearing<'a> {
+  fn hearing(&mut self, samples: usize, wav: Vec<u8>, onward: Option<Onward>) -> Hearing<'a> {
     let card = self.card();
     let (served, asked) = (self.served, self.asked);
     match &self.ear {
       Ear::Node(address) => {
         let address = *address;
         let names = Arc::clone(&self.names);
-        let lines = if samples as u64 <= MOST_AFTER_LINES { Arc::clone(&self.lines) } else { Arc::default() };
+        let lines = self.lines_for(samples);
 
         async move {
           let waited = Instant::now();
@@ -387,8 +422,8 @@ impl<'a> Talk<'a> {
           let called = Instant::now();
           let hear = async |names: &[String], lines: &[String]| {
             let beside = api::Asked {
-              language: Some(&asked.language),
-              prefix: prefix.as_deref(),
+              language: onward.as_ref().map(|onward| onward.language.as_str()).or(asked.language.as_deref()),
+              prefix: onward.as_ref().map(|onward| onward.prefix.as_str()),
               names,
               lines,
             };
@@ -425,6 +460,7 @@ impl<'a> Talk<'a> {
 
           Ok(Words {
             text: heard.text,
+            language: heard.language,
             timings: heard.timings,
           })
         }
@@ -439,12 +475,13 @@ impl<'a> Talk<'a> {
         async move {
           let called = Instant::now();
           let text = provider
-            .hear(reached.call(), wav, Some(&asked.language))
+            .hear(reached.call(), wav, asked.language.as_deref())
             .await
             .map_err(|why| Unheard::from(reached.failed(why)))?;
 
           Ok(Words {
             text: text.trim().to_owned(),
+            language: None,
             timings: json!({ "hearMs": called.elapsed().as_millis() as u64, "service": id, "provider": form }),
           })
         }
@@ -454,10 +491,17 @@ impl<'a> Talk<'a> {
     .shared()
   }
 
-  // The words so far, to go on from: the first two hearings of a part hear it afresh.
-  fn prefix(&self) -> Option<String> {
-    (matches!(self.ear, Ear::Node(_)) && self.said.started >= 2 && !self.said.text.is_empty())
-      .then(|| self.said.text.clone())
+  // The words so far, to go on from: the first two hearings of a part hear it afresh, and so does one whose language
+  // is neither asked for nor yet told.
+  fn onward(&self) -> Option<Onward> {
+    let language = self.asked.language.as_ref().or(self.said.language.as_ref())?;
+
+    (matches!(self.ear, Ear::Node(_)) && self.said.started >= 2 && !self.said.text.is_empty()).then(|| {
+      Onward {
+        language: language.clone(),
+        prefix: self.said.text.clone(),
+      }
+    })
   }
 
   // The words are asked again once enough new sound of a part being said is there and no hearing of it is out.
@@ -473,9 +517,9 @@ impl<'a> Talk<'a> {
       && self.said.running == 0
       && new >= self.policy.partial_new_ms * PER_MS
     {
-      let prefix = self.prefix();
+      let onward = self.onward();
 
-      drop(self.listen(prefix));
+      drop(self.listen(onward));
     }
   }
 
@@ -606,9 +650,9 @@ impl<'a> Talk<'a> {
       self.said.last = None;
 
       if lull.is_some() {
-        let prefix = self.prefix();
+        let onward = self.onward();
 
-        self.said.last = Some(self.listen(prefix));
+        self.said.last = Some(self.listen(onward));
       }
     }
 
@@ -622,9 +666,9 @@ impl<'a> Talk<'a> {
     let hearing = match self.said.last.take() {
       Some(hearing) if !cut.mixed && cut.lull == self.heard_lull => hearing,
       _ => {
-        let prefix = if cut.mixed { None } else { self.prefix() };
+        let onward = if cut.mixed { None } else { self.onward() };
 
-        self.hearing(cut.samples.len(), turn::wav(&cut.samples), prefix)
+        self.hearing(cut.samples.len(), turn::wav(&cut.samples), onward)
       }
     };
     let cut_at = Instant::now();
@@ -798,6 +842,7 @@ async fn talk(
     asked: &asked,
     names: Arc::new(names),
     lines: Arc::default(),
+    last_line: None,
     expected: Arc::new(
       asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
     ),
@@ -883,6 +928,7 @@ async fn talk(
           let event = match heard {
             Ok(words) if to >= talk.said.heard_to => {
               talk.said.text = words.text.clone();
+              talk.said.language = words.language.filter(|_| to - from > MOST_SHORT);
               (!words.text.is_empty()
                 && !matches!(&talk.ear, Ear::Service(_, reached) if !reached.provider.hears_partials()))
               .then(|| HearingEvent::Partial { text: words.text, speaker: talk.said.speaker.clone() })
@@ -954,6 +1000,7 @@ async fn talk(
               let more = settled.unfinished || speaks_on;
 
               talk.resting = more.then_some((id, settled.ended));
+              talk.last_line = Some(text.chars().take(MOST_LINE).collect());
 
               Some(HearingEvent::Part {
                 id,

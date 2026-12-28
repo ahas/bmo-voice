@@ -51,14 +51,16 @@ impl Provider for Stand {
     FORMS
   }
 
-  /// Hears the model and the key it was called with.
+  /// Hears the model and the key it was called with, and the language where one is named.
   fn hear<'a>(
     &'a self,
     call: Call<'a>,
     _sound: Vec<u8>,
-    _language: Option<&'a str>,
+    language: Option<&'a str>,
   ) -> BoxFuture<'a, Result<String, Failed>> {
-    Box::pin(async move { Ok(format!("{} {}", call.model, call.key.unwrap_or("no key"))) })
+    let named = language.map_or_else(String::new, |language| format!(" in {language}"));
+
+    Box::pin(async move { Ok(format!("{} {}{named}", call.model, call.key.unwrap_or("no key"))) })
   }
 }
 

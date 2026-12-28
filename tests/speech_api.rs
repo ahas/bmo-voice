@@ -65,6 +65,8 @@ pub(crate) struct Server {
   pub(crate) takes_no_names: AtomicBool,
   /// Set where the server is one that takes a WAV alone, with no lines said before it.
   pub(crate) takes_no_lines: AtomicBool,
+  /// The language a hearing is answered in, where the server names one.
+  pub(crate) names_language: Mutex<Option<String>>,
 }
 
 /// A stand-in hearing: the language `xx` is refused and `zz` is never answered.
@@ -99,8 +101,13 @@ async fn hearing(
     return (StatusCode::BAD_REQUEST, "Unsupported language: xx").into_response();
   }
 
-  Json(json!({ "text": "heard", "seconds": 1.5, "timings": { "hearMs": 5, "device": "card" } }))
-    .into_response()
+  let mut heard = json!({ "text": "heard", "seconds": 1.5, "timings": { "hearMs": 5, "device": "card" } });
+
+  if let Some(language) = server.names_language.lock().unwrap().as_deref() {
+    heard["language"] = language.into();
+  }
+
+  Json(heard).into_response()
 }
 
 const TIMING: &str = r#"{"firstMs":7,"devices":["card"]}"#;

@@ -284,6 +284,9 @@ pub struct Hearing {
   pub text: String,
   /// The sound's length.
   pub seconds: f64,
+  /// The language heard, by its English name, where the speech server on a node names one.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub language: Option<String>,
   /// What the hearing took, stage by stage.
   pub timings: Value,
   /// Who spoke, where the hearing named a talk and the speaker could be told apart; absent otherwise.
