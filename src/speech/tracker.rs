@@ -4,6 +4,7 @@
 //! speech, the latest speech of each of the voices that spoke last however old, and the sound just heard as it came. A
 //! voice beyond those is known by the print kept of it. It is held in memory only.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -189,7 +190,7 @@ impl Tracker {
           let mut nearest: Option<(f32, u32)> = None;
 
           for voice in (1..=self.voices).filter(free) {
-            if !renewed.contains_key(&voice) {
+            if let Entry::Vacant(slot) = renewed.entry(voice) {
               let held: Vec<_> = self
                 .kept()
                 .filter(|frame| frame.voices.contains(&voice))
@@ -198,7 +199,7 @@ impl Tracker {
               let renewal = renewal(self.prints.get(&voice), &held, &mut print);
 
               if let Some(new) = timed(&mut printing, renewal).await? {
-                renewed.insert(voice, new);
+                slot.insert(new);
               }
             }
 
