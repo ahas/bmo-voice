@@ -301,11 +301,17 @@ class StrayTest(unittest.TestCase):
     def test_a_place_is_read_three_times_over_then_muted_or_let_pass_in_its_lowest_reading(self) -> None:
         for kind in ("breath", "long", "loud", "jump"):
             for readings in (1, 2, 3):
-                self.assertEqual(stray.settled(kind, [3.0] * readings), ("again", None))
+                self.assertEqual(stray.settled(kind, [3.0] * readings, None, False), ("again", None))
 
-        self.assertEqual(stray.settled("breath", [np.inf] * 4), ("mute", None))
-        self.assertEqual(stray.settled("jump", [3.0, 2.6, 2.9, 2.7]), ("pass", 1))
-        self.assertEqual(stray.settled("jump", [3.0, 2.6, 2.9, 2.7, 3.1]), ("pass", 4))
+        self.assertEqual(stray.settled("breath", [np.inf] * 4, None, False), ("mute", None))
+        self.assertEqual(stray.settled("jump", [3.0, 2.6, 2.9, 2.7], None, False), ("pass", 1))
+        self.assertEqual(stray.settled("jump", [3.0, 2.6, 2.9, 2.7, 3.1], None, True), ("pass", 4))
+
+    def test_a_place_is_not_read_again_where_the_sound_still_to_play_would_run_out(self) -> None:
+        self.assertEqual(stray.settled("breath", [np.inf], 0.1, False), ("mute", None))
+        self.assertEqual(stray.settled("breath", [np.inf], 2.0, False), ("again", None))
+        self.assertEqual(stray.settled("jump", [3.0], 0.1, False), ("again", None))
+        self.assertEqual(stray.settled("jump", [2.6, 3.0], 0.1, False), ("pass", 0))
 
 
 if __name__ == "__main__":

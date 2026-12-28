@@ -36,6 +36,8 @@ READ_UNDER_CLIP_DB = 5.0
 # Frames kept back before where a doubt starts, the times one place is read again, and the fade at a mute's ends.
 BACK = 3
 TRIES = 3
+# About what reading a place again takes, in seconds: with less sound than this still to play, it would break the line.
+READING_S = 0.4
 FADE = reading.RATE // 200
 # How far past where a stray sound was found its place still reaches.
 PAST = reading.RATE // 4
@@ -348,20 +350,26 @@ class Judge:
 
 @dataclass
 class Place:
-    """A place being read again: the frame it is read from, and each reading's pitch ratio and frames from there."""
+    """A place being read again: the frame it is read from, each reading's pitch ratio and frames from there, and whether
+    it has been given up on."""
 
     frame: int
     ratios: list = field(default_factory=list)
     takes: list = field(default_factory=list)
+    given_up: bool = False
 
 
-def settled(kind: str, ratios: list) -> tuple[str, int | None]:
+def settled(kind: str, ratios: list, ahead: float | None, given_up: bool) -> tuple[str, int | None]:
     """What is done with a place whose readings so far were all stray, `ratios` one a reading: read it `again`, `mute`
-    its breath, or let the jump `pass` in the reading the answer names, the lowest of those read."""
-    if len(ratios) <= TRIES:
+    its breath, or let the jump `pass` in the reading the answer names. It is read again `TRIES` times, but not where the
+    `ahead` seconds of sound still to play (None before the line's first) would run out meanwhile, a jump's first time
+    excepted; giving up, the jump's lowest reading passes, and afterwards the one at hand."""
+    hurried = ahead is not None and ahead < READING_S and (kind != "jump" or len(ratios) > 1)
+
+    if not (given_up or hurried or len(ratios) > TRIES):
         return "again", None
 
     if kind != "jump":
         return "mute", None
 
-    return "pass", int(np.argmin(ratios)) if len(ratios) == TRIES + 1 else len(ratios) - 1
+    return "pass", len(ratios) - 1 if given_up else int(np.argmin(ratios))

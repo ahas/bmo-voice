@@ -704,7 +704,7 @@ class Mouth:
 
     def judged(self, line: Line, sound: np.ndarray) -> tuple[np.ndarray, bool]:
         """What of the sound may go out, and whether the bundle was taken back to be read again. A stray sound is read
-        again `stray.TRIES` times at one place, and after that goes out muted or in its lowest reading."""
+        again at its place while `stray.settled` says so, and after that goes out muted or in its lowest reading."""
         judge = line.judge
         out, flag = judge.take(sound)
         parts = [out]
@@ -717,7 +717,14 @@ class Mouth:
             frames = line.strand.tokens[:, line.prompt.shape[1]:][:, :len(line.codes)]
             place.ratios.append(flag.ratio)
             place.takes.append(frames[:, place.frame:].copy())
-            outcome, take = stray.settled(flag.kind, place.ratios)
+            standing = line.standing
+            ahead = None
+            if standing.first_at is not None:
+                made_s = standing.made_s + sum(map(len, parts)) / reading.RATE
+                ahead = made_s - (time.monotonic() - standing.first_at)
+
+            outcome, take = stray.settled(flag.kind, place.ratios, ahead, place.given_up)
+            place.given_up = outcome != "again"
             high = f" at {flag.ratio:.1f} times the voice's pitch" if flag.kind == "jump" else ""
             journal(f"a stray {flag.kind}{high}, reading {len(place.ratios)} of its place: "
                     f"{outcome}{'' if take is None else f' reading {take + 1}'}")

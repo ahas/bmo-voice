@@ -556,8 +556,9 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
   first 0.2 s of audible sound leave together.
 - **No stray sound goes out.** Before the effect, the sound is judged against the pitch and loudness of the last 6 s of
   the answer's speech, the clip's until 0.5 s of it is heard: a breath that rings like a voice, a breath too long or too
-  loud and a syllable far above the voice are held and their frames read again, three times at one place. A breath still
-  stray then goes out as a pause of its length, and a syllable in the lowest of its readings. A laugh is not judged.
+  loud and a syllable far above the voice are held and their frames read again, three times at one place at most and
+  fewer where the line would run dry meanwhile. A breath
+  still stray then goes out as a pause of its length, and a syllable in the lowest of its readings. A laugh is not judged.
 - **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A
   sentence of the same answer is a further turn of one conversation, read after the one before it; the last four answers
   are carried.
