@@ -1,9 +1,10 @@
 //! What keeps each voice of a live talk one voice (`docs/boundary-api.md`, 「The policy」). The diarizer tells voices
 //! apart within one sound alone, so it hears every new step behind a memory of the talk's speech, and each of its
 //! channels is the voice the memory already holds in the same frames. The memory is of speech, not of time: the latest
-//! speech, each voice's latest speech however old, and the sound just heard as it came. It is held in memory only.
+//! speech, the latest speech of each of the voices that spoke last however old, and the sound just heard as it came. A
+//! voice beyond those is known by the print kept of it. It is held in memory only.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,8 +33,10 @@ const AGAIN: usize = FRAMES_A_SECOND;
 pub struct Rules {
   /// The most frames of the latest speech heard again.
   pub memory: usize,
-  /// The frames of each voice's latest speech heard again however old.
+  /// The frames of a voice's latest speech heard again however old.
   pub voice_memory: usize,
+  /// The most voices whose speech is kept however old, those that spoke last.
+  pub voices_most: usize,
   /// The frames just heard that are heard again as they came.
   pub tail: usize,
   /// How long a talk nobody spoke in is kept.
@@ -48,6 +51,7 @@ impl Rules {
     Self {
       memory: live.memory_seconds as usize * FRAMES_A_SECOND,
       voice_memory: live.voice_memory_seconds as usize * FRAMES_A_SECOND,
+      voices_most: live.voices_most,
       tail: (live.tail_ms / FRAME_MS) as usize,
       forget: Duration::from_secs(POLICY.speakers.talk_forget_minutes * 60),
     }
@@ -65,6 +69,26 @@ pub struct Heard {
   pub frames: Vec<Vec<u32>>,
   /// Whether each of those frames holds speech no number is given to.
   pub unnumbered: Vec<bool>,
+}
+
+/// What the latest hearing cost.
+#[derive(Clone, Copy, Debug)]
+pub struct Cost {
+  /// The sound the diarizer was fed, in milliseconds.
+  pub fed_ms: u64,
+  /// The voices whose sound is still kept.
+  pub kept_voices: usize,
+  /// The voices numbered so far.
+  pub voices: u32,
+  pub diarize_ms: u64,
+  pub print_ms: u64,
+}
+
+// The print of a voice and the last frame of the sound it was made from.
+#[derive(Debug)]
+struct Print {
+  at: u64,
+  of: Vec<f32>,
 }
 
 // Ten milliseconds of a talk and who speaks in them.
@@ -85,6 +109,8 @@ pub struct Tracker {
   tail: VecDeque<Frame>,
   heard: u64,
   voices: u32,
+  prints: HashMap<u32, Print>,
+  cost: Option<Cost>,
   spoke: Instant,
 }
 
@@ -99,8 +125,15 @@ impl Tracker {
       tail: VecDeque::new(),
       heard: 0,
       voices: 0,
+      prints: HashMap::new(),
+      cost: None,
       spoke: now,
     }
+  }
+
+  /// The cost of the latest hearing taken in.
+  pub fn cost(&self) -> Option<Cost> {
+    self.cost
   }
 
   /// Takes in `fresh`, the next whole frames of the talk: `voices` is the diarizer and `print` the unit embedding of
@@ -122,7 +155,9 @@ impl Tracker {
 
     let kept = self.memory.len() + self.tail.len();
     let sounds: Vec<&[i16; FRAME_SAMPLES]> = self.kept().map(|frame| &frame.samples).chain(fresh).collect();
-    let active = voices(sound_of(sounds.iter().copied())).await?;
+    let fed_ms = sounds.len() as u64 * FRAME_MS;
+    let mut diarizing = Duration::ZERO;
+    let active = timed(&mut diarizing, voices(sound_of(sounds.iter().copied()))).await?;
 
     if active.len() != sounds.len() {
       return Err(format!("the diarizer answered {} frames of {}", active.len(), sounds.len()));
@@ -135,6 +170,8 @@ impl Tracker {
 
     let mut made = self.voices;
     let mut taken: Vec<(usize, u32)> = Vec::new();
+    let mut renewed: HashMap<u32, Print> = HashMap::new();
+    let mut printing = Duration::ZERO;
 
     for channel in channels {
       if speaks(channel) < LEAST {
@@ -148,18 +185,27 @@ impl Tracker {
         None => {
           let spoken =
             sounds.iter().zip(&active).filter(|(_, frame)| frame[channel]).map(|(sound, _)| *sound);
-          let own = print(sound_of(spoken)).await?;
+          let own = timed(&mut printing, print(sound_of(spoken))).await?;
           let mut nearest: Option<(f32, u32)> = None;
 
           for voice in (1..=self.voices).filter(free) {
-            let held: Vec<_> = self.kept().filter(|frame| frame.voices.contains(&voice)).collect();
+            if !renewed.contains_key(&voice) {
+              let held: Vec<_> = self
+                .kept()
+                .filter(|frame| frame.voices.contains(&voice))
+                .map(|frame| (frame.at, &frame.samples))
+                .collect();
+              let renewal = renewal(self.prints.get(&voice), &held, &mut print);
 
-            if held.len() < LEAST_VOICE {
-              continue;
+              if let Some(new) = timed(&mut printing, renewal).await? {
+                renewed.insert(voice, new);
+              }
             }
 
-            let other = print(sound_of(held.iter().map(|frame| &frame.samples))).await?;
-            let score = own.iter().zip(&other).map(|(a, b)| a * b).sum::<f32>();
+            let Some(other) = renewed.get(&voice).or_else(|| self.prints.get(&voice)) else {
+              continue;
+            };
+            let score = own.iter().zip(&other.of).map(|(a, b)| a * b).sum::<f32>();
 
             if score >= SAME_PRINT && nearest.is_none_or(|(best, _)| score > best) {
               nearest = Some((score, voice));
@@ -180,9 +226,43 @@ impl Tracker {
       taken.push((channel, voice));
     }
 
-    self.voices = made;
+    let heard = self.judged(&active[kept..], &active[..kept], &taken);
+    let after = self.after(fresh, &heard);
+    let latest = latest_voices(after.iter().map(|&(at, voices, _)| (at, voices)), self.rules.voices_most);
+    let released: BTreeSet<u32> = after
+      .iter()
+      .flat_map(|(_, voices, _)| *voices)
+      .filter(|voice| !latest.contains(voice))
+      .copied()
+      .collect();
 
-    Ok(self.written(fresh, &active[kept..], &active[..kept], &taken, now))
+    for voice in released {
+      let held: Vec<_> = after
+        .iter()
+        .filter(|(_, voices, _)| voices.contains(&voice))
+        .map(|&(at, _, samples)| (at, samples))
+        .collect();
+      let known = renewed.get(&voice).or_else(|| self.prints.get(&voice));
+
+      if let Some(new) = timed(&mut printing, renewal(known, &held, &mut print)).await? {
+        renewed.insert(voice, new);
+      }
+    }
+
+    // Nothing of the tracker changes above, where a model may fail.
+    self.voices = made;
+    self.prints.extend(renewed);
+    self.write(fresh, &heard, now);
+    self.settle(&latest);
+    self.cost = Some(Cost {
+      fed_ms,
+      kept_voices: self.kept().flat_map(|frame| &frame.voices).collect::<BTreeSet<_>>().len(),
+      voices: self.voices,
+      diarize_ms: diarizing.as_millis() as u64,
+      print_ms: printing.as_millis() as u64,
+    });
+
+    Ok(heard)
   }
 
   fn kept(&self) -> impl Iterator<Item = &Frame> {
@@ -207,18 +287,17 @@ impl Tracker {
       .map(|(_, voice)| voice)
   }
 
-  // Writes down who spoke, in the new frames and again in the last second before them, and lets go what no later
-  // hearing takes.
-  fn written(
-    &mut self,
-    fresh: &[[i16; FRAME_SAMPLES]],
-    new: &[[bool; VOICES]],
-    before: &[[bool; VOICES]],
-    taken: &[(usize, u32)],
-    now: Instant,
-  ) -> Heard {
+  // Who spoke, in the new frames and again in the last second before them.
+  fn judged(&self, new: &[[bool; VOICES]], before: &[[bool; VOICES]], taken: &[(usize, u32)]) -> Heard {
     let again = AGAIN.min(self.tail.len());
-    let judge = |voices: &mut Vec<u32>, active: &[bool; VOICES]| {
+    let earlier = self.tail.iter().skip(self.tail.len() - again).map(|frame| frame.voices.clone());
+    let judged = earlier
+      .chain(new.iter().map(|_| Vec::new()))
+      .zip(before[before.len() - again..].iter().chain(new));
+    let mut frames = Vec::with_capacity(again + new.len());
+    let mut unnumbered = Vec::with_capacity(again + new.len());
+
+    for (mut voices, active) in judged {
       for &(channel, voice) in taken {
         voices.retain(|&held| held != voice);
 
@@ -228,38 +307,9 @@ impl Tracker {
       }
 
       voices.sort_unstable();
-    };
-    let mut frames = Vec::with_capacity(again + fresh.len());
-    let mut unnumbered = Vec::with_capacity(again + fresh.len());
-    let unnamed = |voices: &[u32], active: &[bool; VOICES]| voices.is_empty() && active.contains(&true);
-
-    let earlier = self.tail.len() - again;
-
-    for (frame, active) in self.tail.iter_mut().skip(earlier).zip(&before[before.len() - again..]) {
-      judge(&mut frame.voices, active);
-      unnumbered.push(unnamed(&frame.voices, active));
-      frames.push(frame.voices.clone());
+      unnumbered.push(voices.is_empty() && active.contains(&true));
+      frames.push(voices);
     }
-
-    for (samples, active) in fresh.iter().zip(new) {
-      let mut voices = Vec::new();
-
-      judge(&mut voices, active);
-      unnumbered.push(unnamed(&voices, active));
-      frames.push(voices.clone());
-      self.tail.push_back(Frame {
-        at: self.heard,
-        samples: *samples,
-        voices,
-      });
-      self.heard += 1;
-    }
-
-    if frames.iter().any(|voices| !voices.is_empty()) {
-      self.spoke = now;
-    }
-
-    self.settle();
 
     Heard {
       tracker: self.id,
@@ -269,9 +319,49 @@ impl Tracker {
     }
   }
 
+  // Every frame as it will stand once `heard` is written: where it is, who speaks in it and its sound.
+  fn after<'a>(
+    &'a self,
+    fresh: &'a [[i16; FRAME_SAMPLES]],
+    heard: &'a Heard,
+  ) -> Vec<(u64, &'a [u32], &'a [i16; FRAME_SAMPLES])> {
+    let earlier = self.memory.len() + self.tail.len() - heard.before;
+    let as_it_was = self.kept().take(earlier).map(|frame| (frame.at, &frame.voices[..], &frame.samples));
+    let again = self.kept().skip(earlier).map(|frame| (frame.at, &frame.samples));
+    let new = (self.heard..).zip(fresh);
+    let judged = again
+      .chain(new)
+      .zip(&heard.frames)
+      .map(|((at, samples), voices)| (at, &voices[..], samples));
+
+    as_it_was.chain(judged).collect()
+  }
+
+  fn write(&mut self, fresh: &[[i16; FRAME_SAMPLES]], heard: &Heard, now: Instant) {
+    let (again, new) = heard.frames.split_at(heard.before);
+    let earlier = self.tail.len() - again.len();
+
+    for (frame, voices) in self.tail.iter_mut().skip(earlier).zip(again) {
+      frame.voices.clone_from(voices);
+    }
+
+    for (samples, voices) in fresh.iter().zip(new) {
+      self.tail.push_back(Frame {
+        at: self.heard,
+        samples: *samples,
+        voices: voices.clone(),
+      });
+      self.heard += 1;
+    }
+
+    if heard.frames.iter().any(|voices| !voices.is_empty()) {
+      self.spoke = now;
+    }
+  }
+
   // Moves the frames that left the tail into the memory where speech is near them, and trims the memory to the latest
-  // speech and each voice's own latest.
-  fn settle(&mut self) {
+  // speech and the own latest of each of `latest_voices`.
+  fn settle(&mut self, latest_voices: &[u32]) {
     while self.tail.len() > self.rules.tail {
       let Some(frame) = self.tail.pop_front() else {
         break;
@@ -289,14 +379,14 @@ impl Tracker {
     let latest = self.memory.len().saturating_sub(self.rules.memory);
     let mut own: BTreeSet<usize> = BTreeSet::new();
 
-    for voice in 1..=self.voices {
+    for voice in latest_voices {
       own.extend(
         self
           .memory
           .iter()
           .enumerate()
           .rev()
-          .filter(|(_, frame)| frame.voices.contains(&voice))
+          .filter(|(_, frame)| frame.voices.contains(voice))
           .take(self.rules.voice_memory)
           .map(|(at, _)| at),
       );
@@ -311,6 +401,50 @@ impl Tracker {
       kept
     });
   }
+}
+
+// The `most` voices that spoke last in `frames`, given in the talk's order.
+fn latest_voices<'a>(frames: impl Iterator<Item = (u64, &'a [u32])>, most: usize) -> Vec<u32> {
+  let mut last: BTreeMap<u32, u64> = BTreeMap::new();
+
+  for (at, voices) in frames {
+    last.extend(voices.iter().map(|&voice| (voice, at)));
+  }
+
+  let mut latest: Vec<(u32, u64)> = last.into_iter().collect();
+
+  latest.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+  latest.into_iter().take(most).map(|(voice, _)| voice).collect()
+}
+
+// A print of the sound `held` of a voice, where `known` misses some of it and it is long enough to print.
+async fn renewal<P>(
+  known: Option<&Print>,
+  held: &[(u64, &[i16; FRAME_SAMPLES])],
+  print: &mut impl FnMut(Vec<f32>) -> P,
+) -> Result<Option<Print>, String>
+where
+  P: Future<Output = Result<Vec<f32>, String>>,
+{
+  let Some(&(at, _)) = held.last() else {
+    return Ok(None);
+  };
+
+  if held.len() < LEAST_VOICE || known.is_some_and(|known| known.at >= at) {
+    return Ok(None);
+  }
+
+  let of = print(sound_of(held.iter().map(|&(_, samples)| samples))).await?;
+
+  Ok(Some(Print { at, of }))
+}
+
+async fn timed<T>(spent: &mut Duration, work: impl Future<Output = T>) -> T {
+  let began = Instant::now();
+  let done = work.await;
+
+  *spent += began.elapsed();
+  done
 }
 
 fn sound_of<'a>(frames: impl Iterator<Item = &'a [i16; FRAME_SAMPLES]>) -> Vec<f32> {

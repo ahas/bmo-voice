@@ -63,6 +63,8 @@ pub struct LivePolicy {
   pub memory_seconds: u64,
   /// The latest speech, in seconds, of each voice the diarizer hears again whatever its age.
   pub voice_memory_seconds: u64,
+  /// The most voices whose latest speech is heard again whatever its age, those that spoke last.
+  pub voices_most: usize,
   /// The sound just before the new one, in milliseconds, the diarizer hears again as it came.
   pub tail_ms: u64,
   /// The sound, in milliseconds, between two askings of the sound tagger.

@@ -1352,7 +1352,8 @@ held after the last voice, and `early_pause_ms`, `early_probability` and `probab
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one,
 and `rest_ms`, the silence after which a part with more to come is told rested.
 And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `step_most_ms`, the most one hearing takes, `memory_seconds`,
-the latest speech heard again, `voice_memory_seconds`, each voice's latest speech heard again whatever its age, and
+the latest speech heard again, `voice_memory_seconds`, a voice's latest speech heard again whatever its age,
+`voices_most`, how many of the voices that spoke last have theirs so (one beyond them is known by the print kept of it), and
 `tail_ms`, the sound just before the new one.
 The same table holds how a talk's other sounds are told (「Spoken talk」): `sound_every_ms`, `sound_window_ms`,
 `sound_least_ms`, `sound_starts`, `sound_ends`, `sound_ends_after_ms`, `sound_told_after_ms`,

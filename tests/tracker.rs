@@ -2,7 +2,8 @@
 //! amplitude, the stand-in diarizer gives the voices it is fed channels in another order at every hearing, and the
 //! stand-in print is useless unless a test says otherwise, so that only the memory can know a voice again.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use bmo_voice::speech::live_models::{FRAME_SAMPLES, VOICES};
@@ -18,6 +19,8 @@ struct Talk {
   hearings: Cell<usize>,
   longest_fed: Cell<usize>,
   prints: Cell<usize>,
+  /// The speaker of every sound printed.
+  printed: RefCell<Vec<i16>>,
   /// A speaker the diarizer gives no channel to.
   unheard: Cell<Option<i16>>,
   now: Instant,
@@ -29,6 +32,7 @@ impl Talk {
       hearings: Cell::new(0),
       longest_fed: Cell::new(0),
       prints: Cell::new(0),
+      printed: RefCell::default(),
       unheard: Cell::new(None),
       now: Instant::now(),
     }
@@ -64,13 +68,22 @@ impl Talk {
         self.now,
         |fed| async move {
           self.longest_fed.set(self.longest_fed.get().max(fed.len() / FRAME_SAMPLES));
+
+          let speaker = |frame: &[f32]| (frame[0] * 32_768.0) as i16;
+          let present: BTreeSet<i16> =
+            fed.chunks(FRAME_SAMPLES).map(speaker).filter(|&who| who != QUIET).collect();
+
+          assert!(present.len() <= VOICES, "{present:?}");
+
           Ok(
             fed
               .chunks(FRAME_SAMPLES)
               .map(|frame| {
-                let speaker = (frame[0] * 32.768).round() as usize;
-                let heard = speaker > 0 && self.unheard.get() != Some((frame[0] * 32_768.0) as i16);
-                std::array::from_fn(|channel| heard && channel == (speaker + turn) % VOICES)
+                let who = speaker(frame);
+                let place = present.iter().position(|&other| other == who);
+                let heard = place.filter(|_| self.unheard.get() != Some(who));
+
+                std::array::from_fn(|channel| heard.is_some_and(|place| channel == (place + turn) % VOICES))
               })
               .collect(),
           )
@@ -78,6 +91,7 @@ impl Talk {
         |sound| {
           let call = self.prints.replace(self.prints.get() + 1);
           let speaker = (sound[0] * 32_768.0) as i16;
+          self.printed.borrow_mut().push(speaker);
           let mut print = vec![0.0; 512];
           match alike {
             Some((a, b)) if speaker == a || speaker == b => print[0] = 1.0,
@@ -138,6 +152,33 @@ async fn a_channel_no_memory_places_is_the_voice_whose_print_it_matches() {
   talk.unheard.set(Some(FIRST));
 
   assert_eq!(talk.says(&mut tracker, THIRD, 2.0, Some((FIRST, THIRD))).await, [1]);
+}
+
+#[tokio::test]
+async fn the_sound_fed_stays_bounded_and_a_voice_let_go_is_known_again_by_its_print() {
+  let talk = Talk::new();
+  let mut tracker = Tracker::new(Rules::policy(), talk.now);
+  let speaker = |number: i16| number * FIRST;
+  let alike = Some((FIRST, FIRST));
+
+  for number in 1..=10 {
+    assert_eq!(talk.says(&mut tracker, speaker(number), 4.0, alike).await, [number as u32]);
+  }
+
+  talk.says(&mut tracker, speaker(10), 30.0, alike).await;
+
+  assert!(
+    talk.longest_fed.get() <= 2_000 + 6 * 400 + 160 + FRAMES_A_STEP,
+    "{}",
+    talk.longest_fed.get()
+  );
+
+  talk.printed.borrow_mut().clear();
+
+  assert_eq!(talk.says(&mut tracker, FIRST, 2.0, alike).await, [1]);
+
+  // The one that came back, and the one it pushes beyond the six. Those let go before keep the prints made then.
+  assert_eq!(*talk.printed.borrow(), [FIRST, speaker(5)]);
 }
 
 #[tokio::test]

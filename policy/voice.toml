@@ -84,10 +84,11 @@ rest_ms = 2000
 step_ms = 200
 # The most new sound one hearing takes where the diarizer has fallen behind.
 step_most_ms = 400
-# What the diarizer hears again before the new sound: the latest speech, each voice's latest speech whatever its
-# age, and the sound just before the new one as it came.
+# What the diarizer hears again before the new sound: the latest speech, the latest speech, whatever its age, of
+# each of the `voices_most` voices that spoke last, and the sound just before the new one as it came.
 memory_seconds = 20
 voice_memory_seconds = 4
+voices_most = 6
 tail_ms = 1600
 # Every `sound_every_ms` the sound tagger hears what of the latest `sound_window_ms` nobody speaks in, where that runs
 # `sound_least_ms`. A class is heard from `sound_starts` on, and has ended once under `sound_ends` for
