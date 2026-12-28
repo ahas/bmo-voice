@@ -641,6 +641,8 @@ class Hearer:
         lines said before or names to listen for are given, a second answer is made after them beside the first."""
         from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
 
+        import torch
+
         language = None if language is None else resolve_language(language)
         heard_in = None if heard_in is None else resolve_language(heard_in)
         short = len(sound) <= SHORT_SECONDS * HEAR_RATE
@@ -689,7 +691,7 @@ class Hearer:
         def in_the_named(model):
             # The answer always opens with the word "language", so its name is the first step there is to weigh.
             inputs = self._inputs(model, sound, [turn + "language" for turn in turns])
-            chances, cache = self._name_chances(model, inputs)
+            chances, cache, _ = self._name_chances(model, inputs)
             bare = chances[0]
             plain = max(bare, key=bare.get)
 
@@ -712,19 +714,28 @@ class Hearer:
             return taken(*decode(model, inputs, cache), name, sure, start)
 
         def in_the_heard(model):
-            # The language heard and the prefix are written on at once, and the same pass names the sound where the
-            # name stands, so going on costs no pass more than a given language does.
+            # The language heard and the prefix are written on at once, and one pass over the whole of it names the
+            # sound where the name stands and gives the first token after it, so going on costs no pass more than a
+            # given language does.
             inputs = self._inputs(model, sound, [self.turn + "language"])
             place = len(inputs["input_ids"][0]) - 1
             whole = self._written(model, inputs, [0], [written(heard_in, kept)])
-            chances, cache = self._name_chances(
-                model, {**inputs, **{key: value[:, :-1] for key, value in whole.items()}}, place)
+            chances, cache, following = self._name_chances(model, {**inputs, **whole}, place)
             bare = chances[0]
 
             if max(bare, key=bare.get) != heard_in:
                 return in_the_named(model)
 
-            return taken(*decode(model, whole, cache), heard_in, strong(lead(bare, heard_in)), kept)
+            first = int(following[0].argmax())
+            answer = [first]
+
+            if first not in self.ends:
+                ends = {"input_ids": first, "attention_mask": 1}
+                longer = {key: torch.cat([value, torch.tensor([[ends[key]]], device=model.device)], dim=1)
+                          for key, value in whole.items()}
+                answer += self._take_down(model, longer, len(sound), cache=cache, taken=1)[0][0]
+
+            return taken([answer], None, heard_in, strong(lead(bare, heard_in)), kept)
 
         if language is not None:
             take = in_the_given
@@ -776,23 +787,23 @@ class Hearer:
         return self.reader(text=prompts, audio=[sound] * len(prompts), sampling_rate=HEAR_RATE,
                            return_tensors="pt", padding=True).to(model.device, model.dtype)
 
-    def _name_chances(self, model, inputs, place: int | None = None) -> tuple[list[dict[str, float]], object]:
-        """The log probability each prompt gives each language's name, where the prompt ends or at `place`, and what
-        the model keeps of the prompts."""
+    def _name_chances(self, model, inputs, place: int | None = None) -> tuple[list[dict[str, float]], object, object]:
+        """The log probability each prompt gives each language's name, where the prompt ends or at `place`, what the
+        model keeps of the prompts, and each prompt's logits at its end."""
         import torch
 
         # Each row is numbered from its own start, as the decoding that goes on from this cache numbers it.
         mask = inputs["attention_mask"]
         positions = (mask.cumsum(-1) - 1) * mask
-        kept = 1 if place is None else torch.tensor([place], device=model.device)
+        kept = 1 if place is None else torch.tensor([place, len(inputs["input_ids"][0]) - 1], device=model.device)
 
         with torch.inference_mode():
             named = model(**inputs, position_ids=positions, use_cache=True, logits_to_keep=kept)
 
-        rows = named.logits[:, -1].float().log_softmax(-1)
+        rows = named.logits[:, 0].float().log_softmax(-1)
 
         return ([{name: float(row[token]) for token, name in self.names.items()} for row in rows],
-                named.past_key_values)
+                named.past_key_values, named.logits[:, -1])
 
     def _go_on(self, model, inputs, cache, rows: list[int], endings: list[list[int]]) -> dict:
         """The inputs that go on from the named prompts, the cache left holding the same rows. The sound is in the cache
@@ -819,12 +830,13 @@ class Hearer:
         }
 
     def _take_down(self, model, inputs, samples: int, followings: list | None = None,
-                   cache=None) -> tuple[list[list[int]], tuple | None]:
-        """The tokens answered to each row of the inputs, and for a short sound each step's logits."""
+                   cache=None, taken: int = 0) -> tuple[list[list[int]], tuple | None]:
+        """The tokens answered to each row of the inputs, and for a short sound each step's logits. `taken` of the
+        sound's most tokens already stand in the inputs."""
         import torch
 
         width = len(inputs["input_ids"][0])
-        options = {"max_new_tokens": HEAR_TOKENS_BASE + HEAR_TOKENS_PER_SECOND * samples // HEAR_RATE}
+        options = {"max_new_tokens": HEAR_TOKENS_BASE + HEAR_TOKENS_PER_SECOND * samples // HEAR_RATE - taken}
 
         if cache is not None:
             options["past_key_values"] = cache

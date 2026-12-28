@@ -311,6 +311,10 @@ def tensor(data, device=None):
     return numpy.array(data)
 
 
+def cat(values, dim):
+    return numpy.concatenate(values, axis=dim)
+
+
 class cuda:
     @staticmethod
     def empty_cache():
@@ -550,8 +554,8 @@ def of(value, language, otherwise):
 
 class Cache:
     # What the naming keeps of its prompts, its rows picked and repeated as the decoding after it asks.
-    def __init__(self, prompts, samples, width):
-        self.prompts, self.samples, self.width = prompts, samples, width
+    def __init__(self, prompts, samples, width, ahead=False):
+        self.prompts, self.samples, self.width, self.ahead = prompts, samples, width, ahead
 
     def batch_select_indices(self, rows):
         self.prompts = [self.prompts[row] for row in rows]
@@ -600,18 +604,33 @@ class AutoModelForMultimodalLM:
             for name in ("Korean", "English", "None"):
                 logits[row, 0, NAMING[f" {name}"]] = chances.get(name, -20.0)
 
-        return Named(logits, Cache(written, samples, len(input_ids[0])))
+        if isinstance(logits_to_keep, int):
+            return Named(logits, Cache(written, samples, len(input_ids[0])))
+
+        # Asked where the names stand and at the end too, the end gives the first token of what is taken down.
+        language = written[0].split("language ")[-1].split("<asr_text>")[0]
+        first = [*of(says["plain"], language, "").encode(), END][0] if "plain" in says else samples
+        ended = np.full((len(prompts), 2, max(max(NAMING.values()), samples, END) + 1), -1000.0).view(Scores)
+        ended[:, 0, :logits.shape[2]] = logits[:, 0]
+        ended[:, 1, first] = 0.0
+
+        return Named(ended, Cache(written, samples, len(input_ids[0]), ahead=True))
 
     def generate(self, input_ids, attention_mask, max_new_tokens, output_logits, return_dict_in_generate, prompt=None,
                  prompts=None, samples=None, past_key_values=None, logits_processor=()):
         self.room()
 
+        taken = 0
+
         if past_key_values is not None:
             cache = past_key_values
+            # The first token after the prompt may come already taken, at the end of the inputs.
+            taken = 1 if cache.ahead else 0
             samples = cache.samples
-            prompts = [before + AutoProcessor.tokenizer.decode_written(
-                           [token for token, seen in zip(row[cache.width:], mask[cache.width:]) if seen])
-                       for before, row, mask in zip(cache.prompts, input_ids.tolist(), attention_mask.tolist())]
+            prompts = cache.prompts if cache.ahead else [
+                before + AutoProcessor.tokenizer.decode_written(
+                    [token for token, seen in zip(row[cache.width:], mask[cache.width:]) if seen])
+                for before, row, mask in zip(cache.prompts, input_ids.tolist(), attention_mask.tolist())]
 
         said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompts[0], prompts=prompts,
              most=max_new_tokens)
@@ -620,6 +639,7 @@ class AutoModelForMultimodalLM:
         # A prompt after some context is answered "named", one without "plain".
         wanted = [list(of(says["named" if one.startswith("<turn ") else "plain"], language, "").encode())
                   if "plain" in says else [samples] for one, language in zip(prompts, languages)]
+        wanted = [want[taken:] for want in wanted]
         rows = [[] for _ in prompts]
         logits = []
         ids = input_ids
@@ -2619,6 +2639,21 @@ class HearingTest(ServerCase):
         self.assertEqual(len([one for one in self.asked() if "naming" in one and one["naming"] == 56_000]), 1)
         self.assertEqual(heard("ko"), ("go on over  heard 56000 samples", "Korean"))
         self.assertEqual(heard("English"), ("heard 56000 samples", "Korean"))
+
+        # One pass over the whole of the prompt gives the first token, and what is taken down is what a given
+        # language takes down, an end as that first token among it.
+        for said in ("Yes and more", ""):
+            (self.applio / "hearer-says").write_text(json.dumps({"plain": said, "named": said}))
+
+            try:
+                query = f"?{urllib.parse.urlencode({'language': 'ko', 'prefix': 'go on over there'})}"
+                given = self.hear(self.spoken(seconds=3.5), query)[1]["text"]
+                before = len([one for one in self.asked() if "steps" in one])
+                self.assertEqual(heard("Korean"), (given, "Korean"))
+                self.assertEqual(given, f"go on over {said}".strip())
+                self.assertEqual(len([one for one in self.asked() if "steps" in one]) - before, 1 if said else 0)
+            finally:
+                (self.applio / "hearer-says").unlink()
 
         for query in ("?prefix=go", "?heard=ko", "?heard=ko&prefix=go&language=ko", "?heard=xx&prefix=go"):
             self.assertEqual(self.hear(self.spoken(), query)[0], 400, query)
