@@ -581,8 +581,8 @@ any other way.
     Each piece after them, and each piece of the speech an alert opening the line waits for, is on the speech answer's
     clock.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
-- **A line of a live talk** names in `talk`, 1 to 64 characters, the talk it is made in, and in `aheadOf` the briefings it is played
-  before, read only with `talk`. Where the voice's speech API is this service's own address, the line is asked of it
+- **A line of a live talk** names in `talk`, 1 to 64 characters, the talk it is made in, and in `aheadOf` the briefings it
+  is played before, read only with `talk`. Where the voice's speech API is this service's own address, the line is asked of it
   with `live`, every part of a line with alerts under the briefing's one `line`; another speech API is told nothing
   of it. A line a restart takes up again is asked without it.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`

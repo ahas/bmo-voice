@@ -3651,7 +3651,7 @@
               "string",
               "null"
             ],
-            "description": "The live talk the line belongs to, 1 to 64 characters; none for a line of no live talk."
+            "description": "The live talk the line is made in, by which its making is ordered, 1 to 64 characters; none for a line of none."
           },
           "aheadOf": {
             "type": "array",
