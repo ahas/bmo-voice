@@ -977,7 +977,9 @@ async fn a_call_on_a_node_is_bounded_by_its_silence_and_not_by_how_long_it_runs(
 
   hand.advance(Duration::from_secs(101));
 
-  let why = silent.rest.recv().await.expect("an end").err().expect("a failure");
+  let Some(Err(why)) = silent.rest.recv().await else {
+    panic!("the silent call ends in a failure");
+  };
 
   assert_eq!(why, "it said nothing for 100 s");
   until("the silent call outlived its failure", async || left_on(&node).is_empty()).await;
