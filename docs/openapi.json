@@ -753,10 +753,10 @@
         "tags": [
           "briefings"
         ],
-        "summary": "The briefings, newest first, narrowed by room, line, kind and whether they await their line.",
+        "summary": "The briefings, newest first, narrowed by room, line, kind and whether they await their line; with `finishedAfter`, the auto-played ones that finished later, oldest finish first.",
         "responses": {
           "200": {
-            "description": "The briefings, newest first, narrowed by room, line, kind and whether they await their line.",
+            "description": "The briefings, newest first, narrowed by room, line, kind and whether they await their line; with `finishedAfter`, the auto-played ones that finished later, oldest finish first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -844,9 +844,23 @@
                 "null"
               ],
               "format": "int64",
-              "description": "The id of the last briefing read; the page starts below it."
+              "description": "The id of the last briefing read; the page starts below it, or with `finishedAfter` past it in that order."
             },
-            "description": "The id of the last briefing read; the page starts below it."
+            "description": "The id of the last briefing read; the page starts below it, or with `finishedAfter` past it in that order."
+          },
+          {
+            "name": "finishedAfter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "description": "Epoch milliseconds. Only the briefings a listener plays by itself, summaries and speeches the engine spoke and\nended done, that finished later, oldest finish first."
+            },
+            "description": "Epoch milliseconds. Only the briefings a listener plays by itself, summaries and speeches the engine spoke and\nended done, that finished later, oldest finish first."
           },
           {
             "name": "limit",
@@ -3503,6 +3517,14 @@
             "description": "Who asks the line, an opaque name kept with the line as given.",
             "default": null
           },
+          "talkAccount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The account whose live talk the line is said in, as the caller numbers it, kept as given; none where absent."
+          },
           "service": {
             "type": [
               "integer",
@@ -3681,6 +3703,15 @@
           "awaitsLine": {
             "type": "boolean",
             "description": "Whether it is a summary or a speech still awaiting its line."
+          },
+          "talkAccount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The account whose live talk it was said in, as its caller numbers it; null where it was said in none.",
+            "default": null
           },
           "voiceMessageId": {
             "type": [

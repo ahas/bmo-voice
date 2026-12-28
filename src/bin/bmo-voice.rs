@@ -191,6 +191,7 @@ async fn brief(
       plays,
       key: None,
       asked_by: None,
+      talk_account: None,
       service: None,
       alerts: vec![],
     })

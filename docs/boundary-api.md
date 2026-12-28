@@ -95,6 +95,12 @@ this tab, in the order they will play, under `bmo-briefing-queue`, the trial voi
 waiting trial voice out by writing true under `bmo-briefing-trial-drop`, which the player sets back to false. How the
 player plays is `docs/briefing-player.md`.
 
+A console whose page stands in an app that plays the briefings itself writes true under the shared state
+`bmo-briefing-host` before the player is put on. The player then follows no briefing from the engine and plays the
+trial voice alone. Such a console writes what the app plays under `bmo-briefing` itself, in the `BriefingShown` shape
+the player writes there (`client/app/domain/briefing.ts`), so the player draws it and its presses reach the console. The
+player writes that state over while it plays the trial voice, and clears it as the trial voice ends.
+
 ## Health
 
 `GET /health` answers `ready`, `reason` (null while ready) and `version`. A service that answers has its
@@ -481,8 +487,8 @@ any other way.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /briefings` | `voiceName`, `text`, `spoken?`, `laughs?`, `cries?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
-| `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `after`, `limit` | a page of briefings, newest first |
+| `POST /briefings` | `voiceName`, `text`, `spoken?`, `laughs?`, `cries?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `talkAccount?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
+| `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `finishedAfter?`, `after`, `limit` | a page of briefings, newest first; with `finishedAfter`, oldest finish first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
 | `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it or alerts are joined into it |
@@ -491,7 +497,12 @@ any other way.
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
   `chatId`, `messageId` (the line, null while it awaits one), `kind`, `title` (null where none was given),
   `voiceName`, `text` (what was spoken), `emotion`, `synthesisId`, `state`, `durationMs` (null until done),
-  `plays`, `awaitsLine`, `voiceMessageId`, `startedAt` and `finishedAt` (null until it ends).
+  `plays`, `awaitsLine`, `talkAccount`, `voiceMessageId`, `startedAt` and `finishedAt` (null until it ends).
+- **`talkAccount`** is the account whose live talk the line was said in, as the caller numbers it, null where it was
+  said in none; the engine keeps it as given.
+- **`finishedAfter`,** epoch milliseconds, lists only what a listener plays by itself, a `summary` or a `speech`
+  the engine spoke whose `plays` holds and that is `done`, and whose `finishedAt` is later, ordered by `finishedAt`
+  and then by id. `after` still names the last briefing read, and the page starts past it in that order.
 - **Three kinds, each saying how its line stands to the room:**
   - a `summary` is what a listener hears live: a line or two of a line's gist, written to be heard, with a
     one-line title a listener shows in place of the words; it may be spoken before its line stands;

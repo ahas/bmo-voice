@@ -8,7 +8,7 @@ use crate::wire::{Briefing, BriefingKind, BriefingQuery, SynthesisState};
 
 // Every column a briefing is answered from, its synthesis's beside its own.
 const COLUMNS: &str = r#"SELECT "b"."run_id", "b"."chat_id", "b"."message_id", "b"."kind", "b"."title",
-  "b"."synthesis_id", "b"."plays", "b"."awaits_line", "b"."voice_message_id", "b"."started_at",
+  "b"."synthesis_id", "b"."plays", "b"."awaits_line", "b"."talk_account", "b"."voice_message_id", "b"."started_at",
   "b"."finished_at", "s"."voice_name", "s"."text", "s"."emotion", "s"."state", "s"."duration_ms", "s"."sound_at", "s"."failure"
   FROM "voice_briefings" "b" LEFT JOIN "voice_syntheses" "s" ON "s"."id" = "b"."synthesis_id""#;
 
@@ -45,6 +45,7 @@ fn briefing_of(row: &QueryResult) -> Result<Briefing, StoreError> {
     failure: row.try_get("", "failure")?,
     plays: plays != 0,
     awaits_line: awaits_line != 0,
+    talk_account: row.try_get("", "talk_account")?,
     voice_message_id: row.try_get("", "voice_message_id")?,
     started_at: row.try_get("", "started_at")?,
     finished_at: row.try_get("", "finished_at")?,
@@ -59,6 +60,7 @@ pub struct Taken<'a> {
   pub title: Option<&'a str>,
   pub synthesis_id: i64,
   pub plays: bool,
+  pub talk_account: Option<i64>,
   pub at: i64,
 }
 
@@ -68,8 +70,8 @@ pub async fn insert(db: &DatabaseConnection, taken: &Taken<'_>) -> Result<i64, S
   let row = one(
     db,
     r#"INSERT INTO "voice_briefings" ("chat_id", "message_id", "kind", "title", "synthesis_id", "plays",
-         "awaits_line", "started_at")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING "run_id""#,
+         "awaits_line", "talk_account", "started_at")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING "run_id""#,
     vec![
       taken.chat_id.into(),
       Value::BigInt(taken.message_id),
@@ -78,6 +80,7 @@ pub async fn insert(db: &DatabaseConnection, taken: &Taken<'_>) -> Result<i64, S
       taken.synthesis_id.into(),
       i64::from(taken.plays).into(),
       i64::from(awaits).into(),
+      Value::BigInt(taken.talk_account),
       taken.at.into(),
     ],
   )
@@ -96,29 +99,46 @@ pub async fn get(db: &DatabaseConnection, id: i64) -> Result<Option<Briefing>, S
     .transpose()
 }
 
-/// The briefings a query narrows to, newest first, below `after`, at most `limit`.
+// A page in the order of the finishes: what a listener plays by itself, finished after `$7`, past the briefing `$5`.
+const FINISHED_AFTER: &str = r#""b"."finished_at" > $7 AND "b"."plays" = 1 AND "b"."kind" IN ('summary', 'speech')
+         AND "s"."state" = 'done'
+         AND ($5::bigint IS NULL OR ("b"."finished_at", "b"."run_id") >
+           (SELECT "finished_at", "run_id" FROM "voice_briefings" WHERE "run_id" = $5))"#;
+
+/// The briefings a query narrows to, at most `limit`: newest first below `after`, or with `finished_after` those a
+/// listener plays by itself, oldest finish first.
 pub async fn page(
   db: &DatabaseConnection,
   query: &BriefingQuery,
   limit: usize,
 ) -> Result<Vec<Briefing>, StoreError> {
+  let mut values = vec![
+    Value::BigInt(query.chat_id),
+    Value::BigInt(query.message_id),
+    Value::String(query.kind.map(|kind| Box::new(kind.as_str().to_owned()))),
+    Value::BigInt(query.awaits_line.map(i64::from)),
+    Value::BigInt(query.after),
+    (limit as i64).into(),
+  ];
+  let (range, order) = match query.finished_after {
+    None => (r#"($5::bigint IS NULL OR "b"."run_id" < $5)"#, r#""b"."run_id" DESC"#),
+    Some(finished_after) => {
+      values.push(finished_after.into());
+
+      (FINISHED_AFTER, r#""b"."finished_at", "b"."run_id""#)
+    }
+  };
+
   all(
     db,
     &format!(
       r#"{COLUMNS}
        WHERE ($1::bigint IS NULL OR "b"."chat_id" = $1) AND ($2::bigint IS NULL OR "b"."message_id" = $2)
          AND ($3::text IS NULL OR "b"."kind" = $3) AND ($4::bigint IS NULL OR "b"."awaits_line" = $4)
-         AND ($5::bigint IS NULL OR "b"."run_id" < $5)
-       ORDER BY "b"."run_id" DESC LIMIT $6"#
+         AND {range}
+       ORDER BY {order} LIMIT $6"#
     ),
-    vec![
-      Value::BigInt(query.chat_id),
-      Value::BigInt(query.message_id),
-      Value::String(query.kind.map(|kind| Box::new(kind.as_str().to_owned()))),
-      Value::BigInt(query.awaits_line.map(i64::from)),
-      Value::BigInt(query.after),
-      (limit as i64).into(),
-    ],
+    values,
   )
   .await?
   .iter()

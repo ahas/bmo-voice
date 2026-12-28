@@ -525,7 +525,7 @@ pub fn openapi() -> Value {
     operation(
       "listBriefings",
       "briefings",
-      "The briefings, newest first, narrowed by room, line, kind and whether they await their line.",
+      "The briefings, newest first, narrowed by room, line, kind and whether they await their line; with `finishedAfter`, the auto-played ones that finished later, oldest finish first.",
       Asked {
         parameters: query::<BriefingQuery>(&mut generator),
         body: None,

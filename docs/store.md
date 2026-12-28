@@ -92,6 +92,7 @@ briefings among them.
 | `synthesis_id` | the synthesis that spoke it; null on a row the engine did not speak |
 | `plays` | 1 where a listener plays it by itself, 0 where it does not |
 | `awaits_line` | 1 while a summary or a speech awaits its line, 0 otherwise |
+| `talk_account` | the account whose live talk it was said in, as its caller numbers it; null where it was said in none |
 | `voice_message_id` | the voice message a row from before the engine spoke briefings went out as; null on every other |
 | `sent_at` | when it ended done, in epoch milliseconds |
 | `seconds` | how long its sound runs, once it is done |

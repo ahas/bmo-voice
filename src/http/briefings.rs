@@ -205,6 +205,7 @@ pub(super) async fn create_briefing(
       title: asked.title.as_deref().map(str::trim).filter(|title| !title.is_empty()),
       synthesis_id,
       plays: asked.plays.unwrap_or(true),
+      talk_account: asked.talk_account,
       at,
     },
   )

@@ -5,6 +5,8 @@ states how the tabs of one browser share one voice, and what becomes of a briefi
 
 ## What comes to the player
 
+- **None comes where an app plays them.** A console that sets `bmo-briefing-host` (`docs/boundary-api.md`,
+  「The console face」) takes the briefings itself, and the player plays the trial voice alone.
 - **A briefing plays by itself** where it is a `summary` or a `speech` whose `plays` holds: from its first sound, or
   once it has ended done where the tab hears of it only then.
 - **One more than half an hour old** does not come from the stream. Its age counts from its first sound, or from its end

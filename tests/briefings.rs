@@ -13,7 +13,9 @@ use axum::http::{Request, StatusCode, header};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
+use bmo_voice::store;
 use bmo_voice::units::Units;
+use bmo_voice::wire::{BriefingKind, SynthesisState};
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnection;
 use sqlx::{Connection, Executor};
@@ -264,7 +266,8 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
     &engine,
     "POST",
     "/briefings",
-    Some(json!({ "voiceName": "voice-a", "text": "Hello, everyone.", "spoken": SPOKEN, "language": "ko", "chatId": ROOM, "kind": "speech" })),
+    Some(json!({ "voiceName": "voice-a", "text": "Hello, everyone.", "spoken": SPOKEN, "language": "ko", "chatId": ROOM, "kind": "speech",
+      "talkAccount": 7 })),
   )
   .await;
 
@@ -273,8 +276,15 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
   assert_eq!(speech["messageId"], Value::Null);
   assert_eq!(speech["awaitsLine"], true);
   assert_eq!(speech["plays"], true);
+  assert_eq!(speech["talkAccount"], 7);
 
   let id = speech["id"].as_i64().expect("an id");
+
+  ended(&engine, id).await;
+
+  let (_, told) = call(&engine, "GET", "/events?kinds=briefing.ended", None).await;
+
+  assert_eq!(told["items"][0]["data"]["talkAccount"], 7, "{told}");
   let (status, named) =
     call(&engine, "POST", &format!("/briefings/{id}/line"), Some(json!({ "messageId": 21 }))).await;
 
@@ -301,6 +311,8 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
   assert_eq!(status, StatusCode::OK, "{stopped}");
 
   let summary = call(&engine, "GET", &format!("/briefings/{}", summary["id"]), None).await.1;
+
+  assert_eq!(summary["talkAccount"], Value::Null);
 
   assert_ne!(summary["state"], "stopped", "a stop of speeches leaves a summary: {summary}");
 }
@@ -372,6 +384,118 @@ async fn a_full_reading_names_its_line_keeps_it_and_the_page_narrows_to_it() {
   .await;
 
   assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// How a line written straight into the store ends.
+struct LeftEnd {
+  kind: BriefingKind,
+  state: SynthesisState,
+  plays: bool,
+  at: i64,
+}
+
+impl LeftEnd {
+  fn played(at: i64) -> Self {
+    Self {
+      kind: BriefingKind::Summary,
+      state: SynthesisState::Done,
+      plays: true,
+      at,
+    }
+  }
+}
+
+async fn left_ended(db: &sea_orm::DatabaseConnection, end: LeftEnd) -> i64 {
+  let store::syntheses::Taken::New(synthesis_id) =
+    store::syntheses::insert(db, &left_line("voice-a", "A line.", "ko"))
+      .await
+      .expect("the line is written")
+  else {
+    panic!("a new synthesis is taken in");
+  };
+  let id = store::briefings::insert(
+    db,
+    &store::briefings::Taken {
+      chat_id: ROOM,
+      message_id: None,
+      kind: end.kind,
+      title: None,
+      synthesis_id,
+      plays: end.plays,
+      talk_account: None,
+      at: 0,
+    },
+  )
+  .await
+  .expect("the briefing is written");
+
+  store::syntheses::set_state(db, synthesis_id, end.state, None)
+    .await
+    .expect("its state is written");
+  store::briefings::ended(db, id, end.at, None).await.expect("its end is written");
+
+  id
+}
+
+#[tokio::test]
+async fn what_finished_after_a_moment_is_listed_oldest_first_and_paged_without_a_miss() {
+  let scratch = Scratch::new().await;
+  let served = served(&scratch).await;
+  let db = served.context.db.clone();
+  let engine = router(served);
+  let last = left_ended(&db, LeftEnd::played(300)).await;
+  let first = left_ended(&db, LeftEnd::played(200)).await;
+  let second = left_ended(
+    &db,
+    LeftEnd {
+      kind: BriefingKind::Speech,
+      ..LeftEnd::played(200)
+    },
+  )
+  .await;
+
+  for left_out in [
+    LeftEnd::played(100),
+    LeftEnd {
+      kind: BriefingKind::Full,
+      ..LeftEnd::played(250)
+    },
+    LeftEnd {
+      state: SynthesisState::Failed,
+      ..LeftEnd::played(250)
+    },
+    LeftEnd {
+      state: SynthesisState::Stopped,
+      ..LeftEnd::played(250)
+    },
+    LeftEnd {
+      plays: false,
+      ..LeftEnd::played(250)
+    },
+  ] {
+    left_ended(&db, left_out).await;
+  }
+
+  let mut read = Vec::new();
+  let mut path = "/briefings?finishedAfter=100&limit=1".to_owned();
+
+  loop {
+    let (status, page) = call(&engine, "GET", &path, None).await;
+
+    assert_eq!(status, StatusCode::OK, "{page}");
+
+    let id = page["items"][0]["id"].as_i64().expect("a briefing");
+
+    read.push(id);
+
+    if page["more"] != true {
+      break;
+    }
+
+    path = format!("/briefings?finishedAfter=100&limit=1&after={id}");
+  }
+
+  assert_eq!(read, [first, second, last]);
 }
 
 #[tokio::test]
@@ -817,6 +941,7 @@ async fn a_briefing_whose_voice_is_gone_as_it_is_taken_up_ends_failed_and_is_tol
       title: None,
       synthesis_id,
       plays: true,
+      talk_account: None,
       at: 0,
     },
   )

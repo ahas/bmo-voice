@@ -1800,25 +1800,29 @@ export function useBriefings(t: Translate): void {
     consolePage()
   );
 
-  const stopFollowingEngine = followEngine((event) => {
-    const end = briefingEndOfEvent(event);
+  // Where the console says an app around the page plays the briefings, none comes here (docs/briefing-player.md).
+  const hosted = useState("bmo-briefing-host", () => false);
+  const stopFollowingEngine = hosted.value
+    ? () => {}
+    : followEngine((event) => {
+        const end = briefingEndOfEvent(event);
 
-    if (end !== null) desk.ended(end);
+        if (end !== null) desk.ended(end);
 
-    const heard = briefingOfEvent(event);
+        const heard = briefingOfEvent(event);
 
-    if (heard !== null) {
-      void desk.hear(heard);
+        if (heard !== null) {
+          void desk.hear(heard);
 
-      return;
-    }
+          return;
+        }
 
-    const stop = briefingStopOfEvent(event);
+        const stop = briefingStopOfEvent(event);
 
-    if (stop !== null) {
-      desk.silence(stop);
-    }
-  });
+        if (stop !== null) {
+          desk.silence(stop);
+        }
+      });
 
   // A briefing waits behind the page's own sound; it plays when that sound stops, or when the reader leaves the
   // page and takes it along.

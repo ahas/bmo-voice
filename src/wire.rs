@@ -783,6 +783,9 @@ pub struct Briefing {
   pub plays: bool,
   /// Whether it is a summary or a speech still awaiting its line.
   pub awaits_line: bool,
+  /// The account whose live talk it was said in, as its caller numbers it; null where it was said in none.
+  #[serde(default)]
+  pub talk_account: Option<i64>,
   /// The voice message a briefing from before the engine spoke briefings went out as; null on every other.
   pub voice_message_id: Option<i64>,
   /// Epoch milliseconds.
@@ -834,6 +837,9 @@ pub struct NewBriefing {
   /// Who asks the line, an opaque name kept with the line as given.
   #[serde(default)]
   pub asked_by: Option<String>,
+  /// The account whose live talk the line is said in, as the caller numbers it, kept as given; none where absent.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub talk_account: Option<i64>,
   /// The registered speech service that says the line, in its own voice, for the person `Owner-Key` names.
   #[serde(default)]
   pub service: Option<i64>,
@@ -866,9 +872,13 @@ pub struct BriefingQuery {
   /// Only the briefings still awaiting their line, or only the others.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub awaits_line: Option<bool>,
-  /// The id of the last briefing read; the page starts below it.
+  /// The id of the last briefing read; the page starts below it, or with `finishedAfter` past it in that order.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub after: Option<i64>,
+  /// Epoch milliseconds. Only the briefings a listener plays by itself, summaries and speeches the engine spoke and
+  /// ended done, that finished later, oldest finish first.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub finished_after: Option<i64>,
   /// 1 to 1,000; 100 where absent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub limit: Option<u32>,

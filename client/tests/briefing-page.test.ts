@@ -172,6 +172,22 @@ describe("the player of a console's page", () => {
     expect(shown()).toBeUndefined();
   });
 
+  test("leaves the briefings to an app that plays them, and still plays the trial voice", async () => {
+    state.set("bmo-briefing-host", ref(true));
+    putOn();
+    tell(1);
+    await pass();
+
+    expect(Stream.open).toEqual([]);
+    expect(sounds()).toEqual([]);
+
+    const trial = state.get("bmo-briefing-trial");
+    if (trial !== undefined) trial.value = { src: "/trial.ogg", to: "/settings" };
+    await pass();
+
+    expect(shown()).toBe("trial");
+  });
+
   test("sends where a talk's line stands on the console server's clock", async () => {
     const ahead = 100_000;
     const sent: { briefingId: number; phase: string; second?: number; at?: number }[] = [];

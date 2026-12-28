@@ -3,7 +3,7 @@
 
 use bmo_voice::store::migration::{
   ACCOUNT_VOICES, BASELINE, BEFORE, BRIEFING_SERVICE, HEARING_CORRECTIONS, MIGRATIONS_TABLE, NAME_SEEDS,
-  PRINT_COUNTS, SOUNDING, SPEECH_SERVICES, STAGES, VOICE_PRINTS,
+  PRINT_COUNTS, SOUNDING, SPEECH_SERVICES, STAGES, TALK_ACCOUNT, VOICE_PRINTS,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
@@ -90,7 +90,8 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
       HEARING_CORRECTIONS,
       SPEECH_SERVICES,
       BRIEFING_SERVICE,
-      ACCOUNT_VOICES
+      ACCOUNT_VOICES,
+      TALK_ACCOUNT
     ]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
@@ -110,7 +111,8 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
       HEARING_CORRECTIONS,
       SPEECH_SERVICES,
       BRIEFING_SERVICE,
-      ACCOUNT_VOICES
+      ACCOUNT_VOICES,
+      TALK_ACCOUNT
     ]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
