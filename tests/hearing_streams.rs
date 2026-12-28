@@ -1031,6 +1031,59 @@ async fn a_part_tells_where_in_its_words_its_speaker_paused() {
   assert_eq!(part["pauses"], json!([{ "from": 12_800, "at": 9 }]), "{part}");
 }
 
+#[tokio::test]
+async fn a_pause_and_a_sound_heard_in_sound_that_waited_keep_their_places() {
+  let scratch = Scratch::new().await;
+  let ears = slow(0);
+  let stand = stand_hearing(&scratch, stub(0.95, false), Arc::new(ears.clone())).await;
+
+  stand.server.says.lock().unwrap().extend([
+    (0, "One"),
+    (50_000, "One two"),
+    (80_000, "One two. Three four."),
+  ]);
+
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 200, FIRST).await;
+  until("the first step is heard", async || ears.asked.lock().unwrap().len() == 1).await;
+  sound(&mut socket, 600, FIRST).await;
+  sound(&mut socket, 1_000, DOG).await;
+  taken_in(&mut socket).await;
+  ears.open.add_permits(2);
+
+  while next(&mut socket, "partial").await["text"] != "One two" {}
+
+  // All that waited went in one hearing, walked in slices.
+  assert!(ears.asked.lock().unwrap()[1] >= 160, "{:?}", ears.asked.lock().unwrap());
+  ears.open.add_permits(Semaphore::MAX_PERMITS);
+  sound(&mut socket, 800, FIRST).await;
+  sound(&mut socket, 1_400, NOBODY).await;
+
+  for _ in 0..6 {
+    let tagged = *ears.tagged.lock().unwrap();
+
+    sound(&mut socket, 1_000, NOBODY).await;
+    until("the second is tagged", async || *ears.tagged.lock().unwrap() > tagged).await;
+  }
+
+  // Either of the two may be told first.
+  let (mut part, mut told) = (Value::Null, Value::Null);
+
+  while part.is_null() || told.is_null() {
+    let event = event(&mut socket).await;
+
+    match event["type"].as_str() {
+      Some("part") => part = event,
+      Some("sound") => told = event,
+      _ => {}
+    }
+  }
+
+  assert_eq!(part["pauses"], json!([{ "from": 12_800, "at": 9 }]), "{part}");
+  assert_eq!((&told["from"], &told["at"]), (&json!(12_800), &json!(12_800)), "{told}");
+}
+
 #[test]
 fn a_pause_stands_between_words_however_the_part_was_put_right() {
   assert_eq!(pauses::place("One two. \"Three.\"", "one two"), Some(9));
