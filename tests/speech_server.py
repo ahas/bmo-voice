@@ -2640,13 +2640,13 @@ class HearingTest(ServerCase):
             return answer[1]["text"], answer[1].get("language"), answer[1].get("languageSure")
 
         try:
-            # A sound under 1.5 s takes what was said before, however clearly it is named alone.
-            self.assertEqual(heard(1.4, 8.0, 4.0), ("Yeah.", "English", False))
+            # A sound under 1.6 s takes what was said before, however clearly it is named alone.
+            self.assertEqual(heard(1.5, 8.0, 4.0), ("Yeah.", "English", False))
             self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
                 f"<turn{context}>language English<asr_text>" for context in ("", "", " Bring the lantern.")])
             # A longer one takes its own where its name stands 0.5 above the next, and it is sure only where strong.
-            self.assertEqual(heard(1.5, 0.6, 4.0), ("Ne.", "Korean", False))
-            self.assertEqual(heard(1.5, 0.4, 4.0), ("Yeah.", "English", False))
+            self.assertEqual(heard(1.6, 0.6, 4.0), ("Ne.", "Korean", False))
+            self.assertEqual(heard(1.6, 0.4, 4.0), ("Yeah.", "English", False))
             self.assertEqual(heard(2.9, 8.0, 4.0), ("Ne.", "Korean", True))
             # Whether there are words at all is weighed on the answer of the language taken.
             self.assertEqual(heard(1.0, 1.0, 4.0, ending={"English": -5.0}), ("", "English", False))

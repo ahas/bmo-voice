@@ -130,7 +130,7 @@ WORDS_AT_LEAST = 12.5
 SHORT_SECONDS = 3
 # Where the lines and names said before name another language than the sound alone, the sound's own is taken only from
 # OWN_SECONDS of sound on, and where its name's log probability stands OWN_GAP above the next one's.
-OWN_SECONDS = 1.5
+OWN_SECONDS = 1.6
 OWN_GAP = 0.5
 # A naming alone is sure where the sound's seconds squared, times that gap with MOST_NAME_GAP of it at most, passes
 # SURE_STRENGTH.
