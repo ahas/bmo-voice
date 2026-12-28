@@ -75,7 +75,7 @@ const besides = (): Record<string, string> => ({
 
 test("a node whose voices alone differ needs no restart, and one whose server's files differ does", () => {
   const file = (text: string): Uint8Array => new TextEncoder().encode(text);
-  const held = { server: file("server"), turn: file("turn"), level: file("level"), intonation: file("intonation"), reading: [], unit: "unit", environment: "environment", token: "token", voices: [] };
+  const held = { server: file("server"), turn: file("turn"), level: file("level"), intonation: file("intonation"), reading: [], aligner: [], unit: "unit", environment: "environment", token: "token", voices: [] };
   const stamp = voicePushStamp(held);
   const voices = [{ path: "voice-a/reference.wav", size: 1, mtimeMs: 1 }];
 
