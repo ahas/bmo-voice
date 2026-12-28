@@ -23,7 +23,7 @@ use crate::speech::alerts::Placed;
 use crate::speech::{api, languages};
 use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, voices};
-use crate::wire::{NewSynthesis, Synthesis, SynthesisState};
+use crate::wire::{Live, NewSynthesis, Synthesis, SynthesisState};
 
 /// `POST /syntheses`.
 pub(super) async fn create_synthesis(
@@ -357,6 +357,7 @@ pub(super) async fn words_of(
     from,
     by: None,
     alerts: vec![],
+    live: None,
     noises,
   })
 }
@@ -386,7 +387,8 @@ pub(super) fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
 // A line's two texts, the written words and the spoken words where they already stand, the language the voice
 // says them in, who its caller said asks it, what the mechanical conversion gave for its written words where it ran,
 // what the check found in the spoken words the conversion gave, and the stage the spoken words came from where they
-// already stand; the registered service that says it, where one was asked; and the alerts heard in it.
+// already stand; the registered service that says it, where one was asked; the alerts heard in it; and its place
+// in a live talk.
 pub(super) struct Words {
   pub(super) text: String,
   pub(super) spoken: Option<String>,
@@ -397,6 +399,7 @@ pub(super) struct Words {
   pub(super) from: Option<SpokenFrom>,
   pub(super) by: Option<ByService>,
   pub(super) alerts: Vec<Placed>,
+  pub(super) live: Option<Live>,
   pub(super) noises: Noises,
 }
 

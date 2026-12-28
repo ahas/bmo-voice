@@ -13,6 +13,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
+use super::live_speech::within_live;
 use super::syntheses::{within_bounds, within_passage};
 use super::words::named_language;
 use super::{Refused, Served, body_of};
@@ -51,6 +52,7 @@ pub(super) async fn speech(
 
   within_bounds(&asked.input, Some(&asked.input))?;
   within_passage(asked.passage.as_deref())?;
+  within_live(asked.live.as_ref())?;
 
   let language = named_language(asked.language.as_deref())?;
   let spoken = forwarded(&served.context, &asked, language, format).await?;
@@ -197,6 +199,7 @@ async fn forwarded(
     input: &asked.input,
     passage: asked.passage.as_deref(),
     language: language.as_ref().and_then(Language::unruled_code),
+    live: asked.live.as_ref(),
   };
   let sound = api::speak_stream(&server.address, &shell, &line, format)
     .await

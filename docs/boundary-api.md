@@ -487,12 +487,13 @@ any other way.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /briefings` | `voiceName`, `text`, `spoken?`, `laughs?`, `cries?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `talkAccount?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
+| `POST /briefings` | `voiceName`, `text`, `spoken?`, `laughs?`, `cries?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `talkAccount?`, `service?`, `alerts?`, `talk?`, `aheadOf?` | 201, the briefing; 200, the one its `key` already names |
 | `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `finishedAfter?`, `after`, `limit` | a page of briefings, newest first; with `finishedAfter`, oldest finish first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
 | `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it or alerts are joined into it |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
+| `POST /briefings/{briefingId}/stop` | | the briefing |
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
   `chatId`, `messageId` (the line, null while it awaits one), `kind`, `title` (null where none was given),
@@ -580,6 +581,10 @@ any other way.
     Each piece after them, and each piece of the speech an alert opening the line waits for, is on the speech answer's
     clock.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
+- **A line of a live talk** names in `talk`, 1 to 64 characters, the talk it is made in, and in `aheadOf` the briefings it is played
+  before, read only with `talk`. Where the voice's speech API is this service's own address, the line is asked of it
+  with `live`, every part of a line with alerts under the briefing's one `line`; another speech API is told nothing
+  of it. A line a restart takes up again is asked without it.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
   synthesis holds that speaks no briefing is answered 409 `conflict`.
@@ -598,6 +603,9 @@ any other way.
   names the room, the kind and the briefings it stopped, told even where it stopped none. A stopped briefing never plays and
   is never spoken again, whatever its caller does next: its key stays held, so a `POST` naming the key answers it,
   `stopped`, and a restart takes up no stopped line. A briefing that ended before the stop keeps its end.
+- **One briefing stops alone.** `POST /briefings/{briefingId}/stop` stops that briefing as above, where it has not
+  ended, and tells `synthesis.ended` and `briefing.ended` but no `briefings.stopped`, so its room's other lines go
+  on. One that has ended is answered as it stands, and a number no briefing has is 404 `not-found`.
 - **A listener hearing `briefings.stopped` falls silent for its room and its kind,** for every room where `chatId`
   is null and for every kind where `kind` is null: it stops the briefing of that room and kind it plays, and plays
   by itself none of that room's briefings of that kind that ended before the event. A stop of summaries leaves a
@@ -620,15 +628,18 @@ API's own, and its failures are this engine's (`code` and `error`).
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?`, `passage?`, `language?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), or `audio/pcm` (24 kHz mono 16-bit little-endian) where `pcm` is asked, from its first sound on; the stages up to that sound in the `Speech-Timing` header |
+| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?`, `passage?`, `language?`, `live?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), or `audio/pcm` (24 kHz mono 16-bit little-endian) where `pcm` is asked, from its first sound on; the stages up to that sound in the `Speech-Timing` header |
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
 - **A `passage`,** 1 to 64 characters, names the answer a line is a sentence of: a voice that reads carries the lines
   of one passage on from each other, in the order they come. A speech stream hands it to its voice's speech API.
+- **A `live`,** `{talk, line, ahead_of}`, marks a line of a live talk: the talk's name, the line's name and the
+  names of the lines it is played before, each name 1 to 64 characters and the list possibly empty. The speech
+  server orders its making by it (`docs/voice-plan.md`).
 - **A `language`** is a tag as a line's is (「The spoken words」); the speech server is told its first part only where
   it is neither `ko` nor `en`.
 - **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice`,
-  `input`, `passage` and, as above, `language`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
+  `input`, `passage`, `live` and, as above, `language`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
   `unknown-model`. The speech server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`;
   its 503, a voice whose reader is away, is answered 503 `reader-away`, and
   any other failure of it is 500 `failed`, the sentence naming the node and the address.

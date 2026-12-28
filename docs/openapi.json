@@ -1016,6 +1016,48 @@
         }
       }
     },
+    "/briefings/{briefingId}/stop": {
+      "post": {
+        "operationId": "stopBriefing",
+        "tags": [
+          "briefings"
+        ],
+        "summary": "Stop one briefing, where it has not ended; it is told as ended, and no stop of its room is told.",
+        "responses": {
+          "200": {
+            "description": "Stop one briefing, where it has not ended; it is told as ended, and no stop of its room is told.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Briefing"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "briefingId",
+            "in": "path",
+            "required": true,
+            "description": "The briefing's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
     "/briefings/{briefingId}/sound": {
       "get": {
         "operationId": "readBriefingSound",
@@ -3603,6 +3645,21 @@
               "type": "string"
             },
             "description": "The words of the line that write crying, as `laughs`."
+          },
+          "talk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The live talk the line belongs to, 1 to 64 characters; none for a line of no live talk."
+          },
+          "aheadOf": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The briefings of that talk this one is played before; read only with `talk`."
           }
         },
         "required": [
@@ -4997,6 +5054,17 @@
             ],
             "description": "The line's language, as a tag such as `ja` or `zh-CN`, `und` where nothing names it; a voice server is told it\nonly where it is neither Korean nor English.",
             "default": null
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Live"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the line stands in a live talk; absent for a line of none."
           }
         },
         "required": [
@@ -5005,6 +5073,33 @@
           "input"
         ],
         "description": "A line asked in the shape of OpenAI's `POST /v1/audio/speech`, its field names that shape's own."
+      },
+      "Live": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "talk": {
+            "type": "string",
+            "description": "The talk's name, 1 to 64 characters."
+          },
+          "line": {
+            "type": "string",
+            "description": "The line's name, 1 to 64 characters."
+          },
+          "ahead_of": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the lines this one is played before; it may be empty."
+          }
+        },
+        "required": [
+          "talk",
+          "line",
+          "ahead_of"
+        ],
+        "description": "A live talk's line, by which the speech server orders its making."
       },
       "ModelList": {
         "type": "object",

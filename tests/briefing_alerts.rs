@@ -255,6 +255,12 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
   ))
 }
 
+/// Whether the voice's speech API is the service's own address or another's.
+enum Named {
+  Own,
+  Another,
+}
+
 struct Engine {
   api: Arc<Api>,
   events: Events,
@@ -271,6 +277,17 @@ impl Engine {
   }
 
   async fn on(scratch: &Scratch, samples: Samples, table: &str, encoder: &str, clocks: Clocks) -> Self {
+    Self::built(scratch, samples, table, encoder, clocks, Named::Another).await
+  }
+
+  async fn built(
+    scratch: &Scratch,
+    samples: Samples,
+    table: &str,
+    encoder: &str,
+    clocks: Clocks,
+    named: Named,
+  ) -> Self {
     let api = Arc::new(Api {
       samples: Mutex::new(samples),
       asked: Mutex::default(),
@@ -306,6 +323,10 @@ impl Engine {
     let mut context: Context = (*served.context).clone();
 
     context.settings.synth = Some(synth);
+
+    if matches!(named, Named::Own) {
+      context.settings.address = format!("http://{at}");
+    }
 
     Self {
       api,
@@ -345,6 +366,23 @@ impl Engine {
     }
 
     call(&self.routes, "POST", "/briefings", Some(line)).await
+  }
+
+  /// A briefing of a live talk, played before the briefing 7.
+  async fn ask_in_talk(&self, talk: &str, alerts: Value) -> (StatusCode, Value) {
+    let mut line = json!({ "voiceName": "voice-api", "text": WRITTEN, "language": "ko", "chatId": -500,
+                           "kind": "speech", "talk": talk, "aheadOf": [7] });
+
+    if !alerts.is_null() {
+      line["alerts"] = alerts;
+    }
+
+    call(&self.routes, "POST", "/briefings", Some(line)).await
+  }
+
+  /// What each call of the speech API said of a live talk.
+  fn told_live(&self) -> Vec<Value> {
+    self.api.asked.lock().unwrap().iter().map(|body| body["live"].clone()).collect()
   }
 
   /// A briefing spoken to its end.
@@ -1229,4 +1267,40 @@ async fn a_briefing_of_more_than_eight_alerts_is_refused() {
     (StatusCode::BAD_REQUEST, &json!("bad-request")),
     "{refused}"
   );
+}
+
+#[tokio::test]
+async fn a_talks_line_and_each_of_its_parts_are_told_to_the_services_own_speech_api() {
+  let scratch = Scratch::new().await;
+  let engine =
+    Engine::built(&scratch, Samples::Spoken, ALERTS, ENCODES, Clocks::default(), Named::Own).await;
+  let over = engine.over(engine.ask_in_talk("talk-1", both()).await).await;
+  let live = json!({ "talk": "talk-1", "line": over["id"].to_string(), "ahead_of": ["7"] });
+
+  assert_eq!(engine.told_live(), [live.clone(), live]);
+
+  engine.answers(Samples::Spoken);
+
+  let whole = engine.over(engine.ask_in_talk("talk-1", Value::Null).await).await;
+
+  assert_eq!(engine.told_live()[0]["line"], whole["id"].to_string());
+
+  engine.answers(Samples::Spoken);
+  engine.spoken(both()).await;
+
+  assert_eq!(engine.told_live(), [Value::Null, Value::Null], "a line of no talk");
+
+  let (status, refused) = engine.ask_in_talk(&"t".repeat(65), Value::Null).await;
+
+  assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+}
+
+#[tokio::test]
+async fn another_speech_api_is_told_nothing_of_a_live_talk() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+
+  engine.over(engine.ask_in_talk("talk-1", both()).await).await;
+
+  assert_eq!(engine.told_live(), [Value::Null, Value::Null]);
 }

@@ -275,6 +275,21 @@ pub struct NewSpeech {
   /// only where it is neither Korean nor English.
   #[serde(default)]
   pub language: Option<String>,
+  /// Where the line stands in a live talk; absent for a line of none.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub live: Option<Live>,
+}
+
+/// A live talk's line, by which the speech server orders its making.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Live {
+  /// The talk's name, 1 to 64 characters.
+  pub talk: String,
+  /// The line's name, 1 to 64 characters.
+  pub line: String,
+  /// The names of the lines this one is played before; it may be empty.
+  pub ahead_of: Vec<String>,
 }
 
 /// A sound and the words said in it, to be timed (`POST /alignments`).
@@ -901,6 +916,12 @@ pub struct NewBriefing {
   /// The words of the line that write crying, as `laughs`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub cries: Option<Vec<String>>,
+  /// The live talk the line is made in, by which its making is ordered, 1 to 64 characters; none for a line of none.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub talk: Option<String>,
+  /// The briefings of that talk this one is played before; read only with `talk`.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub ahead_of: Vec<i64>,
 }
 
 /// A page of briefings, narrowed.

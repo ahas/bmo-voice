@@ -19,7 +19,7 @@ use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::SpokenFrom;
 use crate::store::{self, voices};
-use crate::wire::{SoundTimings, SpeechKind, SynthesisState, WaitOn};
+use crate::wire::{Live, SoundTimings, SpeechKind, SynthesisState, WaitOn};
 
 // The most sound a line held whole until its OGG is made runs, half an hour of 24 kHz mono 16-bit sound.
 const MOST_HELD_SOUND: usize = 30 * 60 * 24_000 * 2;
@@ -265,6 +265,7 @@ async fn speak_line(
         manner: Manner {
           language: words.language.unruled_code(),
           wait,
+          live: words.live.as_ref(),
         },
       };
 
@@ -319,11 +320,33 @@ struct Said<'a> {
   manner: Manner<'a>,
 }
 
-// The language the voice server is told a line's by, and how long its first sound is waited for.
+// The language the voice server is told a line's by, how long its first sound is waited for, and its place in a live
+// talk.
 #[derive(Clone, Copy)]
 struct Manner<'a> {
   language: Option<&'a str>,
   wait: Option<Duration>,
+  live: Option<&'a Live>,
+}
+
+// A line as a voice's speech API is asked it. Only this service's own speech API is told that a line is a live talk's:
+// another may refuse a field it does not know.
+fn asked_line<'a>(
+  context: &Context,
+  speech: &'a api::Speech,
+  input: &'a str,
+  manner: Manner<'a>,
+) -> api::Line<'a> {
+  let own = speech.address.trim_end_matches('/') == context.settings.address.trim_end_matches('/');
+
+  api::Line {
+    model: &speech.model,
+    voice: &speech.voice,
+    input,
+    passage: None,
+    language: manner.language,
+    live: manner.live.filter(|_| own),
+  }
 }
 
 // The line said by its voice's speech API, with the alerts its voice's folder gives joined into it. Where the folder
@@ -456,13 +479,7 @@ async fn samples_begun(
   words: &str,
   manner: Manner<'_>,
 ) -> Result<(api::Answering, Vec<u8>), Silence> {
-  let line = api::Line {
-    model: &speech.model,
-    voice: &speech.voice,
-    input: words,
-    passage: None,
-    language: manner.language,
-  };
+  let line = asked_line(context, speech, words, manner);
 
   let call = api::speak_samples(&context.clocks, &speech.address, key, &line);
 
@@ -586,13 +603,7 @@ async fn speak_by_api(
 ) -> Result<Spoken, String> {
   let (speech, key) = asking(context, id, voice).await?;
   let asked = std::time::Instant::now();
-  let line = api::Line {
-    model: &speech.model,
-    voice: &speech.voice,
-    input: text,
-    passage: None,
-    language: manner.language,
-  };
+  let line = asked_line(context, &speech, text, manner);
   let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, api::SoundFormat::Opus);
   let mut answering =
     context

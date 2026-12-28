@@ -216,16 +216,25 @@ pub struct Stopped {
   pub synthesis: i64,
 }
 
-/// Every briefing of a room and a kind, or of every room and every kind where none is named, that has not ended
-/// stopped at `at`: one whose synthesis waits, speaks, or is done with its end not yet kept. Each briefing ends and
-/// its synthesis is `stopped` in one statement, so a line ending this moment either keeps its own end or is stopped,
-/// never both. Answers those it stopped, oldest first.
-pub async fn stop(
-  db: &DatabaseConnection,
-  chat_id: Option<i64>,
-  kind: Option<BriefingKind>,
-  at: i64,
-) -> Result<Vec<Stopped>, StoreError> {
+/// The briefings a stop names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stops {
+  /// Those of a room and a kind, or of every room and every kind where none is named.
+  Of {
+    chat_id: Option<i64>,
+    kind: Option<BriefingKind>,
+  },
+  One(i64),
+}
+
+/// Every briefing `which` names that has not ended stopped at `at`: one whose synthesis waits, speaks, or is done with
+/// its end not yet kept. Each briefing ends and its synthesis is `stopped` in one statement, so a line ending this
+/// moment either keeps its own end or is stopped, never both. Answers those it stopped, oldest first.
+pub async fn stop(db: &DatabaseConnection, which: Stops, at: i64) -> Result<Vec<Stopped>, StoreError> {
+  let (chat_id, kind, id) = match which {
+    Stops::Of { chat_id, kind } => (chat_id, kind, None),
+    Stops::One(id) => (None, None, Some(id)),
+  };
   let rows = all(
     db,
     r#"WITH "ended" AS (
@@ -234,6 +243,7 @@ pub async fn stop(
          WHERE "s"."id" = "b"."synthesis_id" AND "b"."finished_at" IS NULL
            AND "s"."state" IN ('waiting', 'speaking', 'done')
            AND ($1::bigint IS NULL OR "b"."chat_id" = $1) AND ($4::text IS NULL OR "b"."kind" = $4)
+           AND ($5::bigint IS NULL OR "b"."run_id" = $5)
          RETURNING "b"."run_id", "b"."synthesis_id"
        )
        UPDATE "voice_syntheses" AS "s" SET "state" = $3
@@ -244,6 +254,7 @@ pub async fn stop(
       at.into(),
       SynthesisState::Stopped.as_str().into(),
       Value::String(kind.map(|kind| Box::new(kind.as_str().to_owned()))),
+      Value::BigInt(id),
     ],
   )
   .await?;

@@ -5,10 +5,12 @@
 //! not ended and tells it; a stop of one kind leaves the other going and tells its kind; and switching the briefings
 //! off ends a waiting line and a speaking one of either kind alike, neither of which plays or is spoken afterwards.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::Json;
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{Request, StatusCode, header};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
@@ -765,6 +767,104 @@ async fn a_stop_ends_a_rooms_waiting_briefings_and_tells_it() {
   assert_eq!(told[1].1["state"], "stopped");
   assert_eq!(told[2].1, json!({ "chatId": ROOM, "kind": null, "briefingIds": [here_id] }));
   assert_eq!(told[5].1, json!({ "chatId": null, "kind": null, "briefingIds": [there_id] }));
+}
+
+/// The lines a speech API holds open, by their words.
+type Open = Arc<Mutex<Vec<String>>>;
+
+// A line's call, open until this goes with it.
+struct Held(Open, String);
+
+impl Drop for Held {
+  fn drop(&mut self) {
+    self.0.lock().unwrap().retain(|words| *words != self.1);
+  }
+}
+
+async fn held_open(State(open): State<Open>, Json(body): Json<Value>) -> StatusCode {
+  let words = body["input"].as_str().expect("the words").to_owned();
+
+  open.lock().unwrap().push(words.clone());
+
+  let _held = Held(open, words);
+
+  std::future::pending().await
+}
+
+async fn open_as(open: &Open, lines: &[&str]) {
+  let held = async {
+    loop {
+      let mut standing = open.lock().unwrap().clone();
+
+      standing.sort();
+
+      if standing == lines {
+        return;
+      }
+
+      tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+  };
+
+  tokio::time::timeout(Duration::from_secs(10), held)
+    .await
+    .unwrap_or_else(|_| panic!("open: {open:?}"));
+}
+
+#[tokio::test]
+async fn a_stop_of_one_briefing_closes_its_call_and_leaves_the_rest_of_its_room() {
+  let scratch = Scratch::new().await;
+  let open = Open::default();
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let at = listener.local_addr().expect("its address");
+  let speaking = axum::Router::new()
+    .route("/v1/audio/speech", axum::routing::post(held_open))
+    .with_state(Arc::clone(&open));
+
+  tokio::spawn(async move { axum::serve(listener, speaking).await });
+
+  let served = served(&scratch).await;
+
+  voice(&served.context, "voice-d", &declaration(at)).await;
+
+  let engine = router(served);
+  let line = |words: &str| {
+    json!({ "voiceName": "voice-d", "text": words, "spoken": words, "language": "en", "chatId": ROOM,
+            "kind": "speech" })
+  };
+  let (_, first) = call(&engine, "POST", "/briefings", Some(line("The first one."))).await;
+  let (_, second) = call(&engine, "POST", "/briefings", Some(line("The second one."))).await;
+
+  open_as(&open, &["The first one.", "The second one."]).await;
+
+  let stop = format!("/briefings/{}/stop", first["id"]);
+  let (status, stopped) = call(&engine, "POST", &stop, None).await;
+
+  assert_eq!((status, stopped["state"].as_str()), (StatusCode::OK, Some("stopped")), "{stopped}");
+  open_as(&open, &["The second one."]).await;
+
+  let (_, other) = call(&engine, "GET", &format!("/briefings/{}", second["id"]), None).await;
+
+  assert_eq!(other["state"], "speaking", "{other}");
+
+  let (status, again) = call(&engine, "POST", &stop, None).await;
+
+  assert_eq!((status, &again), (StatusCode::OK, &stopped));
+
+  let (_, page) =
+    call(&engine, "GET", "/events?kinds=synthesis.ended,briefing.ended,briefings.stopped", None).await;
+  let told: Vec<&str> = page["items"]
+    .as_array()
+    .expect("a page")
+    .iter()
+    .filter_map(|event| event["kind"].as_str())
+    .collect();
+
+  assert_eq!(told, ["synthesis.ended", "briefing.ended"]);
+
+  let (status, _) = call(&engine, "POST", "/briefings/999999/stop", None).await;
+
+  assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

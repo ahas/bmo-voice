@@ -194,6 +194,8 @@ async fn brief(
       talk_account: None,
       service: None,
       alerts: vec![],
+      talk: None,
+      ahead_of: vec![],
     })
     .await
     .map_err(|why| why.to_string())?;

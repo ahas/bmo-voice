@@ -901,6 +901,7 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
     input: INPUT,
     passage: None,
     language: None,
+    live: None,
   };
   let asked = async |format| api::speak_stream(&address, &shell, &line, format).await;
   let sound = asked(SoundFormat::Pcm).await.unwrap_or_else(|why| panic!("{why}"));
@@ -1144,6 +1145,19 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
   say(&engine, Some(TOKEN), body).await;
 
   assert_eq!(server.asked.lock().unwrap()[1].1["passage"], "answer-1");
+  assert!(server.asked.lock().unwrap()[1].1.get("live").is_none(), "a line of no live talk");
+
+  let live = json!({ "talk": "talk-1", "line": "12", "ahead_of": ["11"] });
+  let mut body = asked_for("model-b", "tester");
+
+  body["live"] = live.clone();
+  say(&engine, Some(TOKEN), body.clone()).await;
+
+  assert_eq!(server.asked.lock().unwrap()[2].1["live"], live);
+
+  body["live"]["ahead_of"] = json!(["l".repeat(65)]);
+
+  assert_eq!(say(&engine, Some(TOKEN), body).await.0, StatusCode::BAD_REQUEST);
 
   for (named, told) in [("zh-CN", json!("zh")), ("und", json!("und")), ("ko", Value::Null)] {
     let mut body = asked_for("model-b", "tester");
@@ -1160,7 +1174,7 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
 
   let (status, _, _) = say(&engine, Some(TOKEN), body).await;
 
-  assert_eq!((status, server.asked.lock().unwrap().len()), (StatusCode::BAD_REQUEST, 5));
+  assert_eq!((status, server.asked.lock().unwrap().len()), (StatusCode::BAD_REQUEST, 6));
 }
 
 #[tokio::test]

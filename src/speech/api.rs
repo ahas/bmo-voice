@@ -18,7 +18,7 @@ use crate::speech::alerts;
 use crate::speech::node::{self, NodeShell, Piece, Pieces};
 use crate::store::voices::VoiceRow;
 use crate::units::road_client;
-use crate::wire::Model;
+use crate::wire::{Live, Model};
 
 /// The engine a voice folder names for its lines to be spoken by a speech API.
 pub const ENGINE: &str = "openai-speech";
@@ -118,13 +118,14 @@ fn unanswered(why: String) -> Unspoken {
 }
 
 /// A line as the speech API is asked it: its words, who says them, the passage it is a sentence of, where its caller
-/// names one, and the language of a line that is not in the voice's own.
+/// names one, the language of a line that is not in the voice's own, and its place in a live talk.
 pub struct Line<'a> {
   pub model: &'a str,
   pub voice: &'a str,
   pub input: &'a str,
   pub passage: Option<&'a str>,
   pub language: Option<&'a str>,
+  pub live: Option<&'a Live>,
 }
 
 impl Line<'_> {
@@ -140,6 +141,10 @@ impl Line<'_> {
 
     if let Some(language) = self.language {
       body["language"] = json!(language);
+    }
+
+    if let Some(live) = self.live {
+      body["live"] = json!(live);
     }
 
     body

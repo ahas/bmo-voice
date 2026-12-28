@@ -37,10 +37,33 @@ use crate::speech::speaker::{Enrolled, Rules, Who, long_enough};
 use crate::speech::spoken::Unspeakable;
 use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::{hearing_corrections, voices};
-use crate::wire::{Alignment, Hearing, NewAlignment, NewSpeechStream, Speaker, SpeechKind};
+use crate::wire::{Alignment, Hearing, Live, NewAlignment, NewSpeechStream, Speaker, SpeechKind};
 
 /// The most characters a talk's name may run to.
 pub(super) const MOST_TALK: usize = 64;
+
+// The names a live line is told by, each held to a talk's bounds.
+pub(super) fn within_live(live: Option<&Live>) -> Result<(), Refused> {
+  let Some(live) = live else { return Ok(()) };
+
+  within_talk(Some(&live.talk))?;
+
+  for line in std::iter::once(&live.line).chain(&live.ahead_of) {
+    if !(1..=MOST_TALK).contains(&line.chars().count()) {
+      return Err(Refused::bad_request(format!("a live line is named by 1 to {MOST_TALK} characters")));
+    }
+  }
+
+  Ok(())
+}
+
+pub(super) fn within_talk(talk: Option<&str>) -> Result<(), Refused> {
+  if talk.is_some_and(|talk| !(1..=MOST_TALK).contains(&talk.chars().count())) {
+    return Err(Refused::bad_request(format!("a talk is named by 1 to {MOST_TALK} characters")));
+  }
+
+  Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,11 +126,7 @@ pub(super) async fn hearings(
     return Err(Refused::bad_request("a hearing hears a WAV; this body is empty"));
   }
 
-  if let Some(talk) = &talk
-    && !(1..=MOST_TALK).contains(&talk.chars().count())
-  {
-    return Err(Refused::bad_request(format!("a talk is named by 1 to {MOST_TALK} characters")));
-  }
+  within_talk(talk.as_deref())?;
 
   let context = &served.context;
   // Who hears is settled first, so a refused call counts no voice in the talk.
@@ -431,6 +450,7 @@ async fn said_by_a_voice(
     input: &words,
     passage: asked.passage.as_deref(),
     language: language.unruled_code(),
+    live: None,
   };
   let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, SoundFormat::Pcm);
 

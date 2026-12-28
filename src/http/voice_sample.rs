@@ -147,6 +147,7 @@ async fn spoken(context: &Context, row: &VoiceRow, line: &str) -> Result<Vec<u8>
       input: line,
       passage: None,
       language: None,
+      live: None,
     },
     api::SoundFormat::Opus,
   )

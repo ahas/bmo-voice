@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use tokio_util::sync::CancellationToken;
 
+use super::live_speech::within_talk;
 use super::screen::Screen;
 use super::speaking::{ByService, HeldBy, failed, sound_path, speak, speak_apart};
 use super::syntheses::{
@@ -22,14 +23,15 @@ use crate::callers;
 use crate::context::Context;
 use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
-  SYNTHESIS_ENDED,
+  SYNTHESIS_ENDED, Writing,
 };
 use crate::script::laughter::{LAUGH, Noises};
 use crate::script::reading::Language;
 use crate::speech::alerts::{Placed, place_in_spoken, place_in_text};
+use crate::store::briefings::{Stopped, Stops};
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, RoomHeld,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Live, NewBriefing, Page, RoomHeld,
   SpeechKind, SynthesisState,
 };
 
@@ -119,6 +121,8 @@ pub(super) async fn create_briefing(
   if asked.kind.names_its_line() && asked.message_id.is_none() {
     return Err(Refused::bad_request("a full reading names the line it reads"));
   }
+
+  within_talk(asked.talk.as_deref())?;
 
   if asked.alerts.len() > MOST_ALERTS {
     return Err(Refused::bad_request(format!("a briefing holds at most {MOST_ALERTS} alerts")));
@@ -229,6 +233,12 @@ pub(super) async fn create_briefing(
     keep_record(&served.context, synthesis_id, &record(conversion, words.found.clone(), words.from)).await;
   }
 
+  let live = asked.talk.map(|talk| Live {
+    talk,
+    line: id.to_string(),
+    ahead_of: asked.ahead_of.iter().map(i64::to_string).collect(),
+  });
+
   speak_apart(
     Arc::clone(&served.context),
     served.events.clone(),
@@ -238,6 +248,7 @@ pub(super) async fn create_briefing(
     Words {
       by,
       alerts,
+      live,
       ..words
     },
   );
@@ -298,6 +309,8 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
       from: row.record.spoken_from,
       by: None,
       alerts: vec![],
+      // The talk it was a line of is not kept, and is over.
+      live: None,
       // What its author named is not kept, and its spoken words, where they stand, are already without it.
       noises: Noises::default(),
     };
@@ -463,24 +476,12 @@ pub(super) async fn stop_briefings(
   let asked = body_of(read)?;
   let db = &served.context.db;
   let writing = served.events.write().await;
-  let stopped = store::briefings::stop(db, asked.chat_id, asked.kind, crate::now_ms()).await?;
-
-  for one in &stopped {
-    served.context.stops.stop(one.synthesis);
-  }
-
-  let mut items = Vec::with_capacity(stopped.len());
-
-  for one in &stopped {
-    if let Some(synthesis) = store::syntheses::get(db, one.synthesis).await? {
-      writing.record(SYNTHESIS_ENDED, &synthesis.synthesis()).await?;
-    }
-
-    let briefing = briefing_of(db, one.briefing).await?;
-
-    writing.record(BRIEFING_ENDED, &briefing).await?;
-    items.push(briefing);
-  }
+  let which = Stops::Of {
+    chat_id: asked.chat_id,
+    kind: asked.kind,
+  };
+  let stopped = store::briefings::stop(db, which, crate::now_ms()).await?;
+  let items = told_stopped(&served.context, &writing, &stopped).await?;
 
   let told = BriefingsStopped {
     chat_id: asked.chat_id,
@@ -491,6 +492,51 @@ pub(super) async fn stop_briefings(
   writing.record(BRIEFINGS_STOPPED, &told).await?;
 
   Ok(Json(Page { items, more: false }))
+}
+
+/// `POST /briefings/{briefingId}/stop`: that one briefing stopped, where it has not ended, and told as it ends. No
+/// `briefings.stopped` is told, since its listeners would silence the whole room.
+pub(super) async fn stop_briefing(
+  State(served): State<Served>,
+  Path(id): Path<i64>,
+) -> Result<Json<Briefing>, Refused> {
+  let db = &served.context.db;
+  let writing = served.events.write().await;
+
+  briefing_of(db, id).await?;
+
+  let stopped = store::briefings::stop(db, Stops::One(id), crate::now_ms()).await?;
+
+  told_stopped(&served.context, &writing, &stopped).await?;
+
+  Ok(Json(briefing_of(db, id).await?))
+}
+
+// The speaking of each briefing a stop ended cut where it runs, and each told as ended with its synthesis, under the
+// caller's hold of the event log.
+async fn told_stopped(
+  context: &Context,
+  writing: &Writing<'_>,
+  stopped: &[Stopped],
+) -> Result<Vec<Briefing>, Refused> {
+  for one in stopped {
+    context.stops.stop(one.synthesis);
+  }
+
+  let mut items = Vec::with_capacity(stopped.len());
+
+  for one in stopped {
+    if let Some(synthesis) = store::syntheses::get(&context.db, one.synthesis).await? {
+      writing.record(SYNTHESIS_ENDED, &synthesis.synthesis()).await?;
+    }
+
+    let briefing = briefing_of(&context.db, one.briefing).await?;
+
+    writing.record(BRIEFING_ENDED, &briefing).await?;
+    items.push(briefing);
+  }
+
+  Ok(items)
 }
 
 /// `GET /briefings/{briefingId}/sound`.

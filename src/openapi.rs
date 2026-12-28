@@ -584,6 +584,22 @@ pub fn openapi() -> Value {
     ),
   );
   path(
+    "/briefings/{briefingId}/stop",
+    "post",
+    operation(
+      "stopBriefing",
+      "briefings",
+      "Stop one briefing, where it has not ended; it is told as ended, and no stop of its room is told.",
+      Asked {
+        parameters: vec![briefing_key()],
+        body: None,
+      },
+      200,
+      json_answer::<Briefing>(&mut generator),
+      &["unauthorized", "not-found"],
+    ),
+  );
+  path(
     "/briefings/{briefingId}/sound",
     "get",
     operation(
