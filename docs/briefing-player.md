@@ -133,7 +133,7 @@ What is lost beside the music:
   sight; whether it goes on as the phone locks is not confirmed on a device.
 - **A console installed as an app** runs on the same browser engine and is expected to do the same.
 
-The Android rows rest on emulators (Android 17 with Chrome 145) and the Safari row on Apple's documents; none was
+The Android rows rest on emulators (Android 16 and 17 with Chrome 145) and the Safari row on Apple's documents; none was
 measured on a phone.
 
 ## A stop
