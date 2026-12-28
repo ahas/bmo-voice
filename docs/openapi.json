@@ -3789,6 +3789,15 @@
             "description": "Epoch milliseconds its first sound stood, as its synthesis's; null until then.",
             "default": null
           },
+          "soundBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "How many bytes of its sound stand so far, on a read of one briefing whose sound is being made; absent elsewhere.\nA caller that waits for the sound tells by it that the line still goes on."
+          },
           "failure": {
             "type": [
               "string",

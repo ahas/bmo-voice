@@ -37,7 +37,7 @@ use super::demands::{self, Answer};
 use super::other_languages::lines;
 use super::scratch::Scratch;
 use super::speech_road::{NAMED, declaration, sound, taken, voice};
-use super::synthesis_clocks::{HandClock, hub_nodes};
+use super::synthesis_clocks::{HandClock, hub_nodes, long_on};
 
 const INPUT: &str = "3 backups finished.";
 
@@ -130,6 +130,26 @@ impl Drop for Dropped {
   }
 }
 
+fn in_thirds(server: &Arc<Server>) -> Response {
+  let thirds: Vec<Bytes> = sound().chunks(sound().len().div_ceil(3)).map(Bytes::copy_from_slice).collect();
+  let server = Arc::clone(server);
+  let pieces = futures_util::stream::unfold((thirds.into_iter(), false), move |(mut thirds, begun)| {
+    let server = Arc::clone(&server);
+
+    async move {
+      let third = thirds.next()?;
+
+      if begun {
+        server.release.notified().await;
+      }
+
+      Some((Ok::<_, std::io::Error>(third), (thirds, true)))
+    }
+  });
+
+  ([(header::CONTENT_TYPE, "audio/ogg")], Body::from_stream(pieces)).into_response()
+}
+
 fn in_halves(server: &Arc<Server>, whole: bool) -> Response {
   let sound = sound();
   let half = sound.len() / 2;
@@ -184,6 +204,10 @@ async fn speech(
 
   if body["voice"] == "pieces" || body["voice"] == "cut" {
     return in_halves(&server, body["voice"] == "pieces");
+  }
+
+  if body["voice"] == "drips" {
+    return in_thirds(&server);
   }
 
   if body["voice"] == "slow" {
@@ -909,6 +933,54 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
   assert_eq!(sound.first, [1, 0, 2, 0]);
   assert_eq!(server.asked.lock().unwrap()[0].1["response_format"], "pcm");
   assert!(asked(SoundFormat::Opus).await.is_err());
+}
+
+#[tokio::test]
+async fn a_call_on_a_node_is_bounded_by_its_silence_and_not_by_how_long_it_runs() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (served, node) = served_on_nodes(&scratch, at, None, &["node-a"]).await;
+  let hand = HandClock::new();
+  let clocks = Clocks {
+    speech_answer: Duration::from_secs(100),
+    ..long_on(&hand)
+  };
+  let shell = node_shell(&served.context.units, "node-a".to_owned(), &clocks)
+    .await
+    .expect("the node's shell");
+  let address = format!("http://{at}");
+  let line = api::Line {
+    model: "model-b",
+    voice: "drips",
+    input: INPUT,
+    passage: None,
+    language: None,
+    live: None,
+  };
+  let asked = async || {
+    api::speak_stream(&address, &shell, &line, SoundFormat::Opus)
+      .await
+      .unwrap_or_else(|why| panic!("{why}"))
+  };
+  let mut sound = asked().await;
+
+  for _ in 0..2 {
+    hand.advance(Duration::from_secs(70));
+    server.release.notify_one();
+    sound.rest.recv().await.expect("more sound").expect("sound, 140 s into the call");
+  }
+
+  assert!(sound.rest.recv().await.is_none(), "the call ends whole");
+
+  let mut silent = asked().await;
+
+  hand.advance(Duration::from_secs(101));
+
+  let why = silent.rest.recv().await.expect("an end").err().expect("a failure");
+
+  assert_eq!(why, "it said nothing for 100 s");
+  until("the silent call outlived its failure", async || left_on(&node).is_empty()).await;
 }
 
 /// `POST` of `body` under the service's token: the answer as it starts.

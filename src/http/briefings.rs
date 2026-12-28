@@ -434,7 +434,12 @@ pub(super) async fn read_briefing(
   screen: Option<Extension<Screen>>,
   Path(id): Path<i64>,
 ) -> Result<Json<Briefing>, Refused> {
-  Ok(Json(readable(&served, screen, id).await?))
+  let mut briefing = readable(&served, screen, id).await?;
+
+  briefing.sound_bytes =
+    briefing.synthesis_id.and_then(|synthesis| served.context.sounds.written(synthesis));
+
+  Ok(Json(briefing))
 }
 
 /// `POST /briefings/{briefingId}/line`: the line a summary speaks named, or the summary let go without one.

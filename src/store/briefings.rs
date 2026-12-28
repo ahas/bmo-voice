@@ -42,6 +42,7 @@ fn briefing_of(row: &QueryResult) -> Result<Briefing, StoreError> {
     state,
     duration_ms: row.try_get("", "duration_ms")?,
     sound_at: row.try_get("", "sound_at")?,
+    sound_bytes: None,
     failure: row.try_get("", "failure")?,
     plays: plays != 0,
     awaits_line: awaits_line != 0,

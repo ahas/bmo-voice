@@ -576,8 +576,9 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
 - **Lines are made one at a time unless the settings say more.** `[speech_server].lines_at_once`, 1 where none is named
   and refused below 1, reaches each engine as `--lines-at-once`: the number of lines it carries on past their first
   sound, which every line gets as above. The talks' turn lines are carried on whatever their number, then the others in
-  the order they came, a talk's in the order they are played; the rest stand in line. A line of no talk that turn lines
-  keep standing gets sound every 5 s.
+  the order they came, a talk's in the order they are played; the rest stand in line, each getting sound again once it has
+  had none for 180 s, so that no caller gives it up as silent. A line of no talk that turn lines keep standing gets
+  sound every 5 s.
 - **Leaving the card** keeps the weights and every line in host memory, and coming back refills the same storage, so the
   compiled frame step stands; compiled kernels are kept in `bmo-voice/compiled`.
 

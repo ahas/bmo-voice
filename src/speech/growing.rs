@@ -73,6 +73,11 @@ impl Growing {
       .map(|(path, growth)| Follow { path, growth })
   }
 
+  /// The bytes of the sound `synthesis` is making that stand so far, or none where this process makes none.
+  pub fn written(&self, synthesis: i64) -> Option<u64> {
+    self.follow(synthesis).map(|follow| follow.growth.borrow().written)
+  }
+
   fn forget(&self, synthesis: i64) {
     self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&synthesis);
   }

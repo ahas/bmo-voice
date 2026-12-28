@@ -33,6 +33,8 @@ ANSWERS_KEPT = 4
 # A live talk's turn line is made before the rest while less than this much sound ahead of its playing; the rest are
 # never passed over for longer than `OTHERS_S`, and no line waits longer than `FIRST_WAIT_S` for its first sound.
 AHEAD_S, OTHERS_S, FIRST_WAIT_S = 3.0, 5.0, 10.0
+# The longest a line standing in line goes without sound, well inside what its callers bear of a silent line.
+KEEP_SOUND_S = 180.0
 # A sentence is breathed in before once this many characters have been said since the last breath.
 BREATH_AFTER, BREATH_AFTER_LATIN = 20, 40
 BREATH = "[inhale]"
@@ -265,7 +267,7 @@ class Answers:
 @dataclass
 class Standing:
     """How a line in hand stands: when it came, the answer it is a sentence of, its name in the live talk it is said in,
-    the seconds of sound made for it, when its first went out, since when it has been its talk's turn and how long it
+    the seconds of sound made for it, when its first and its last went out, since when it has been its talk's turn and how long it
     had been before it last lost it."""
 
     came: float
@@ -274,6 +276,7 @@ class Standing:
     name: str | None = None
     made_s: float = 0.0
     first_at: float | None = None
+    heard_at: float | None = None
     turn_since: float | None = None
     turn_s: float = 0.0
 
@@ -288,7 +291,8 @@ class Turns:
 
     No more than `at_once` lines are carried on past their first sound, which every line gets as above: the talks' turn
     lines whatever their number, then the others in the order they came, a talk's in the order they are played. The
-    rest stand in line. A line of no talk that turn lines keep standing gets sound every `OTHERS_S`."""
+    rest stand in line, each getting sound again once it has had none for `KEEP_SOUND_S`, so no caller gives one up
+    as silent for its wait. A line of no talk that turn lines keep standing gets sound every `OTHERS_S`."""
 
     def __init__(self, at_once: int = 1) -> None:
         self.at_once = at_once
@@ -322,6 +326,9 @@ class Turns:
 
         if line.first_at is None:
             line.first_at = now
+
+        if seconds or line.heard_at is None:
+            line.heard_at = now
 
         line.made_s += seconds
 
@@ -399,7 +406,9 @@ class Turns:
             return kept[0]
 
         urgent = [key for key in free if key in turns and turn_ahead(key) < AHEAD_S]
-        rest = [key for key in free if key not in urgent and (key in making or key in silent)]
+        due = [key for key in free
+               if key not in making and key not in silent and now - self.lines[key].heard_at >= KEEP_SOUND_S]
+        rest = [key for key in free if key not in urgent and (key in making or key in silent or key in due)]
 
         if not rest or self.others_at is None:
             self.others_at = now
@@ -412,7 +421,13 @@ class Turns:
 
         self.others_at = now
 
-        return next((key for key in rest if key in silent), None) or min(rest, key=ahead)
+        first = next((key for key in rest if key in silent), None)
+
+        if first is None:
+            waited = [key for key in rest if key in due]
+            first = min(waited, key=lambda key: self.lines[key].heard_at) if waited else min(rest, key=ahead)
+
+        return first
 
     def _making(self, eligible: dict, turns: set) -> set:
         """The keys of the lines that may be carried on."""

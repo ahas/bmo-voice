@@ -839,6 +839,10 @@ pub struct Briefing {
   /// Epoch milliseconds its first sound stood, as its synthesis's; null until then.
   #[serde(default)]
   pub sound_at: Option<i64>,
+  /// How many bytes of its sound stand so far, on a read of one briefing whose sound is being made; absent elsewhere.
+  /// A caller that waits for the sound tells by it that the line still goes on.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sound_bytes: Option<u64>,
   /// Why it ended without a sound, its synthesis's own sentence naming where it ended; null on every other.
   pub failure: Option<String>,
   /// Whether a listener plays it by itself.

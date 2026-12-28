@@ -150,6 +150,10 @@ async fn a_line_is_told_sounding_at_its_first_sound_and_its_sound_is_read_while_
   assert_eq!(read["soundAt"], sounding.data["soundAt"]);
   assert_eq!(read["timings"]["firstMs"], 420);
 
+  let (_, growth) = call(&engine, "GET", &format!("/briefings/{id}"), None).await;
+
+  assert_eq!(growth["soundBytes"], first.len(), "{growth}");
+
   pieces.send(Ok(rest.clone())).expect("the API is listening");
   drop(pieces);
 

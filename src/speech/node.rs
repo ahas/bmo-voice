@@ -9,13 +9,14 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use super::shell_word;
 use crate::context::Clocks;
@@ -335,14 +336,15 @@ fn start_command(
   url: &str,
   body: Option<&str>,
   staged: bool,
-  within: Duration,
+  silent: Duration,
 ) -> String {
   let send = body
     .map(|kind| format!(r#" -H "Content-Type: {kind}" --data-binary @"$1/$2.in""#))
     .unwrap_or_default();
+  // curl counts its stall in whole seconds, and reads none as no bound.
+  let still = silent.as_secs_f64().ceil().max(1.0);
   let asker = format!(
-    r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && printf "header = \"Authorization: Bearer %s\"\n" "$t" | curl -sSN -K - -X {method}{send} --max-time {} -D "$1/$2.head" -o "$1/$2.out" "$3"; }} 2> "$1/$2.err""#,
-    within.as_secs_f64()
+    r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && printf "header = \"Authorization: Bearer %s\"\n" "$t" | curl -sSN -K - -X {method}{send} --connect-timeout {still} --speed-limit 1 --speed-time {still} -D "$1/$2.head" -o "$1/$2.out" "$3"; }} 2> "$1/$2.err""#,
   );
   let words = format!(" {} {}", shell_word(id), shell_word(url));
 
@@ -535,8 +537,8 @@ impl Sent {
 }
 
 /// One call of the speech server on its node, made there by curl under the node's own copy of the token, and its
-/// answer read as the server writes it, within the speech answer's clock. The call is ended on the node as its
-/// pieces are let go of, however far it had come.
+/// answer read as the server writes it, however long, failing once it says nothing for the speech answer's clock.
+/// The call is ended on the node as its pieces are let go of, however far it had come.
 pub fn speech_stream(shell: &NodeShell, method: &str, url: &str, body: Option<Sent>) -> Pieces {
   let (sender, pieces) = mpsc::unbounded_channel();
   let shell = shell.clone();
@@ -544,18 +546,41 @@ pub fn speech_stream(shell: &NodeShell, method: &str, url: &str, body: Option<Se
   let url = url.to_owned();
 
   tokio::spawn(async move {
-    let within = shell.clocks.speech_answer;
-    let ended = shell.clocks.within(within, relay(&shell, &method, &url, body.as_ref(), &sender)).await;
-    let failure = match ended {
+    let bound = shell.clocks.speech_answer;
+    let heard = Mutex::new(shell.clocks.now());
+    let relayed = relay(&shell, &method, &url, body.as_ref(), &sender, &heard);
+    let failure = match unless_silent(&shell.clocks, bound, &heard, relayed).await {
       Some(Ok(())) => return,
       Some(Err(why)) => why,
-      None => format!("it did not answer within {}", span(within)),
+      None => format!("it said nothing for {}", span(bound)),
     };
 
     let _ = sender.send(Err(failure));
   });
 
   pieces
+}
+
+// What `work` comes to, or nothing where `bound` passes since `heard` was last moved.
+async fn unless_silent<T>(
+  clocks: &Clocks,
+  bound: Duration,
+  heard: &Mutex<Instant>,
+  work: impl Future<Output = T>,
+) -> Option<T> {
+  let due = || *heard.lock().unwrap_or_else(PoisonError::into_inner) + bound;
+  let mut work = std::pin::pin!(work);
+
+  loop {
+    tokio::select! {
+      done = &mut work => return Some(done),
+      () = clocks.until(due()) => {
+        if clocks.now() >= due() {
+          return None;
+        }
+      }
+    }
+  }
 }
 
 // A call started and followed, a command at a time, until the asker's end is told or the pieces are let go of.
@@ -565,6 +590,7 @@ async fn relay(
   url: &str,
   body: Option<&Sent>,
   sender: &mpsc::UnboundedSender<Result<Piece, String>>,
+  heard: &Mutex<Instant>,
 ) -> Result<(), String> {
   let call = Call::new(shell);
   let large = body.filter(|body| !shell.carries(&body.bytes));
@@ -589,7 +615,10 @@ async fn relay(
       Some(Said::Piece(piece)) => {
         match &piece {
           Piece::Timing(_) => timed = true,
-          Piece::Data(bytes) => offset += bytes.len() as u64,
+          Piece::Data(bytes) => {
+            offset += bytes.len() as u64;
+            *heard.lock().unwrap_or_else(PoisonError::into_inner) = shell.clocks.now();
+          }
           Piece::Refused { .. } => {}
         }
 
@@ -633,8 +662,8 @@ async fn relay(
 }
 
 /// One call of the speech server on its node, its whole answer carried back: the status, with the whole body where
-/// it is a 2xx and the start of it where it is not. How long the call as a whole may take is the speech answer's
-/// clock; a call let go of is ended on the node.
+/// it is a 2xx and the start of it where it is not. A call silent for the speech answer's clock fails; how long it may
+/// take as a whole is its caller's to bound. A call let go of is ended on the node.
 pub async fn speech_on_node(
   shell: &NodeShell,
   method: &str,

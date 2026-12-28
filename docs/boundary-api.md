@@ -499,6 +499,8 @@ any other way.
   `chatId`, `messageId` (the line, null while it awaits one), `kind`, `title` (null where none was given),
   `voiceName`, `text` (what was spoken), `emotion`, `synthesisId`, `state`, `durationMs` (null until done),
   `plays`, `awaitsLine`, `talkAccount`, `voiceMessageId`, `startedAt` and `finishedAt` (null until it ends).
+  A read of one briefing whose sound is being made adds `soundBytes`, the bytes of it that stand so far, by whose
+  growth a caller that waits for the sound tells that the line still goes on.
 - **`talkAccount`** is the account whose live talk the line was said in, as the caller numbers it, null where it was
   said in none; the engine keeps it as given.
 - **`finishedAfter`,** epoch milliseconds, lists only what a listener plays by itself, a `summary` or a `speech`
@@ -663,8 +665,8 @@ API's own, and its failures are this engine's (`code` and `error`).
   as the node sees it, so every call goes through the node's own shell: `curl` there sends the body under the node's
   own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is read as the server writes it, by
   commands that each follow it for ten seconds and are followed by one that takes up where the last stopped. Each
-  command answers within the node's answer clock, the call as a whole within the speech answer's clock, and a call let go of
-  is ended on the node. A node out of reach is 500 `failed`, naming it.
+  command answers within the node's answer clock, a call that says nothing for the speech answer's clock fails however
+  long it has run, and a call let go of is ended on the node. A node out of reach is 500 `failed`, naming it.
 - **`input`** holds something to say in at most 10,000 characters, else 400 `bad-request`.
 - **`response_format`** is `opus`, which an absent one means, or `pcm`; any other is 400 `unsupported-format`. A field the
   table does not name is 400 `bad-request`.

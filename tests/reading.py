@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "synth"))
 
 import reading  # noqa: E402
 import stray  # noqa: E402
-from reading import OTHERS_S, Turns  # noqa: E402
+from reading import KEEP_SOUND_S, OTHERS_S, Turns  # noqa: E402
 
 
 def sound(seconds: float, level: float = 0.1) -> np.ndarray:
@@ -217,6 +217,32 @@ class TurnTest(unittest.TestCase):
                 self.assertTrue(all(events[line.name][0][0] - line.at < 11 for line in lines))
                 self.assertEqual([events[line.name][-1][1] for line in lines], list(SIX))
 
+    def test_a_line_standing_in_line_is_never_silent_long_and_the_talk_runs_on(self) -> None:
+        # More work ahead of the last line than any caller bears in silence.
+        talk = [Asked(str(number), number * 2.4, 300) for number in range(5)]
+        events = made(talk + [Asked("elsewhere", 5.0, 30, talk=None)], 1.4)
+
+        self.assertGreater(events["4"][-1][0], 700)
+        self.assertEqual(dry(events, [line.name for line in talk]), 0)
+
+        for name, blocks in events.items():
+            with self.subTest(name=name):
+                self.assertLess(max(after[0] - before[0] for before, after in zip(blocks, blocks[1:])), KEEP_SOUND_S + 30)
+                self.assertEqual(blocks[-1][1], 30 if name == "elsewhere" else 300)
+
+    def test_a_block_that_sends_nothing_leaves_a_waiting_line_due(self) -> None:
+        turns = Turns()
+
+        for name in ("carried", "waiting"):
+            turns.add(name, 0.0)
+            turns.made(name, 1.0, 0.0)
+
+        self.assertEqual(turns.next(KEEP_SOUND_S), "waiting")
+        turns.made("waiting", 0.0, KEEP_SOUND_S)
+        self.assertEqual(turns.next(KEEP_SOUND_S), "waiting")
+        turns.made("waiting", 0.5, KEEP_SOUND_S)
+        self.assertEqual(turns.next(KEEP_SOUND_S), "carried")
+
     def test_a_talks_line_takes_a_narrations_place_and_the_narration_then_goes_on(self) -> None:
         turns = Turns()
         turns.add("narration", 0.0)
@@ -244,6 +270,17 @@ class TurnTest(unittest.TestCase):
 
                 self.assertEqual(dry(events, [str(number) for number in range(6)]), 0)
                 self.assertEqual([events[one.name][-1][1] for one in beside], [200, 20])
+
+    def test_a_playing_line_whose_block_sends_nothing_is_made_again_before_one_not_playing(self) -> None:
+        turns = Turns()
+        turns.add("playing", 0.0, live={"talk": "talk", "line": "playing", "ahead_of": []})
+        turns.add("narration", 0.0)
+        turns.made("playing", 1.0, 0.0)
+        turns.made("narration", 1.0, 0.0)
+
+        # A place read again sends nothing, so nothing is told of its block.
+        for _ in range(3):
+            self.assertEqual(turns.next(0.0), "playing")
 
     def test_a_line_put_ahead_of_others_is_made_before_them_and_not_before_the_one_playing(self) -> None:
         turns = Turns()
