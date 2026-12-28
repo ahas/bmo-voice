@@ -77,6 +77,12 @@ class TabSound implements BriefingSound {
     this.on.moved?.(true);
   }
 
+  // The phone pauses its element, which leaves it starting: a pause is heard of, and it is not paused.
+  holdByPhone(): void {
+    this.flows = false;
+    this.on.paused();
+  }
+
   // More of its data comes, and none of it plays.
   trickle(): void {
     this.on.moved?.(false);
@@ -1545,6 +1551,20 @@ describe("a sound that makes no progress", () => {
 
     await browser.end();
     expect(browser.aloud()).toEqual(["1"]);
+  });
+
+  test("keeps its turn while the phone holds it still, and no other tab starts", async () => {
+    const { browser, first } = await twoTabs();
+
+    first.sounds[0]?.holdByPhone();
+
+    for (let beat = 0; beat < 2 * (STILL_MS / 1_000); beat += 1) {
+      await browser.pass(1_000);
+      first.sounds[0]?.move();
+    }
+
+    expect(browser.starts(2)).toBe(0);
+    expect(first.shown()?.phase).toBe("playing");
   });
 
   test("keeps its turn while it still moves now and then", async () => {

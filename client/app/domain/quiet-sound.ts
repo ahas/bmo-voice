@@ -4,7 +4,10 @@
 
 import { TAP_FFT, tapOf } from "bmo-ui/app/domain/sound-tap";
 
+import { phoneDeps, phoneSound } from "./phone-sound";
+
 import type { Tap } from "bmo-ui/app/domain/sound-tap";
+import type { PhoneDeps, PhoneSound } from "./phone-sound";
 
 /** What of the browser the way is chosen by; the types of the page's `navigator` leave both out. */
 export interface BrowserTraits {
@@ -28,6 +31,10 @@ export interface WayDeps {
   wait: (ms: number) => Promise<void>;
   // Told of a pause that stopped a start before the element began, which no element event tells.
   paused: () => void;
+  // Told that a sound the phone holds still is not stuck.
+  moved: () => void;
+  // What keeps the request for the phone's sound.
+  keeping?: (context: AudioContext) => PhoneDeps;
 }
 
 /** One way an element is heard; `elementSound` holds the element and asks its way for what differs. */
@@ -51,6 +58,11 @@ const CAPTURING_CHROMIUM = 135;
 const SILENCING_ANDROID = 17;
 // How long the page's audio context is given to run before the sound counts as refused.
 export const CONTEXT_WAIT_MS = 1_000;
+// How often a sound the phone paused tells that it is not stuck, and after how long it stands paused for good.
+export const PHONE_BEAT_MS = 1_000;
+export const PHONE_PAUSE_LIMIT_MS = 30_000;
+// The time constant the phone's level is eased in by.
+const LEVEL_EASE_S = 0.05;
 
 export function quietRoute(
   browser: BrowserTraits = navigator as Navigator & BrowserTraits,
@@ -124,16 +136,16 @@ function plainWay(element: HTMLAudioElement): BriefingWay {
 }
 
 // The element stays muted, so the phone sees no sound of it to stop another app's for, and a copy of its output sounds
-// through an audio context of its own.
-function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait, paused }: WayDeps): BriefingWay {
+// through an audio context of its own, lowered and paused as the phone asks.
+function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait, paused, moved, keeping = phoneDeps }: WayDeps): BriefingWay {
   const listening = new AbortController();
   const options = { signal: listening.signal };
   let silent = false;
   // Handed over, the element sounds by itself and the copy is only read.
   let handed = false;
-  // The start waiting for the context, which a pause takes back.
-  let pending: object | null = null;
-  let audio: { context: AudioContext; analyser: AnalyserNode } | null = null;
+  // The start waiting for the context, or for the phone that paused the sound; a pause takes it back.
+  let pending: { phone: boolean } | null = null;
+  let audio: { context: AudioContext; analyser: AnalyserNode; gain: GainNode; phone: PhoneSound } | null = null;
   let copy: { stream: MediaStream; track: MediaStreamTrack; source: MediaStreamAudioSourceNode } | null = null;
 
   element.muted = true;
@@ -145,7 +157,12 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
 
       analyser.fftSize = TAP_FFT;
       analyser.smoothingTimeConstant = 0.7;
-      audio = { context, analyser };
+
+      const gain = context.createGain();
+      const phone = phoneSound({ level: (level) => gain.gain.setTargetAtTime(level, context.currentTime, LEVEL_EASE_S), paused: () => void giveWay(), resumed: goOn }, keeping(context));
+
+      analyser.connect(gain);
+      audio = { context, analyser, gain, phone };
     }
 
     return { context: audio.context, resumed: audio.context.resume().catch(() => undefined) };
@@ -176,8 +193,63 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
   }
 
   function output(): void {
-    audio?.analyser.disconnect();
-    if (!silent && !handed) audio?.analyser.connect(audio.context.destination);
+    audio?.gain.disconnect();
+    if (!silent && !handed) audio?.gain.connect(audio.context.destination);
+  }
+
+  // Held while the copy is heard, so that other sound is lowered meanwhile.
+  function hold(): void {
+    if (!silent && !handed && !element.paused) audio?.phone.hold();
+  }
+
+  function letGo(): void {
+    audio?.phone.letGo();
+  }
+
+  // Takes back a wait for the phone, and says whether one stood.
+  function stopWaiting(): boolean {
+    if (pending?.phone !== true) return false;
+
+    pending = null;
+    letGo();
+
+    return true;
+  }
+
+  // The element stands still while the phone holds it, and still counts as starting; the context runs on.
+  async function giveWay(): Promise<void> {
+    if (pending !== null || element.paused) return;
+
+    const mine = { phone: true };
+
+    pending = mine;
+    element.pause();
+
+    for (let waited = 0; waited < PHONE_PAUSE_LIMIT_MS; waited += PHONE_BEAT_MS) {
+      moved();
+      await wait(PHONE_BEAT_MS);
+
+      if (pending !== mine) return;
+    }
+
+    standPaused();
+  }
+
+  function standPaused(): void {
+    pending = null;
+    letGo();
+    void audio?.context.suspend();
+    paused();
+  }
+
+  function goOn(): void {
+    if (pending?.phone !== true) return;
+
+    pending = null;
+    if (mustHandOver()) handOver();
+    element.play().catch(() => {
+      if (!listening.signal.aborted && element.paused) standPaused();
+    });
   }
 
   function mustHandOver(): boolean {
@@ -185,13 +257,14 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
   }
 
   function handOver(): void {
+    letGo();
     handed = true;
     element.muted = false;
     output();
   }
 
   async function startOnceRunning(context: AudioContext, resumed: Promise<void>): Promise<void> {
-    const mine = {};
+    const mine = { phone: false };
 
     pending = mine;
     await Promise.race([resumed, wait(CONTEXT_WAIT_MS)]);
@@ -213,6 +286,7 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
 
     capture();
     output();
+    hold();
     await Promise.race([resumed, wait(CONTEXT_WAIT_MS)]);
 
     if (!listening.signal.aborted && !silent && !handed && context.state !== "running") element.pause();
@@ -222,21 +296,35 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
     pending = null;
     listening.abort();
     uncopy();
+    audio?.phone.close();
     void audio?.context.close();
     audio = null;
   }
 
   element.addEventListener("loadedmetadata", capture, options);
   element.addEventListener("playing", () => {
+    // Played again from outside, as by a media key, while the phone held it.
+    stopWaiting();
     capture();
     void audio?.context.resume().catch(() => undefined);
+    hold();
   }, options);
   // The pause an end makes would cut the sound's tail off.
   element.addEventListener("pause", () => {
-    if (element.paused && !element.ended) void audio?.context.suspend();
+    if (!element.paused || element.ended || pending !== null) return;
+
+    letGo();
+    void audio?.context.suspend();
   }, options);
+  element.addEventListener("ended", letGo, options);
+  element.addEventListener("error", letGo, options);
+  // Another player of the page started while the phone held this one, which its going on would talk over.
+  document.addEventListener("play", ({ target }) => {
+    if (pending?.phone === true && target !== element && (target as Element).matches("[data-player]")) standPaused();
+  }, { ...options, capture: true });
   document.addEventListener("visibilitychange", () => {
-    if ((pending !== null || !element.paused) && mustHandOver()) handOver();
+    // One the phone holds is handed over as it goes on.
+    if ((pending === null ? !element.paused : !pending.phone) && mustHandOver()) handOver();
   }, options);
 
   return {
@@ -249,6 +337,9 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
     mute: (next) => {
       silent = next;
 
+      // Silent, it plays on beside whatever the phone made way for.
+      if (next && stopWaiting()) void element.play().catch(() => undefined);
+
       if (handed) {
         element.muted = next;
 
@@ -257,6 +348,7 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
 
       output();
 
+      if (next) letGo();
       if (next || element.paused) return;
 
       if (mustHandOver()) handOver();
@@ -265,6 +357,7 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
     // The context is asked to run within the press that asks, and the element is started only once it does: a muted
     // element starts anywhere, and would tell of playing a sound nobody hears.
     play: () => {
+      stopWaiting();
       if (mustHandOver()) handOver();
 
       if (handed) {
@@ -293,6 +386,7 @@ function capturedWay(element: HTMLAudioElement, handsOver: () => boolean, { wait
       }
 
       element.pause();
+      letGo();
       if (!element.ended) void audio?.context.suspend();
     },
     levels: (into) => {

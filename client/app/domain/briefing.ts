@@ -13,7 +13,7 @@ import type { Translate } from "bmo-ui/shared/wording";
 import type { Ref } from "vue";
 import type { EngineBriefing, EngineEvent, ExactMessageId } from "./engine";
 import type { LeftWaiting, Page } from "./one-voice";
-import type { QuietRoute } from "./quiet-sound";
+import type { QuietRoute, WayDeps } from "./quiet-sound";
 
 export type LiveVoicePhase = "playing" | "paused" | "ended";
 
@@ -1508,6 +1508,7 @@ export interface Beside {
   route?: QuietRoute;
   talking?: () => boolean;
   wait?: (ms: number) => Promise<void>;
+  keeping?: WayDeps["keeping"];
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1520,11 +1521,11 @@ function sleep(ms: number): Promise<void> {
 // briefing's, so the briefing starting does not pause itself. How it is heard beside another app's
 // sound is its way's (quiet-sound.ts).
 export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}): BriefingSound {
-  const { route = { kind: "plain" }, talking = () => false, wait = sleep } = beside;
+  const { route = { kind: "plain" }, talking = () => false, wait = sleep, keeping } = beside;
   const element = document.createElement("audio");
   const listening = new AbortController();
   const options = { signal: listening.signal };
-  let way = briefingWay(element, route, { talking, wait, paused: () => on.paused() });
+  let way = briefingWay(element, route, { talking, wait, keeping, paused: () => on.paused(), moved: () => on.moved?.(true) });
   let playedTo = 0;
   // Where it stood as it was last loaded again, which a load that fails may forget.
   let place = 0;
@@ -1537,7 +1538,10 @@ export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}
   element.addEventListener("playing", () => on.playing(), options);
   // A sound ending pauses itself on the way; only a pause before the end is one.
   element.addEventListener("pause", () => {
-    if (!element.ended) on.paused();
+    if (element.ended) return;
+    // Paused while still starting, the phone holds it, which is no pause to the player.
+    if (way.starting) on.starved?.();
+    else on.paused();
   }, options);
   element.addEventListener("timeupdate", () => {
     if (element.currentTime === playedTo) return;
