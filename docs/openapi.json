@@ -3575,7 +3575,7 @@
           {
             "type": "string",
             "const": "summary",
-            "description": "A line or two of a line's gist, written to be heard, which a listener plays by itself."
+            "description": "The briefing a listener plays by itself: a line's gist, written to be heard, or the whole line, as its caller\ndecides."
           },
           {
             "type": "string",
@@ -3588,7 +3588,7 @@
             "description": "A line an agent says to a room in its own voice, sent there as a voice message, whose line is named once it\nwent out."
           }
         ],
-        "description": "What a briefing is: a line's gist heard live, a whole line read out on that line, or a line an agent says to a\nroom in its own voice as a voice message."
+        "description": "What a briefing is: one a listener plays by itself, a whole line read out on that line when asked, or a line an\nagent says to a room in its own voice as a voice message."
       },
       "BriefingAlert": {
         "type": "object",

@@ -504,8 +504,9 @@ any other way.
   the engine spoke whose `plays` holds and that is `done`, and whose `finishedAt` is later, ordered by `finishedAt`
   and then by id. `after` still names the last briefing read, and the page starts past it in that order.
 - **Three kinds, each saying how its line stands to the room:**
-  - a `summary` is what a listener hears live: a line or two of a line's gist, written to be heard, with a
-    one-line title a listener shows in place of the words; it may be spoken before its line stands;
+  - a `summary` is the briefing a listener plays by itself: a line's gist or the whole line, as its caller decides,
+    written to be heard, with a one-line title a listener shows in place of the words; it may be spoken before its
+    line stands;
   - a `full` reading is a whole line read out, kept on that line, which a listener plays only when asked; it names
     its line, and one that names none is answered 400 `bad-request`; its line never moves;
   - a `speech` is a line an agent says to a room in its own voice: its caller sends the sound into the room as a

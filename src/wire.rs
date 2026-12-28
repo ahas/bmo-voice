@@ -704,12 +704,13 @@ pub struct VoiceServer {
   pub voice_names: Vec<String>,
 }
 
-/// What a briefing is: a line's gist heard live, a whole line read out on that line, or a line an agent says to a
-/// room in its own voice as a voice message.
+/// What a briefing is: one a listener plays by itself, a whole line read out on that line when asked, or a line an
+/// agent says to a room in its own voice as a voice message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum BriefingKind {
-  /// A line or two of a line's gist, written to be heard, which a listener plays by itself.
+  /// The briefing a listener plays by itself: a line's gist, written to be heard, or the whole line, as its caller
+  /// decides.
   Summary,
   /// A whole line read out, kept on that line, played only when somebody asks for it.
   Full,

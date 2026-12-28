@@ -50,8 +50,8 @@ enum Word {
     /// The words the voice says, where the caller writes them; the mechanical conversion of the written words otherwise.
     #[arg(long)]
     spoken: Option<String>,
-    /// `summary` for a line or two played by itself, `full` for a whole line read out, `speech` for a line said
-    /// to a room as a voice message.
+    /// `summary` for a line's gist or whole played by itself, `full` for a whole line read out when asked, `speech`
+    /// for a line said to a room as a voice message.
     #[arg(long, default_value = "summary")]
     kind: String,
     /// What a listener shows in place of the words.
