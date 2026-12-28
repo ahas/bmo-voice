@@ -82,8 +82,12 @@ rest_ms = 2000
 [live]
 # The new sound between two hearings of the diarizer.
 step_ms = 200
-# The most new sound one hearing takes where the diarizer has fallen behind.
+# The longest slice a hearing's answer is walked in, so that a pause inside it is seen.
 step_most_ms = 400
+# The most new sound one hearing takes where the diarizer has fallen behind.
+catch_up_ms = 20000
+# The log is told the diarizer is behind once more sound than this waits for it.
+behind_ms = 2000
 # What the diarizer hears again before the new sound: the latest speech, the latest speech, whatever its age, of
 # each of the `voices_most` voices that spoke last, and the sound just before the new one as it came.
 memory_seconds = 20

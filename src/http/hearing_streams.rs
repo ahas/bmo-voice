@@ -30,7 +30,7 @@ use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
 use crate::speech::sounds::Sounds;
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked};
-use crate::speech::tracker::{Heard as Voices, Rules};
+use crate::speech::tracker::{Cost, Heard as Voices, Rules};
 use crate::speech::turn;
 use crate::store::voices;
 use crate::wire::{HearingEvent, Speaker, SpeechKind};
@@ -49,6 +49,8 @@ const MOST_LINES: usize = 3;
 const MOST_LINE: usize = 200;
 /// The sound between two tellings that no part holds any before it, while nobody speaks.
 const QUIET_EVERY: u64 = 5_000 * PER_MS;
+/// The least between two lines the log is told of one lag.
+const BEHIND_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -204,8 +206,8 @@ type Card<'a> = Shared<BoxFuture<'a, Result<Arc<Granted>, Unheard>>>;
 
 // A hearing answered: where its sound began and ended, what was heard, and who was then judged to say it.
 type Heard<'a> = BoxFuture<'a, (u64, u64, Result<Words, Unheard>, Option<Speaker>)>;
-// A step of the talk answered: its sound, and who spoke in it.
-type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<Voices, String>)>;
+// A step of the talk answered: its sound, who spoke in it and what hearing that cost.
+type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<(Voices, Option<Cost>), String>)>;
 // A judging answered: its pause, where its sound ended, and the probability.
 type Judging<'a> = BoxFuture<'a, (u64, u64, Result<f32, String>)>;
 
@@ -230,6 +232,8 @@ struct Settled {
   began: u64,
   ended: u64,
   cut_at: Instant,
+  /// The sound received that the parts had not yet taken in when it was cut, in milliseconds.
+  behind_ms: u64,
   owner: u32,
   /// How many parts its voice had opened when it was cut.
   opening: u64,
@@ -250,6 +254,12 @@ struct Said<'a> {
   last: Option<Hearing<'a>>,
   /// Who the part's voice was last judged to be.
   speaker: Option<Speaker>,
+}
+
+// A lag of the diarizer standing: the most it reached, and when the log was last told of it.
+struct Behind {
+  most_ms: u64,
+  told_at: Instant,
 }
 
 struct Talk<'a> {
@@ -278,6 +288,7 @@ struct Talk<'a> {
   pending: Vec<i16>,
   received: u64,
   arrived: Instant,
+  behind: Option<Behind>,
   /// The lull the part's words were last heard at.
   heard_lull: Option<u64>,
   /// Whether `speaking` was last told on, and the sound up to which no part holds any was last told.
@@ -554,10 +565,10 @@ impl<'a> Talk<'a> {
     self.diarize();
   }
 
-  // Who speaks is asked of the whole steps waiting, one asking at a time, up to a most that keeps pauses seen.
+  // Who speaks is asked of the whole steps waiting, one asking at a time.
   fn diarize(&mut self) {
     let step = (POLICY.live.step_ms * PER_MS) as usize;
-    let most = (POLICY.live.step_most_ms * PER_MS) as usize;
+    let most = (POLICY.live.catch_up_ms * PER_MS) as usize;
     let whole = self.pending.len().min(most) / step * step;
 
     if !self.diarizing.is_empty() || whole == 0 {
@@ -574,16 +585,16 @@ impl<'a> Talk<'a> {
         let tracker = context.trackers.of(&talk, Rules::policy(), now);
         let diarizer = context.settings.diarizer_file();
         let speaker = context.settings.speaker_model_file();
+        let mut tracker = tracker.lock().await;
         let heard = tracker
-          .lock()
-          .await
           .hear(
             &fresh,
             now,
             |sound| context.ears.0.voices(diarizer, sound),
             |sound| context.speakers.embed(speaker.clone(), sound),
           )
-          .await;
+          .await
+          .map(|heard| (heard, tracker.cost()));
 
         (fresh, heard)
       }
@@ -600,13 +611,49 @@ impl<'a> Talk<'a> {
       self.card();
     }
 
-    self.sounds.hear(sound, heard);
+    // The parts see a pause only at the end of what they are handed, so a long answer is walked in slices.
+    for (slice, voices) in heard.slices(sound, (POLICY.live.step_most_ms * PER_MS) as usize) {
+      self.sounds.hear(slice, &voices);
+
+      for cut in self.parts.hear(slice, &voices) {
+        self.settle(cut);
+      }
+    }
+
     self.tag();
-
-    let cuts = self.parts.hear(sound, heard);
-
-    self.follow(cuts);
+    self.go_on();
     self.diarize();
+  }
+
+  // Tells the log how far the sound waiting runs behind, and once that is caught up, how far it got.
+  fn tell_behind(&mut self, heard: usize, cost: Option<Cost>) {
+    let behind_ms = self.pending.len() as u64 / PER_MS;
+    let talk = &self.asked.talk;
+    let heard_ms = heard as u64 / PER_MS;
+
+    if behind_ms > POLICY.live.behind_ms {
+      let now = Instant::now();
+      let most_ms = self.behind.as_ref().map_or(behind_ms, |behind| behind.most_ms.max(behind_ms));
+      let due = self
+        .behind
+        .as_ref()
+        .is_none_or(|behind| now.duration_since(behind.told_at) >= BEHIND_EVERY);
+
+      if due {
+        eprintln!(
+          "voice: talk {talk:?} is {behind_ms} ms behind, {heard_ms} ms of new sound heard: {cost:?}"
+        );
+      }
+
+      let told_at = self.behind.as_ref().filter(|_| !due).map_or(now, |behind| behind.told_at);
+
+      self.behind = Some(Behind { most_ms, told_at });
+    } else if let Some(Behind { most_ms, .. }) = self.behind.take() {
+      eprintln!(
+        "voice: talk {talk:?} caught up from {most_ms} ms behind, {behind_ms} ms waiting, {heard_ms} ms of new \
+         sound heard: {cost:?}"
+      );
+    }
   }
 
   // What sounds where nobody speaks is asked of the tagger, one asking at a time.
@@ -637,12 +684,17 @@ impl<'a> Talk<'a> {
     self.numbered
   }
 
-  // Settles the parts cut, and hears and judges what the part now open asks for.
+  // Settles the parts a judgement cut, and goes on with the part now open.
   fn follow(&mut self, cuts: Vec<Cut>) {
     for cut in cuts {
       self.settle(cut);
     }
 
+    self.go_on();
+  }
+
+  // Hears and judges what the part now open asks for.
+  fn go_on(&mut self) {
     let lull = self.parts.lull();
 
     if lull != self.heard_lull {
@@ -672,6 +724,7 @@ impl<'a> Talk<'a> {
       }
     };
     let cut_at = Instant::now();
+    let behind_ms = self.received.saturating_sub(self.parts.end()) / PER_MS;
     let context = &self.served.context;
     let Cut {
       from,
@@ -714,6 +767,7 @@ impl<'a> Talk<'a> {
           began,
           ended,
           cut_at,
+          behind_ms,
           owner,
           opening,
         }
@@ -857,6 +911,7 @@ async fn talk(
     pending: Vec::new(),
     received: 0,
     arrived: Instant::now(),
+    behind: None,
     heard_lull: None,
     told_speaking: false,
     told_quiet: 0,
@@ -904,7 +959,8 @@ async fn talk(
       }
       Some((sound, heard)) = talk.diarizing.next() => {
         match heard {
-          Ok(heard) => {
+          Ok((heard, cost)) => {
+            talk.tell_behind(sound.len(), cost);
             talk.hear(&sound, &heard);
 
             None
@@ -987,6 +1043,7 @@ async fn talk(
                   Err(why) => timings.insert("speakerFailed".to_owned(), json!(why)),
                 };
                 timings.insert("settledMs".to_owned(), json!(settled.cut_at.elapsed().as_millis() as u64));
+                timings.insert("behindMs".to_owned(), json!(settled.behind_ms));
               }
 
               let speaker = spoke.ok();

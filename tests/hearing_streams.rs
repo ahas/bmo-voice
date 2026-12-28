@@ -263,11 +263,20 @@ struct Stand {
   _node: Arc<super::speech_api::ShellNode>,
 }
 
-/// The stand-in ears behind a gate, keeping the frames of each hearing asked.
+/// The stand-in ears behind a gate, keeping the frames of each hearing asked and counting the taggings.
 #[derive(Clone, Debug)]
 struct Slow {
   open: Arc<Semaphore>,
   asked: Arc<Mutex<Vec<usize>>>,
+  tagged: Arc<Mutex<usize>>,
+}
+
+fn slow(permits: usize) -> Slow {
+  Slow {
+    open: Arc::new(Semaphore::new(permits)),
+    asked: Arc::default(),
+    tagged: Arc::default(),
+  }
 }
 
 impl Ears for Slow {
@@ -280,6 +289,7 @@ impl Ears for Slow {
   }
 
   fn sounds(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
+    *self.tagged.lock().unwrap() += 1;
     Amplitudes.sounds(file, samples)
   }
 }
@@ -642,12 +652,18 @@ async fn sound_nobody_speaks_in_is_heard_by_no_transcriber_and_is_told_quiet() {
 #[tokio::test]
 async fn a_sound_nobody_speaks_is_told_once_and_nothing_is_quiet_past_where_it_began() {
   let scratch = Scratch::new().await;
-  let stand = stand(&scratch, stub(0.95, true)).await;
+  let ears = slow(Semaphore::MAX_PERMITS);
+  let stand = stand_hearing(&scratch, stub(0.95, true), Arc::new(ears.clone())).await;
   let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
-  sound(&mut socket, 8_000, NOBODY).await;
-  sound(&mut socket, 4_000, DOG).await;
-  sound(&mut socket, 12_000, NOBODY).await;
+  // A second at a time, each tagged before the next: sound that waits together is tagged at its end alone.
+  let seconds = [(8, NOBODY), (4, DOG), (12, NOBODY)];
+  let seconds = seconds.into_iter().flat_map(|(count, who)| std::iter::repeat_n(who, count));
+
+  for (sent, who) in seconds.enumerate() {
+    sound(&mut socket, 1_000, who).await;
+    until("the second is tagged", async || *ears.tagged.lock().unwrap() > sent).await;
+  }
 
   let mut events = Vec::new();
 
@@ -861,10 +877,7 @@ async fn the_last_part_told_goes_first_among_the_lines_of_a_short_sound() {
 #[tokio::test]
 async fn a_slow_diarizer_takes_more_of_the_sound_that_waited_in_one_hearing() {
   let scratch = Scratch::new().await;
-  let ears = Slow {
-    open: Arc::new(Semaphore::new(0)),
-    asked: Arc::default(),
-  };
+  let ears = slow(0);
   let stand = stand_hearing(&scratch, stub(0.95, true), Arc::new(ears.clone())).await;
   let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
@@ -872,7 +885,43 @@ async fn a_slow_diarizer_takes_more_of_the_sound_that_waited_in_one_hearing() {
     sound(&mut socket, 200, NOBODY).await;
   }
 
-  // Answered only once everything sent before it was taken in.
+  taken_in(&mut socket).await;
+  ears.open.add_permits(1);
+  until("the waiting sound is heard", async || ears.asked.lock().unwrap().len() == 2).await;
+
+  // The second hearing is the first's 200 ms again with two steps of what waited.
+  assert_eq!(*ears.asked.lock().unwrap(), [20, 120]);
+}
+
+#[tokio::test]
+async fn two_voices_that_waited_in_one_hearing_are_told_as_two_parts_in_order() {
+  let scratch = Scratch::new().await;
+  let ears = slow(0);
+  let stand = stand_hearing(&scratch, stub(0.95, true), Arc::new(ears.clone())).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 200, NOBODY).await;
+  sound(&mut socket, 800, FIRST).await;
+  sound(&mut socket, 1_600, NOBODY).await;
+  sound(&mut socket, 800, SECOND).await;
+  sound(&mut socket, 1_600, NOBODY).await;
+  taken_in(&mut socket).await;
+  ears.open.add_permits(Semaphore::MAX_PERMITS);
+
+  let first = next(&mut socket, "part").await;
+  let second = next(&mut socket, "part").await;
+  let place = |part: &Value| (part["from"].as_u64().unwrap(), part["to"].as_u64().unwrap());
+  let ((from, to), (next_from, next_to)) = (place(&first), place(&second));
+
+  assert!(from <= 3_200 && to >= 16_000 && to <= next_from, "{first} {second}");
+  assert!(next_from <= 41_600 && next_to >= 54_400, "{second}");
+  assert_eq!((&first["speaker"]["number"], &second["speaker"]["number"]), (&json!(1), &json!(2)));
+  assert!(first["timings"]["behindMs"].as_u64().is_some_and(|behind| behind > 0), "{first}");
+  assert!(second["timings"]["behindMs"].is_u64(), "{second}");
+}
+
+// Waits until the engine took in everything sent: a ping is answered only after it.
+async fn taken_in(socket: &mut Socket) {
   socket.send(Message::Ping(Default::default())).await.expect("it goes");
 
   let pong = async { while !matches!(socket.next().await, Some(Ok(Message::Pong(_)))) {} };
@@ -880,11 +929,6 @@ async fn a_slow_diarizer_takes_more_of_the_sound_that_waited_in_one_hearing() {
   tokio::time::timeout(Duration::from_secs(20), pong)
     .await
     .expect("the sound is taken in");
-  ears.open.add_permits(1);
-  until("the waiting sound is heard", async || ears.asked.lock().unwrap().len() == 2).await;
-
-  // The second hearing is the first's 200 ms again with two steps of what waited.
-  assert_eq!(*ears.asked.lock().unwrap(), [20, 60]);
 }
 
 // A part of the first voice, its pause judged not ended and then run out.

@@ -57,8 +57,12 @@ pub struct TalkPolicy {
 pub struct LivePolicy {
   /// The new sound, in milliseconds, between two hearings of the diarizer.
   pub step_ms: u64,
-  /// The most new sound, in milliseconds, one hearing takes where the diarizer has fallen behind.
+  /// The longest slice, in milliseconds, a hearing's answer is walked in.
   pub step_most_ms: u64,
+  /// The most new sound, in milliseconds, one hearing takes where the diarizer has fallen behind.
+  pub catch_up_ms: u64,
+  /// The sound waiting, in milliseconds, past which the log is told the diarizer is behind.
+  pub behind_ms: u64,
   /// The most speech, in seconds, the diarizer hears again before the new sound.
   pub memory_seconds: u64,
   /// The latest speech, in seconds, of each voice the diarizer hears again whatever its age.

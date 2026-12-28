@@ -72,6 +72,30 @@ pub struct Heard {
   pub unnumbered: Vec<bool>,
 }
 
+impl Heard {
+  /// The answer on `sound`, the new sound it judged, in slices of at most `most` samples: each slice's sound with who
+  /// spoke in it, the frames judged again going with the first.
+  pub fn slices<'a>(&'a self, sound: &'a [i16], most: usize) -> impl Iterator<Item = (&'a [i16], Heard)> {
+    let mut judged = 0;
+
+    sound.chunks(most / FRAME_SAMPLES * FRAME_SAMPLES).map(move |slice| {
+      let before = if judged == 0 { self.before } else { 0 };
+      let from = judged;
+
+      judged += before + slice.len() / FRAME_SAMPLES;
+
+      let heard = Heard {
+        tracker: self.tracker,
+        before,
+        frames: self.frames[from..judged].to_vec(),
+        unnumbered: self.unnumbered[from..judged].to_vec(),
+      };
+
+      (slice, heard)
+    })
+  }
+}
+
 /// What the latest hearing cost.
 #[derive(Clone, Copy, Debug)]
 pub struct Cost {

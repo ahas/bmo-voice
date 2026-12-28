@@ -722,8 +722,10 @@ a written line as it is made.
   puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is
   removed as the call ends. A server that refuses them hears the sound again without them; a longer sound, and a talk
   heard by a `service`, goes without.
-- **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), up to `step_most_ms` of whole steps in one
-  hearing where it has fallen behind, each voice keeping its number for the talk.
+- **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), each voice keeping its number for the talk.
+  Where it has fallen behind, one hearing takes the whole steps waiting, up to `catch_up_ms`, and its answer is walked
+  in slices of `step_most_ms`; the words of a lull, the judging of a pause and the sound tagger are asked at its last
+  slice alone. The service log is told where more than `behind_ms` waits.
   A voice that speaks 0.3 s opens a part, from 300 ms before its first word, and the part is its own; while no part is
   open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
   last part, once every opened part was told or dropped and nobody speaks.
@@ -747,7 +749,8 @@ a written line as it is made.
   `speaksOn` says by itself. `afterMs` is the silence between the part told before and this one, absent from the
   first; `beganMs` is the time since its voice began it and `quietMs` the time since its voice stopped, both counted
   back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
-  `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from the cut to the telling.
+  `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
+  `behindMs`, the sound received that the talk had not yet taken in at the cut.
 - **A part's `speaker`** is who its voice is, judged from the frames that voice itself speaks in, where they run
   `part_min_seconds`; only a part that is told is written down. It has a hearing's fields and `number`, the voice's
   number in the talk, which stays once it is named. A voice is a registered person where this part clears the
@@ -1351,8 +1354,9 @@ again for, `hear_pause_ms`, the silence at which they are heard ahead of a pause
 held after the last voice, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one,
 and `rest_ms`, the silence after which a part with more to come is told rested.
-And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `step_most_ms`, the most one hearing takes, `memory_seconds`,
-the latest speech heard again, `voice_memory_seconds`, a voice's latest speech heard again whatever its age,
+And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `step_most_ms`, the longest slice
+its answer is walked in, `catch_up_ms`, the most one hearing takes, `behind_ms`, the waiting sound past which the log
+is told, `memory_seconds`, the latest speech heard again, `voice_memory_seconds`, a voice's latest speech heard again whatever its age,
 `voices_most`, how many of the voices that spoke last have theirs so (one beyond them is known by the print kept of it), and
 `tail_ms`, the sound just before the new one.
 The same table holds how a talk's other sounds are told (「Spoken talk」): `sound_every_ms`, `sound_window_ms`,
