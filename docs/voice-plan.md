@@ -411,6 +411,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   of that sound, so words are written in the language spoken. A sound of up to 1.5 s takes the one named after the
   lines and names, and its own where none are given or they are named no language; a longer sound tells its own. A
   sound the model names no language for without them answers an empty `text`. A `language` given fixes it.
+- **A one-word sound with little said before it may be named another language.** Of 32 one-word Korean lines read by
+  a synthetic voice, all were heard in Korean after Korean lines, 30 with names alone and 18 with neither.
 - **A `prefix` is taken with a `language` alone,** and a sound over 3 s goes on from it; a shorter one is heard from
   its start. A caller that keeps what it heard of a sound's start sends back the answer's `language` with it.
 - **A sound of up to 3 s is heard after what was said before it.** The JSON body carries the WAV in base64 as
