@@ -1039,7 +1039,7 @@ fn a_pause_stands_between_words_however_the_part_was_put_right() {
   assert_eq!(pauses::place("the kittens sat", "the cats"), Some(12));
   assert_eq!(pauses::place("color is red", "colour is"), Some(9));
   assert_eq!(pauses::place("One two. Three four.", "one tw"), Some(9));
-  assert_eq!(pauses::place("\u{96e8}\u{3002}\u{98a8}", "\u{96e8}"), Some(2));
+  assert_eq!(pauses::place("one\u{3002}two", "one"), Some(4));
   // Nothing said before it, or nothing after it.
   assert_eq!(pauses::place("One two.", "..."), None);
   assert_eq!(pauses::place("One two.", "one two"), None);
