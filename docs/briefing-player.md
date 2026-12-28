@@ -101,7 +101,8 @@ sound on their own elements and stop the other app's sound.
   hides, or where it is hidden as the briefing starts, the element is unmuted and sounds by itself to the briefing's
   end: the briefing plays on, the music stops then and does not come back by itself. An Android whose version is not
   yet known counts as such.
-- **A new briefing on a page already hidden** may be refused by Android 17 or newer, as any sound of a hidden page.
+- **A new briefing on a page already hidden** may be refused by Android 17 or newer, as any sound of a hidden page. It
+  stays handed to the element, so a later press plays it there and the music stops.
 - **An element loaded again,** as after a freeze or a failure, sounds by itself: its copy carries no sound.
 - **The session is `transient` only while a briefing is heard on a page in sight,** and `auto` again once it pauses,
   ends, fails, is muted or the page hides. A live talk's session is left as it is.
