@@ -248,6 +248,11 @@ class StrayTest(unittest.TestCase):
                     if kind != "long":
                         self.assertLessEqual(flag.frame * reading.HOP, starts + reading.HOP)
 
+    def test_a_ringing_breath_is_found_after_lively_speech_has_raised_the_recent_pitch(self) -> None:
+        whole = framed(tone(380.0, 1.0), quiet(), tone(500.0, 0.3, -30.0), tone(380.0, 0.5))
+
+        self.assertEqual(heard(judge(), whole, 4)[1].kind, "breath")
+
     def test_a_plain_breath_a_rising_voice_and_a_soft_ending_go_out_as_they_came(self) -> None:
         whole = framed(tone(250.0, 1.0), quiet(), noise(0.35, -32.0), tone(250.0, 0.6), tone((250.0, 550.0), 1.5),
                        tone(250.0, 0.6), quiet(), tone(250.0, 0.5), tone(200.0, 0.3, -32.0), quiet(),
@@ -297,6 +302,16 @@ class StrayTest(unittest.TestCase):
 
         self.assertIsNone(flag)
         np.testing.assert_array_equal(np.concatenate((out, rest, judged.finish())), whole)
+
+    def test_a_place_given_up_holds_nothing_more(self) -> None:
+        whole = framed(tone(250.0, 1.0), tone(650.0, 0.2), tone(250.0, 0.1))
+        judged = judge()
+        _, flag = heard(judged, whole, 200)
+        judged.rewind(flag.frame)
+        judged.settle("pass")
+        out, _ = judged.take(whole[flag.frame * reading.HOP:])
+
+        self.assertEqual(flag.frame * reading.HOP + len(out), len(whole))
 
     def test_a_place_is_read_three_times_over_then_muted_or_let_pass_in_its_lowest_reading(self) -> None:
         for kind in ("breath", "long", "loud", "jump"):

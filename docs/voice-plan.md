@@ -555,7 +555,7 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
   codec decoding each on the 8 frames before it; the opening silence of a line that carries nothing on is cut and its
   first 0.2 s of audible sound leave together.
 - **No stray sound goes out.** Before the effect, the sound is judged against the pitch and loudness of the last 6 s of
-  the answer's speech, the clip's until 0.5 s of it is heard: a breath that rings like a voice, a breath too long or too
+  the answer's speech, the clip's until 0.5 s of it is heard, and a breath against the clip's pitch too: a breath that rings like a voice, a breath too long or too
   loud and a syllable far above the voice are held and their frames read again, three times at one place at most and
   fewer where the line would run dry meanwhile. A breath
   still stray then goes out as a pause of its length, and a syllable in the lowest of its readings. A laugh is not judged.

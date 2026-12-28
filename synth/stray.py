@@ -37,7 +37,7 @@ READ_UNDER_CLIP_DB = 5.0
 BACK = 3
 TRIES = 3
 # About what reading a place again takes, in seconds: with less sound than this still to play, it would break the line.
-READING_S = 0.4
+READING_S = 0.5
 FADE = reading.RATE // 200
 # How far past where a stray sound was found its place still reaches.
 PAST = reading.RATE // 4
@@ -71,10 +71,11 @@ def measured(sound: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 class Reference:
     """The pitch and loudness speech is held against: those of the voice's clip, and once enough has been heard those of
-    the last of the voiced windows let through."""
+    the last of the voiced windows let through. The clip's pitch stays the voice's `usual` one."""
 
     def __init__(self, pitch: float, level: float) -> None:
         self.pitch, self.level = pitch, level
+        self.usual = pitch
         self.heard: list[tuple[float, float]] = []
 
     @classmethod
@@ -176,8 +177,10 @@ class Judge:
         return self._release(len(self.sound))
 
     def settle(self, how: str) -> None:
-        """Let the stray sound at hand, or else the next one found, `pass` or go out as silence (`mute`)."""
+        """Let the stray sound at hand, or else the next one found, `pass` or go out as silence (`mute`). Nothing is
+        held for its place any more."""
         self.settling = how
+        self.kept_until = -1
         self._flag()
 
     def rewind(self, frame: int) -> None:
@@ -234,7 +237,9 @@ class Judge:
         ratio = pitch / reference.pitch
         kind = None
 
-        if voiced and state.after_pause and loudness < reference.level - BREATH_UNDER_DB and ratio >= BREATH_PITCH:
+        # A breath is held against the voice's usual pitch too, since lively speech before it raises the recent one.
+        if (voiced and state.after_pause and loudness < reference.level - BREATH_UNDER_DB
+                and pitch >= BREATH_PITCH * min(reference.pitch, reference.usual)):
             kind = "breath"
         elif voiced and ratio >= JUMP_PITCH and loudness >= reference.level - JUMP_UNDER_DB:
             kind = "jump"
