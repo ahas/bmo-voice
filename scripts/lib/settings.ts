@@ -9,7 +9,7 @@ export interface Settings {
   database: string;
   data_root: string;
   // The speech server on every voice node, by the address each node sees its own at.
-  speech_server?: { address: string };
+  speech_server?: { address: string; lines_at_once?: number };
 }
 
 // Where the voices stand (`weights/checkpoints.toml`): under the data root here, and under the account's home on a

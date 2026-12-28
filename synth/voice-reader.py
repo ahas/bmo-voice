@@ -832,12 +832,12 @@ class Mouth:
 class Reader:
     """The commands taken in turn with the reading: a command is answered between two blocks."""
 
-    def __init__(self, mouth: Mouth, out) -> None:
+    def __init__(self, mouth: Mouth, out, at_once: int) -> None:
         self.mouth = mouth
         self.out = out
         self.commands: queue.Queue = queue.Queue()
         self.lines: list[Line] = []
-        self.turns = reading.Turns()
+        self.turns = reading.Turns(at_once)
         self.answers = reading.Answers()
         self.standing = False
 
@@ -967,6 +967,7 @@ def main() -> None:
     parser.add_argument("--fish", required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--compiled", required=True)
+    parser.add_argument("--lines-at-once", type=int, required=True)
     args = parser.parse_args()
 
     # Both are read as torch is imported and first touches the card.

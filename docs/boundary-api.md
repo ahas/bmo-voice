@@ -1420,7 +1420,7 @@ tool」).
 | `synth` | optional, the folder of the engine's Python side, `synth/` where it is not in the release |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `voice_source` | optional, where an account's voice's files are fetched from in place of `https://raw.githubusercontent.com`; a test's own |
-| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」) |
+| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」), and `lines_at_once?`, how many lines each of its engines makes at once, 1 where none is named and refused below 1 |
 | `[units.receiver]` | optional, `address` of the receiver a screen's rooms are asked of |
 | `print_key_file` | optional, the file under the data root's `env/` whose token the voice prints are sealed under (「Voice prints」); where none is named, no print is kept |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |

@@ -283,10 +283,17 @@ class Turns:
     names first came, a line put ahead of others where it says so (`ahead_of`); the earliest in hand has the talk's
     turn. A turn line with no sound goes first, then a line that has waited `FIRST_WAIT_S` for its first, then a turn
     line less than `AHEAD_S` ahead of its playing, unless the rest have had nothing for `OTHERS_S`. Among the rest, one
-    with no sound goes first and then the one with the least sound ahead; a talk's line that is not its turn gets its
-    first sound alone. Only the earliest line of an answer takes a turn, since each carries on from the one before."""
+    with no sound goes first and then the one with the least sound ahead. Only the earliest line of an answer takes a
+    turn, since each carries on from the one before.
 
-    def __init__(self) -> None:
+    No more than `at_once` lines are carried on past their first sound, which every line gets as above: the talks' turn
+    lines whatever their number, then the others in the order they came, a talk's in the order they are played. The
+    rest stand in line. A line of no talk that turn lines keep standing gets sound every `OTHERS_S`."""
+
+    def __init__(self, at_once: int = 1) -> None:
+        self.at_once = at_once
+        # Since when lines of no talk have been kept standing by turn lines, or one of them last had sound.
+        self.kept_at: float | None = None
         # The lines in hand by the caller's keys, in the order they came.
         self.lines: dict = {}
         # Each talk's line names in the order they are played, while any line of it is in hand.
@@ -379,9 +386,20 @@ class Turns:
 
             return turn_ahead(key) if key in turns else line.made_s - (now - line.first_at)
 
+        making = self._making(eligible, turns)
+        kept = [key for key in free if turns and key not in making and key not in silent and self.lines[key].talk is None]
+
+        if not kept:
+            self.kept_at = None
+        elif self.kept_at is None:
+            self.kept_at = now
+        elif now - self.kept_at >= OTHERS_S:
+            self.kept_at = now
+
+            return kept[0]
+
         urgent = [key for key in free if key in turns and turn_ahead(key) < AHEAD_S]
-        rest = [key for key in free
-                if key not in urgent and (key in turns or key in silent or self.lines[key].talk is None)]
+        rest = [key for key in free if key not in urgent and (key in making or key in silent)]
 
         if not rest or self.others_at is None:
             self.others_at = now
@@ -395,6 +413,22 @@ class Turns:
         self.others_at = now
 
         return next((key for key in rest if key in silent), None) or min(rest, key=ahead)
+
+    def _making(self, eligible: dict, turns: set) -> set:
+        """The keys of the lines that may be carried on."""
+        waiting = [key for key in eligible if key not in turns]
+        talks: dict = {}
+
+        for key in waiting:
+            if eligible[key].talk is not None:
+                talks.setdefault(eligible[key].talk, []).append(key)
+
+        for talk, keys in talks.items():
+            keys.sort(key=lambda key: self.orders[talk].index(eligible[key].name), reverse=True)
+
+        queue = [key if eligible[key].talk is None else talks[eligible[key].talk].pop() for key in waiting]
+
+        return turns | set(queue[:max(0, self.at_once - len(turns))])
 
     def _turns(self, eligible: dict, now: float) -> set:
         """The keys of the lines whose talk's turn it is, each one's time as such kept."""

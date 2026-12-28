@@ -1351,7 +1351,7 @@ class ServerCase(unittest.TestCase):
             return len(stream) / stream.samplerate
 
     def start(self, queue: bool = True, lock_held: bool = False, turn: bool = True, grants_rest: bool = True,
-              reader: bool = False, env: dict[str, str] | None = None) -> None:
+              reader: bool = False, env: dict[str, str] | None = None, lines_at_once: int | None = None) -> None:
         """The server stood up as the unit runs it, its queue the stood-in one where `queue` — which
         gives turns where `turn` — and its card lock held by another occupant from before the start where
         `lock_held`."""
@@ -1386,7 +1386,8 @@ class ServerCase(unittest.TestCase):
         server = subprocess.Popen(
             [sys.executable, str(SERVER), "--voices", str(self.voices), "--applio", str(self.applio),
              "--token-file", str(self.room / "speech.token"), "--listen", "127.0.0.1", "--port", "0",
-             "--gpu-lock", str(self.lock), *(given if reader else [])],
+             "--gpu-lock", str(self.lock), *(given if reader else []),
+             *([] if lines_at_once is None else ["--lines-at-once", str(lines_at_once)])],
             env=env, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         self.servers.append(server)
@@ -1771,7 +1772,7 @@ class SpeakingTest(ServerCase):
         self.assertEqual([model["id"] for model in models["data"]], ["supertonic-rvc"])
 
     def test_two_lines_are_made_by_turns(self) -> None:
-        self.start()
+        self.start(lines_at_once=2)
 
         # The first line's first piece is held until the second stands in the maker's queue, so what
         # follows is the maker's own ordering and not a race of the test's.
@@ -1796,6 +1797,31 @@ class SpeakingTest(ServerCase):
 
         with sf.SoundFile(io.BytesIO(second_body)) as stream:
             self.assertAlmostEqual(len(stream) / stream.samplerate, 0.45, delta=0.03)
+
+    def test_a_line_over_the_number_made_at_once_waits_after_its_first_sound(self) -> None:
+        self.start()
+
+        first_connection = self.start_stream(f"{ONE_HELD1} {TWO_HELD} {THREE}")
+        self.assertTrue(until(lambda: ONE_HELD1 in self.reads()))
+
+        second_connection = self.start_stream(f"{alone('Alpha')} {alone('Beta')}")
+        self.assertTrue(until(lambda: sum("line asked" in line for line in self.lines) == 2))
+        (self.room / "hold1").touch()
+        self.assertTrue(until(lambda: alone("Alpha") in self.reads()))
+        self.release.touch()
+
+        first_connection.getresponse().read()
+        second_connection.getresponse().read()
+        first_connection.close()
+        second_connection.close()
+
+        self.assertEqual(self.reads(), [ONE_HELD1, alone("Alpha"), TWO_HELD, THREE, alone("Beta")])
+
+    def test_a_server_told_to_make_fewer_than_one_line_at_once_does_not_start(self) -> None:
+        answered = subprocess.run([sys.executable, str(SERVER), "--lines-at-once", "0"], capture_output=True, text=True)
+
+        self.assertEqual(answered.returncode, 2)
+        self.assertIn("below 1", answered.stderr)
 
     def test_a_caller_that_goes_away_stops_the_making_of_the_line(self) -> None:
         self.start()

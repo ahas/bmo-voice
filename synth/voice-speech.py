@@ -56,7 +56,7 @@ beside which `reference.wav` stands (and `lora.pt` where the voice has an adapte
 
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
-           [--reader <fish-speech> --weights <dir> --compiled <dir>]
+           [--reader <fish-speech> --weights <dir> --compiled <dir>] [--lines-at-once <n>]
 
 The aligner is told by `ALIGNER_WORD_CONFIDENCE` and `ALIGNER_LINE_CONFIDENCE`, the least the model's score of a word's
 time and of a whole line may be for it to be taken.
@@ -899,11 +899,11 @@ class Producer(threading.Thread):
     `reading.Turns` gives, so no line's first sound waits behind another's length and a live talk's playing
     line stays ahead of its playing. Where the card is held, each piece asks the turn whether it carries on before it is made."""
 
-    def __init__(self, service: "Service") -> None:
+    def __init__(self, service: "Service", lines_at_once: int) -> None:
         super().__init__(daemon=True, name="speech-producer")
         self.service = service
         self.cond = threading.Condition(threading.Lock())
-        self.turns = Turns()
+        self.turns = Turns(lines_at_once)
 
     def submit(self, job: Job) -> None:
         job.woken = self.wake
@@ -1029,7 +1029,7 @@ class Service:
         self.aligner = Aligner([sys.executable, str(Path(__file__).with_name("voice-aligner.py"))],
                                float(os.environ["ALIGNER_WORD_CONFIDENCE"]),
                                float(os.environ["ALIGNER_LINE_CONFIDENCE"]), journal)
-        self.producer = Producer(self)
+        self.producer = Producer(self, args.lines_at_once)
         # The reader's process, None where the server is given no reader.
         self.narrator = None
         # The voices of the lines waiting for the reader or being read by it.
@@ -1041,7 +1041,7 @@ class Service:
             self.narrator = Narrator(
                 [str(fish / ".venv/bin/python"), str(Path(__file__).resolve().parent / "voice-reader.py"),
                  "--fish", str(fish), "--base", str(Path(args.weights).resolve()),
-                 "--compiled", str(Path(args.compiled).resolve())],
+                 "--compiled", str(Path(args.compiled).resolve()), "--lines-at-once", str(args.lines_at_once)],
                 on_ready=self.narrator_stands, on_lost=self.narrator_lost, log=journal,
             )
 
@@ -1988,6 +1988,15 @@ def serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def one_or_more(said: str) -> int:
+    number = int(said)
+
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{number} is below 1")
+
+    return number
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--voices")
@@ -1999,6 +2008,7 @@ def main() -> int:
     parser.add_argument("--reader")
     parser.add_argument("--weights")
     parser.add_argument("--compiled")
+    parser.add_argument("--lines-at-once", type=one_or_more, default=1)
     args = parser.parse_args()
 
     if None in (args.voices, args.applio, args.token_file, args.listen, args.port):

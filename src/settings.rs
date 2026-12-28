@@ -2,6 +2,7 @@
 //! life. Every address, path and name of a deployment is read from here, every token from its own file, and every
 //! file the voice keeps stands under the data root's `voice/` folder.
 
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -37,6 +38,10 @@ pub struct SpeechServer {
   /// The base address it listens on, as each node sees its own, which `/v1/audio/speech`, `/v1/models` and
   /// `/v1/voices` stand under.
   pub address: String,
+  /// How many lines each of its engines makes at once, which `scripts/voice-speech.ts` hands to the server: 1 where
+  /// none is named.
+  #[serde(default)]
+  pub lines_at_once: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

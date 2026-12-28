@@ -188,6 +188,17 @@ async function setCard(node: Node, use: boolean): Promise<void> {
   await mustRun(node.shell, `printf 'header = "Authorization: Bearer %s"\\n' "$(cat ~/${tokenPlace})" | curl -sS -f --max-time ${cardAskMs / 1000} -K - -X POST --data ${shellWord(JSON.stringify({ use }))} ${url}`);
 }
 
+// How many lines each engine of the server makes at once.
+function linesAtOnce(): number {
+  const lines = settings().speech_server?.lines_at_once ?? 1;
+
+  if (!Number.isInteger(lines) || lines < 1) {
+    throw new Error("[speech_server].lines_at_once must be a whole number of 1 or more");
+  }
+
+  return lines;
+}
+
 function unitText(): string {
   const url = address();
 
@@ -199,7 +210,7 @@ function unitText(): string {
     "",
     "[Service]",
     `WorkingDirectory=%h/${VOICE_PLACE}`,
-    `ExecStart=%h/${applioPlace}/.venv/bin/python %h/${VOICE_PLACE}/voice-speech.py --voices %h/${voicesPlace} --applio %h/${applioPlace} --token-file %h/${tokenPlace} --listen ${url.hostname} --port ${url.port || "80"} --reader %h/${readerPlace} --weights %h/${weightsPlace} --compiled %h/${VOICE_PLACE}/compiled`,
+    `ExecStart=%h/${applioPlace}/.venv/bin/python %h/${VOICE_PLACE}/voice-speech.py --voices %h/${voicesPlace} --applio %h/${applioPlace} --token-file %h/${tokenPlace} --listen ${url.hostname} --port ${url.port || "80"} --reader %h/${readerPlace} --weights %h/${weightsPlace} --compiled %h/${VOICE_PLACE}/compiled --lines-at-once ${linesAtOnce()}`,
     // Under WSL the driver's libraries are kept here; a directory that is not there is passed over.
     "Environment=LD_LIBRARY_PATH=/usr/lib/wsl/lib",
     "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib",

@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "synth"))
 
 import reading  # noqa: E402
 import stray  # noqa: E402
-from reading import Turns  # noqa: E402
+from reading import OTHERS_S, Turns  # noqa: E402
 
 
 def sound(seconds: float, level: float = 0.1) -> np.ndarray:
@@ -109,10 +109,10 @@ def six() -> list:
     return [Asked(str(number), number * 2.4, seconds) for number, seconds in enumerate(SIX)]
 
 
-def made(lines: list, speed: float) -> dict:
+def made(lines: list, speed: float, at_once: int = 1) -> dict:
     """The lines made a block at a time at `speed` times real time, on a clock of its own: each line's blocks as the
     moment each was out and the seconds made by then."""
-    turns, waiting, events = Turns(), sorted(lines, key=lambda line: line.at), {line.name: [] for line in lines}
+    turns, waiting, events = Turns(at_once), sorted(lines, key=lambda line: line.at), {line.name: [] for line in lines}
     asked = {line.name: line for line in lines}
     now, last = 0.0, None
 
@@ -172,7 +172,7 @@ def dry(events: dict, names: list) -> int:
 
 class TurnTest(unittest.TestCase):
     def test_a_line_with_no_sound_goes_first_and_then_the_one_with_the_least_ahead(self) -> None:
-        turns = Turns()
+        turns = Turns(3)
         self.assertIsNone(turns.next(0.0))
 
         for key, seconds in (("first", 5.0), ("second", 2.0)):
@@ -184,7 +184,7 @@ class TurnTest(unittest.TestCase):
         self.assertEqual(turns.next(1.0), "new")
 
     def test_only_the_earliest_line_of_an_answer_takes_a_turn(self) -> None:
-        turns = Turns()
+        turns = Turns(3)
 
         for key, passage, seconds in (("first", "answer", 9.0), ("next", "answer", 0.0), ("other", None, 4.0)):
             turns.add(key, 0.0, passage)
@@ -197,9 +197,43 @@ class TurnTest(unittest.TestCase):
         self.assertEqual(turns.next(1.0), "first")
 
     def test_six_long_lines_of_a_talk_are_played_without_running_dry(self) -> None:
-        for speed in (2.0, 1.4):
-            with self.subTest(speed=speed):
-                self.assertEqual(dry(made(six(), speed), [str(number) for number in range(6)]), 0)
+        for speed, at_once in ((2.0, 1), (1.4, 1), (2.0, 2), (1.4, 2)):
+            with self.subTest(speed=speed, at_once=at_once):
+                events = made(six(), speed, at_once)
+
+                self.assertEqual(dry(events, [str(number) for number in range(6)]), 0)
+                self.assertEqual([events[str(number)][-1][1] for number in range(6)], list(SIX))
+
+    def test_lines_of_no_talk_are_made_one_at_a_time_and_each_gets_its_first_sound_soon(self) -> None:
+        lines = [Asked(str(number), number * 2.4, seconds, talk=None) for number, seconds in enumerate(SIX)]
+
+        for at_once in (1, 2):
+            with self.subTest(at_once=at_once):
+                events = made(lines, 2.0, at_once)
+                carried = [(events[line.name][1][0], events[line.name][-1][0]) for line in lines]
+                most = max(sum(start <= at < end for start, end in carried) for at, _ in carried)
+
+                self.assertEqual(most, at_once)
+                self.assertTrue(all(events[line.name][0][0] - line.at < 11 for line in lines))
+                self.assertEqual([events[line.name][-1][1] for line in lines], list(SIX))
+
+    def test_a_talks_line_takes_a_narrations_place_and_the_narration_then_goes_on(self) -> None:
+        turns = Turns()
+        turns.add("narration", 0.0)
+        turns.made("narration", 2.0, 0.0)
+        turns.add("live", 1.0, live={"talk": "talk", "line": "live", "ahead_of": []})
+
+        for step in range(8):
+            now = 1.0 + step * 0.5
+            self.assertEqual(turns.next(now), "live")
+            turns.made("live", 0.5, now)
+
+        # A narration kept standing still gets sound, so no wait for it runs out.
+        self.assertEqual(turns.next(2.0 + OTHERS_S), "narration")
+        turns.made("narration", 0.5, 2.0 + OTHERS_S)
+        self.assertEqual(turns.next(2.0 + OTHERS_S), "live")
+        turns.drop("live")
+        self.assertEqual(turns.next(2.0 + OTHERS_S), "narration")
 
     def test_a_narration_and_another_rooms_line_beside_a_talk_are_made_whole_and_leave_no_gap_in_it(self) -> None:
         beside = [Asked("narration", 0.0, 200, talk=None), Asked("elsewhere", 5.0, 20, talk=None)]

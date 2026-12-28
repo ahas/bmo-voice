@@ -565,14 +565,19 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
   loud and a syllable far above the voice are held and their frames read again, three times at one place at most and
   fewer where the line would run dry meanwhile. A breath
   still stray then goes out as a pause of its length, and a syllable in the lowest of its readings. A laugh is not judged.
-- **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A
-  sentence of the same answer is a further turn of one conversation, read after the one before it; the last four answers
-  are carried.
+- **Lines take turns** a block at a time among those carried on (below), one with no sound yet first and then the one
+  with the least sound ahead. A sentence of the same
+  answer is a further turn of one conversation, read after the one before it; the last four answers are carried.
 - **A live talk's playing line is made first.** A request's `live` is `{talk, line, ahead_of}`, each name 1 to 64
   characters: the talk plays its lines in the order their names first came, a new one going before those named in
   `ahead_of`, and the earliest line in hand has the talk's turn. A turn line with no sound goes first, then any line that
   has waited 10 s for its first sound, then a turn line less than 3 s ahead of its playing, unless the other lines have
-  had nothing for 5 s. A talk's line that is not its turn gets its first sound alone.
+  had nothing for 5 s.
+- **Lines are made one at a time unless the settings say more.** `[speech_server].lines_at_once`, 1 where none is named
+  and refused below 1, reaches each engine as `--lines-at-once`: the number of lines it carries on past their first
+  sound, which every line gets as above. The talks' turn lines are carried on whatever their number, then the others in
+  the order they came, a talk's in the order they are played; the rest stand in line. A line of no talk that turn lines
+  keep standing gets sound every 5 s.
 - **Leaving the card** keeps the weights and every line in host memory, and coming back refills the same storage, so the
   compiled frame step stands; compiled kernels are kept in `bmo-voice/compiled`.
 
