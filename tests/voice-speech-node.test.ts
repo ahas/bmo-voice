@@ -432,7 +432,9 @@ test("a push lays each of the server's files on the node", async () => {
   expect(read(join(home("n1"), "bmo-voice/card_turn.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/card_turn.py"), "utf8"));
   expect(read(join(home("n1"), "bmo-voice/level.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/level.py"), "utf8"));
   expect(read(join(home("n1"), "bmo-voice/intonation.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/intonation.py"), "utf8"));
-  for (const name of ["narrator.py", "voice-reader.py", "reading.py", "stray.py", "effect.py"]) {
+  for (const name of ["narrator.py", "voice-reader.py", "reading.py", "effect.py",
+    "stray.py",
+  ]) {
     expect(read(join(home("n1"), "bmo-voice", name))).toBe(readFileSync(join(import.meta.dir, "../synth", name), "utf8"));
   }
 
