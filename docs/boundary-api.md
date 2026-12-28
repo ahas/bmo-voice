@@ -733,8 +733,9 @@ a written line as it is made. A fourth times the words of a kept sound.
 - **The language of a talk** is told by whoever hears it, sound by sound, where the stream names none, so a talk may
   change languages and a sentence may mix them. A `language` given is handed as it is to the speech server or the
   service with every sound. With none, the words so far that a sound over 3 s goes on from are sent to the speech server
-  with `heard`, the language they were heard in, and it drops them where it now hears another; a server that refuses
-  `heard` hears the sound again from its start. What a service does with no language is under 「A registered speech service」.
+  with `heard`, the language they were heard in, and it drops them where it now clearly hears another; a server that
+  refuses `heard` hears the sound again from its start. What a service does with no language is under
+  「A registered speech service」.
 - **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as every
   language with reading rules says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped, and the
   spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server

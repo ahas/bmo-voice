@@ -2640,6 +2640,17 @@ class HearingTest(ServerCase):
         self.assertEqual(heard("ko"), ("go on over  heard 56000 samples", "Korean"))
         self.assertEqual(heard("English"), ("heard 56000 samples", "Korean"))
 
+        # The heard language is left only for one named 0.5 above the next, and kept unsure.
+        for gap, expected in ((0.4, ("go on over", "English", False)), (0.6, ("", "Korean", False))):
+            (self.applio / "hearer-says").write_text(json.dumps({"naming": {"plain": {"Korean": 0.0, "English": -gap}}}))
+
+            try:
+                query = f"?{urllib.parse.urlencode({'heard': 'en', 'prefix': 'go on over there'})}"
+                answer = self.hear(self.spoken(seconds=3.5), query)[1]
+                self.assertEqual((answer["text"], answer["language"], answer["languageSure"]), expected)
+            finally:
+                (self.applio / "hearer-says").unlink()
+
         # One pass over the whole of the prompt gives the first token, and what is taken down is what a given
         # language takes down, an end as that first token among it.
         for said in ("Yes and more", ""):

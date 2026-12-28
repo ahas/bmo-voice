@@ -16,9 +16,9 @@ Every request carries the server's bearer token:
   `language` the model names the one it hears, and the answer's `language` is its English name; `languageSure` says
   whether that name can be relied on, always so where the query gave it; a `prefix` is what was heard of the sound's
   start, which the text of a sound over 3 s goes on from: it is taken with the `language` it is in, or, where no
-  language is given, with `heard`, the one it was heard in, and is dropped where the sound is now named another;
-  `names` are names to listen for in a sound of up to 3 s, written only where the sound bears them; a sound of up to
-  3 s is answered empty where the model hears no words in it. The body may also be JSON, `{audio, lines}`: the WAV in
+  language is given, with `heard`, the one it was heard in, and is dropped where the sound is now clearly named
+  another; `names` are names to listen for in a sound of up to 3 s, written only where the sound bears them; a sound of
+  up to 3 s is answered empty where the model hears no words in it. The body may also be JSON, `{audio, lines}`: the WAV in
   base64 and up to 3 lines of up to 200 characters said just before, which a sound of up to 3 s is heard after and
   nothing keeps;
 - `POST /v1/audio/alignments` `{audio, units}`: a WAV or OGG/Opus in base64 and the words said in it, in order, answered
@@ -129,7 +129,8 @@ WORDS_AT_LEAST = 12.5
 # time, and may be taken to hold no words.
 SHORT_SECONDS = 3
 # Where the lines and names said before name another language than the sound alone, the sound's own is taken only from
-# OWN_SECONDS of sound on, and where its name's log probability stands OWN_GAP above the next one's.
+# OWN_SECONDS of sound on, and where its name's log probability stands OWN_GAP above the next one's. A prefix's
+# language is left only for one named that far above the next.
 OWN_SECONDS = 1.6
 OWN_GAP = 0.5
 # A naming alone is sure where the sound's seconds squared, times that gap with MOST_NAME_GAP of it at most, passes
@@ -636,8 +637,8 @@ class Hearer:
         device they were heard on. A held card is asked to carry on first, as before a piece, so a resting turn is not
         taken for an idle one. A language given starts the answer in it; otherwise the model names one, which for a
         short sound is weighed against the one it names after the lines and names. A prefix is what was heard of a long
-        sound's start, in the given language or in `heard_in`: the answer goes on from it where it is in that language,
-        and the words handed back are both. A short sound is answered empty where no words are heard in it, and where
+        sound's start, in the given language or in `heard_in`: the answer goes on from it unless the sound is clearly
+        named another, and the words handed back are both. A short sound is answered empty where no words are heard in it, and where
         lines said before or names to listen for are given, a second answer is made after them beside the first."""
         from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
 
@@ -723,7 +724,9 @@ class Hearer:
             chances, cache, following = self._name_chances(model, {**inputs, **whole}, place)
             bare = chances[0]
 
-            if max(bare, key=bare.get) != heard_in:
+            plain = max(bare, key=bare.get)
+
+            if plain != heard_in and lead(bare, plain) > OWN_GAP:
                 return in_the_named(model)
 
             first = int(following[0].argmax())

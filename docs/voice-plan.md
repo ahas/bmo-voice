@@ -426,9 +426,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 - **`languageSure` is true** where the query named the language, where the sound alone and after the context name the
   same one, and otherwise only where the sound's own naming is strong.
 - **A sound of up to 3 s is heard from its start.** A longer one goes on from its `prefix`: given `language`, always;
-  given `heard`, where the sound is still named that language, and otherwise from its start. A caller that keeps what it
-  heard of a sound's start sends back the answer's `language` as `heard`. A `prefix` with neither, and a `heard`
-  without a `prefix` or beside a `language`, are refused.
+  given `heard`, unless another language's name now stands clearly above the rest, and then from its start. A caller
+  that keeps what it heard of a sound's start sends back the answer's `language` as `heard`. A `prefix` with neither,
+  and a `heard` without a `prefix` or beside a `language`, are refused.
 - **A sound of up to 3 s is heard after what was said before it.** The JSON body carries the WAV in base64 as
   `audio` and up to 3 lines of up to 200 characters as `lines`, kept and journalled nowhere. The model's answer after
   them, and after the `names` asked for, is taken only where the sound bears it: its answer without them is weighed
