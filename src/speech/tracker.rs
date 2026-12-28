@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::background::Tally;
 use super::live_models::{FRAME_SAMPLES, VOICES};
 use crate::policy::POLICY;
 
@@ -135,6 +136,7 @@ pub struct Tracker {
   heard: u64,
   voices: u32,
   prints: HashMap<u32, Print>,
+  tally: Tally,
   cost: Option<Cost>,
   spoke: Instant,
 }
@@ -151,9 +153,15 @@ impl Tracker {
       heard: 0,
       voices: 0,
       prints: HashMap::new(),
+      tally: Tally::new(POLICY.background),
       cost: None,
       spoke: now,
     }
+  }
+
+  /// Who spoke over whom among the voices numbered.
+  pub fn tally(&mut self) -> &mut Tally {
+    &mut self.tally
   }
 
   /// The cost of the latest hearing taken in.
@@ -278,6 +286,7 @@ impl Tracker {
     self.voices = made;
     self.prints.extend(renewed);
     self.write(fresh, &heard, now);
+    self.tally.hear(&heard.frames[heard.before..]);
     self.settle(&latest);
     self.cost = Some(Cost {
       fed_ms,

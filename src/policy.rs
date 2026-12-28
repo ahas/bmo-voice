@@ -27,6 +27,8 @@ pub struct VoicePolicy {
   pub talk: TalkPolicy,
   /// How a live talk's voices and sounds are listened for.
   pub live: LivePolicy,
+  /// How a device's voice is told from a person's in a live talk.
+  pub background: BackgroundPolicy,
 }
 
 /// The values a live talk is heard by (`docs/boundary-api.md`, 「The policy」).
@@ -89,6 +91,30 @@ pub struct LivePolicy {
   pub sound_again_after_seconds: u64,
   /// The most classes one telling names.
   pub sounds_most: usize,
+}
+
+/// The values a device's voice is told from a person's by (`docs/boundary-api.md`, 「The policy」).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundPolicy {
+  /// The longest break an utterance goes on over.
+  pub join_ms: u64,
+  /// The shortest utterance counted.
+  pub utterance_ms: u64,
+  /// How long before an utterance a voice is still heard around.
+  pub near_ms: u64,
+  /// The latest utterances a voice is held against.
+  pub latest: usize,
+  /// The share of an utterance, in percent, from which it was spoken over, and mostly so.
+  pub covered_percent: u64,
+  pub mostly_percent: u64,
+  /// How many of the latest utterances spoken over, or mostly so, make a voice a device's.
+  pub covered_least: usize,
+  pub mostly_least: usize,
+  /// At most this many of a full count spoken over make it a person's again.
+  pub released_most: usize,
+  /// The share of a voice's own speech, in percent, inside an utterance from which that utterance says nothing of it.
+  pub same_voice_percent: u64,
 }
 
 /// The values speakers are told apart by (`docs/boundary-api.md`, 「The policy」).

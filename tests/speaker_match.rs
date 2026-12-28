@@ -396,3 +396,29 @@ fn a_new_trackers_numbers_are_not_the_voices_of_the_one_before() {
 
   assert_eq!((stranger.key, stranger.unknown), (None, Some(1)));
 }
+
+#[test]
+fn only_a_voice_over_the_registration_threshold_is_a_known_person_of_the_talk() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0))];
+  let expected = ["7".to_owned()];
+  let name = |number, print: &[f32]| {
+    let voice = Tracked { number, ..VOICE };
+
+    speakers.name("talk", voice, said(&enrolled, &expected, print, 4.0), RULES, now)
+  };
+
+  name(1, &at(10.0));
+  // Named as expected alone.
+  assert_eq!(name(2, &at(55.0)).key.as_deref(), Some("7"));
+  // Bound by learning alone.
+  let learned = name(3, &elsewhere()).utterance.expect("an utterance");
+
+  speakers.learned("talk", "7", &numbers(&[learned]), now);
+  // A later part under the threshold takes nothing back.
+  name(1, &at(55.0));
+
+  assert_eq!(speakers.printed("talk", VOICE.tracker, RULES, now), BTreeSet::from([1]));
+  assert!(speakers.printed("talk", 2, RULES, now).is_empty());
+}

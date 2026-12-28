@@ -182,13 +182,14 @@ fn add(sum: &mut Vec<f32>, embedding: &[f32], weight: f32) {
 }
 
 // One voice a talk has heard: the running sum of its embeddings, the key it is bound to once an utterance of it was
-// judged or learned as a person's, its number while it was nobody's, and for a voice a tracker tells apart the
-// tracker's number and the seconds it has spoken.
+// judged or learned as a person's, whether an utterance of it reached the registration threshold, its number while it
+// was nobody's, and for a voice a tracker tells apart the tracker's number and the seconds it has spoken.
 #[derive(Debug)]
 struct Voice {
   id: u32,
   sum: Vec<f32>,
   key: Option<String>,
+  printed: bool,
   unknown: Option<u32>,
   tracked: Option<u32>,
   seconds: f64,
@@ -221,6 +222,8 @@ struct Naming {
   score: Option<f32>,
   settled: bool,
   sure: bool,
+  /// Whether this part's own score reached the registration threshold.
+  printed: bool,
 }
 
 impl Talk {
@@ -253,6 +256,7 @@ impl Talk {
 
     if let Some(key) = printed {
       voice.key = Some(key.to_owned());
+      voice.printed = true;
     }
 
     let who = match &voice.key {
@@ -288,6 +292,7 @@ impl Talk {
       id: self.voices_made,
       sum: Vec::new(),
       key: None,
+      printed: false,
       unknown: None,
       tracked: None,
       seconds: 0.0,
@@ -342,6 +347,7 @@ impl Talk {
       score: scores.first().map(|(score, _)| *score),
       settled: key.is_some() || enough,
       sure,
+      printed: printed.is_some(),
     }
   }
 
@@ -360,6 +366,7 @@ impl Talk {
     let one = &mut self.voices[at];
 
     one.tracked = Some(voice.number);
+    one.printed |= naming.printed;
 
     if let Some(print) = said.print {
       add(&mut one.sum, print, said.seconds as f32);
@@ -390,6 +397,20 @@ impl Talk {
       settled: naming.settled,
       sure: naming.sure,
     }
+  }
+
+  // The numbers `tracker` gave the voices that reached the registration threshold.
+  fn printed(&self, tracker: u64) -> BTreeSet<u32> {
+    if self.tracker != tracker {
+      return BTreeSet::new();
+    }
+
+    self
+      .voices
+      .iter()
+      .filter(|voice| voice.printed)
+      .filter_map(|voice| voice.tracked)
+      .collect()
   }
 
   // Who a tracked voice seems to be while it speaks, nothing written down.
@@ -630,6 +651,15 @@ impl Speakers {
     let number = self.utterances_made.0.fetch_add(1, Ordering::Relaxed);
 
     talks.entry(talk.to_owned()).or_default().name(voice, said, number, rules, now)
+  }
+
+  /// The numbers, of those the tracker `tracker` gave, whose voices reached the registration threshold in the talk: a
+  /// voice named only as one expected, or only learned, is none of them.
+  pub fn printed(&self, talk: &str, tracker: u64, rules: Rules, now: Instant) -> BTreeSet<u32> {
+    self
+      .talks(rules, now)
+      .get(talk)
+      .map_or_else(BTreeSet::new, |held| held.printed(tracker))
   }
 
   /// Who the tracked voice seems to be while it speaks; the talk stays as it was.

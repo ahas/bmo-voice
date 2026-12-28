@@ -111,6 +111,24 @@ sound_told_after_ms = 3000
 sound_again_after_seconds = 30
 sounds_most = 3
 
+# How a voice from a game's or a video's loudspeaker is told from a person's (docs/boundary-api.md, 「The policy」):
+# people mostly stop while another speaks, a device goes on. A voice's utterances, breaks up to `join_ms` joined, of
+# `utterance_ms` or longer, are counted against each voice heard from `near_ms` before them to their end, unless
+# `same_voice_percent` of what that voice said then lies inside the utterance. A voice that spoke over
+# `covered_percent` of `covered_least` of a known person's `latest` utterances, or `mostly_percent` of
+# `mostly_least`, is a device's, until a full count holds at most `released_most` it spoke over.
+[background]
+join_ms = 500
+utterance_ms = 1000
+near_ms = 10000
+latest = 5
+covered_percent = 60
+covered_least = 3
+mostly_percent = 80
+mostly_least = 2
+released_most = 1
+same_voice_percent = 80
+
 # How the service tells speakers apart (docs/boundary-api.md, 「The policy」), measured on Korean speech: a
 # score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only at `threshold` or above
 # and ahead of the next person by `margin`; anyone else is an unknown voice.

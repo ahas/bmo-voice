@@ -3,6 +3,7 @@
 
 mod account_voices;
 mod alerts;
+mod background;
 mod baseline;
 mod briefing_alerts;
 mod briefing_services;
