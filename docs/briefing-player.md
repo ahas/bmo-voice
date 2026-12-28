@@ -112,7 +112,8 @@ sound on their own elements and stop the other app's sound.
   drops to about a fifth until it is done. Where one asks it to pause, the briefing stands still, keeps its turn and
   goes on once that sound is done. It stands paused instead, for a press, after thirty seconds, or where another player
   of the page starts meanwhile. A press to pause or play comes first. On a hidden page, where Android refuses a new
-  request, the one held is kept, so music the phone had paused stays paused until the briefing ends.
+  request, the one held is kept, so music the phone had paused stays paused until the briefing ends; where a first
+  request is refused there, the briefing sounds without lowering the music.
 - **The session is `transient` only while a briefing is heard on a page in sight,** and `auto` again once it pauses,
   ends, fails, is muted or the page hides. A live talk's session is left as it is.
 
@@ -122,8 +123,8 @@ What is lost beside the music:
   them again.
 - **Android 17 or newer with the page hidden,** as with a navigation app in front or the screen off, the briefing is
   heard and gives way to navigation, and the music stops and does not come back by itself.
-- **A briefing that starts on a page already hidden** may not start on any Android, as Chrome holds back a muted
-  element there; it waits for a press.
+- **A briefing that starts on a page already hidden on Android 16 or older** may not start, as Chrome holds back a
+  muted element there.
 - **Navigation already speaking as a briefing starts** is asked to lower like any other sound, and the briefing starts
   at full volume: a page cannot tell that another app is sounding. How much the navigation lowers itself is its own.
 - **A beep that asks the phone for nothing** sounds over the briefing, which is not lowered.

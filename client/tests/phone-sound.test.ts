@@ -138,6 +138,7 @@ describe("the phone's sound", () => {
 
     sound.hold();
     await settle();
+    time.pass(100);
     element.pause();
     await settle();
     page.hidden = true;
@@ -148,6 +149,19 @@ describe("the phone's sound", () => {
     expect(told).toContain("resumed");
     time.pass(300);
     expect(told.filter((one) => one === "resumed")).toHaveLength(1);
+    sound.close();
+  });
+
+  test("takes a pause before it sounded on a hidden page for a refusal, and goes on without a request", async () => {
+    const { element, told, page, sound } = phone();
+
+    page.hidden = true;
+    sound.hold();
+    element.pause();
+    await settle();
+
+    expect(element.held).toBe(false);
+    expect(told).not.toContain("paused");
     sound.close();
   });
 
