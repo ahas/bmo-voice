@@ -402,7 +402,7 @@ struct Installed {
   voices: Vec<String>,
 }
 
-/// What a sound is heard by beside itself. All but `language` are taken with one alone.
+/// What a sound is heard by beside itself. A `prefix` is taken with a `language` alone.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Asked<'a> {
   pub language: Option<&'a str>,

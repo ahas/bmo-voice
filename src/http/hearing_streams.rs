@@ -326,7 +326,7 @@ impl<'a> Talk<'a> {
     Some(card)
   }
 
-  // A hearing of the part from its start to where the sound stands, going on from `prefix`, its answer the part's
+  // A hearing of the part from its start to where the sound stands, going on from `onward`, its answer the part's
   // words so far.
   fn listen(&mut self, onward: Option<Onward>) -> Hearing<'a> {
     let hearing = self.hearing(self.parts.samples().len(), turn::wav(self.parts.samples()), onward);

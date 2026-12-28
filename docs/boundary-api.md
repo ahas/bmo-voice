@@ -687,13 +687,12 @@ a written line as it is made.
 - **A hearing stream** takes `talk` as a hearing does, `silenceMs`, the silence of a
   part's voice at which its pause is judged, and `patienceMs`, the pause that ends a part whatever it sounds like, at
   least `silenceMs` and at most 60000, and optionally `language`, `expected`, the keys of the voices the caller
-  expects, separated by commas, and `names`.
+  expects, separated by commas, and `names`. A call that could not be heard is refused before the upgrade, as a hearing
+  is, and so is one while the diarizer, the speaker model or the sound model is not installed (`install.toml`,
+  `live-models` and `speaker-model`), `failed`.
 - **The language of a talk** is told by whoever hears it, sound by sound, where the stream names none, so a talk may
   change languages and a sentence may mix them. A `language` given is handed as it is to the speech server or the
   service with every sound. What a service does with no language is under 「A registered speech service」.
-  A call that could not be heard is refused before the upgrade, as a hearing is,
-  and so is one while the diarizer, the speaker model or the sound model is not installed (`install.toml`,
-  `live-models` and `speaker-model`), `failed`.
 - **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as every
   language with reading rules says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped, and the
   spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server
@@ -704,7 +703,9 @@ a written line as it is made.
   holds at most 1 MiB.
 - **The lines said before** come in as a text message `{"lines": [<line>, …]}`, what was said to the speaker just
   before, oldest first, at most 3 of at most 200 characters each; the latest such message stands, and an empty list
-  leaves none. Any other text is passed over. A sound of up to 3 s goes to the speech server after the first 200
+  leaves none. Any other text is passed over. A caller may put first the line the speaker was last heard saying in an
+  earlier talk; as each message replaces the last, it sends that line again for as long as it should stand. The line
+  counts among the 3, and is the first left out. A sound of up to 3 s goes to the speech server after the first 200
   characters of the last part the talk told and then those lines, 3 in all, the oldest of the message's left out first;
   the part's words go with no message too (`docs/voice-plan.md`, 「The speech server」). The talk holds both in memory,
   puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is
