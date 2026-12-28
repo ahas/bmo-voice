@@ -31,6 +31,8 @@ RUN, GAP = 10, 2
 # `LOUD_UNDER_DB`.
 LONG, LOUD = 60, 20
 LOUD_UNDER_DB = 3.0
+# How far under its clip's loudness a voice is read.
+READ_UNDER_CLIP_DB = 5.0
 # Frames kept back before where a doubt starts, the times one place is read again, and the fade at a mute's ends.
 BACK = 3
 TRIES = 3
@@ -81,7 +83,7 @@ class Reference:
         if not voiced.any():
             raise ValueError("the voice's clip has no voiced sound")
 
-        return cls(float(np.median(pitch[voiced])), float(np.percentile(loudness[voiced], 90)))
+        return cls(float(np.median(pitch[voiced])), float(np.percentile(loudness[voiced], 90)) - READ_UNDER_CLIP_DB)
 
     def afresh(self) -> "Reference":
         return Reference(self.pitch, self.level)
