@@ -421,8 +421,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   language spoken, any it can name. A sound it names none for, heard alone, answers an empty `text`. A `language` given
   fixes it.
 - **A short sound's language is weighed against what was said before.** Where the lines and names name another than
-  the sound alone does, the words are taken down in both, and the sound's own is taken where its name and its words
-  stand far enough above the other's, which counts for more the longer the sound is. A longer sound takes its own.
+  the sound alone does, a sound under 1.5 s is written in theirs, and a longer one in its own where that name stands
+  clearly above the next. A sound over 3 s takes its own.
 - **`languageSure` is true** where the query named the language, where the sound alone and after the context name the
   same one, and otherwise only where the sound's own naming is strong.
 - **A sound of up to 3 s is heard from its start.** A longer one goes on from its `prefix`: given `language`, always;

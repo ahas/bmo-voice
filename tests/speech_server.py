@@ -585,6 +585,9 @@ class AutoModelForMultimodalLM:
         for places, seen in zip(position_ids, attention_mask):
             assert places[seen == 1].tolist() == list(range(seen.sum())), "a padded row is numbered from the padding"
 
+        # The names are weighed where the prompts end, or at the place asked, and the rest of each row is written on.
+        written = [AutoProcessor.tokenizer.decode_written([token for token, seen in zip(row, mask) if seen])
+                   for row, mask in zip(input_ids.tolist(), attention_mask.tolist())]
         said(naming=samples, prompts=prompts)
         says = told()
         logits = np.full((len(prompts), 1, max(NAMING.values()) + 1), -1000.0).view(Scores)
@@ -597,7 +600,7 @@ class AutoModelForMultimodalLM:
             for name in ("Korean", "English", "None"):
                 logits[row, 0, NAMING[f" {name}"]] = chances.get(name, -20.0)
 
-        return Named(logits, Cache(prompts, samples, len(input_ids[0])))
+        return Named(logits, Cache(written, samples, len(input_ids[0])))
 
     def generate(self, input_ids, attention_mask, max_new_tokens, output_logits, return_dict_in_generate, prompt=None,
                  prompts=None, samples=None, past_key_values=None, logits_processor=()):
@@ -2612,6 +2615,8 @@ class HearingTest(ServerCase):
             return answer[1]["text"], answer[1]["language"]
 
         self.assertEqual(heard("Korean"), ("go on over  heard 56000 samples", "Korean"))
+        # The pass that names the sound is the only one before the words.
+        self.assertEqual(len([one for one in self.asked() if "naming" in one and one["naming"] == 56_000]), 1)
         self.assertEqual(heard("ko"), ("go on over  heard 56000 samples", "Korean"))
         self.assertEqual(heard("English"), ("heard 56000 samples", "Korean"))
 
@@ -2635,16 +2640,14 @@ class HearingTest(ServerCase):
             return answer[1]["text"], answer[1].get("language"), answer[1].get("languageSure")
 
         try:
-            self.assertEqual(heard(1.0, 1.0, 4.0), ("Yeah.", "English", False))
+            # A sound under 1.5 s takes what was said before, however clearly it is named alone.
+            self.assertEqual(heard(1.4, 8.0, 4.0), ("Yeah.", "English", False))
             self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
-                f"<turn{context}>language {name}<asr_text>" for name in ("Korean", "English")
-                for context in ("", "", " Bring the lantern.")])
-            # A clear sound keeps its own language however short, by 0.27 here and short of it by 0.07.
-            self.assertEqual(heard(1.5, 8.0, 2.0), ("Ne.", "Korean", False))
-            self.assertEqual(heard(1.5, 8.0, 4.0), ("Yeah.", "English", False))
-            # Its words count too, and past 10 the language is sure.
-            self.assertEqual(heard(1.5, 8.0, 2.0, likelihood={"Yeah.": -6.0}), ("Ne.", "Korean", False))
-            self.assertEqual(heard(1.5, 8.0, 2.0, likelihood={"Yeah.": -8.0}), ("Ne.", "Korean", True))
+                f"<turn{context}>language English<asr_text>" for context in ("", "", " Bring the lantern.")])
+            # A longer one takes its own where its name stands 0.5 above the next, and it is sure only where strong.
+            self.assertEqual(heard(1.5, 0.6, 4.0), ("Ne.", "Korean", False))
+            self.assertEqual(heard(1.5, 0.4, 4.0), ("Yeah.", "English", False))
+            self.assertEqual(heard(2.9, 8.0, 4.0), ("Ne.", "Korean", True))
             # Whether there are words at all is weighed on the answer of the language taken.
             self.assertEqual(heard(1.0, 1.0, 4.0, ending={"English": -5.0}), ("", "English", False))
             self.assertEqual(heard(1.0, 1.0, 4.0, ending={"Korean": -5.0}), ("Yeah.", "English", False))

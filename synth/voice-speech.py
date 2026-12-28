@@ -128,18 +128,14 @@ WORDS_AT_LEAST = 12.5
 # The longest sound that is short: only such a one is heard after lines and names, which costs a longer one too much
 # time, and may be taken to hold no words.
 SHORT_SECONDS = 3
-# How sure a sound of s seconds is of its language: NAME_WEIGHT * s² for each unit its name's log probability stands
-# above another's, MOST_NAME_GAP units at most. Where the lines and names said before name another language than the
-# sound alone, the sound's own is taken past PLAIN_LEAD: that, and by how much more likely its words are in it, less
-# CONTEXT_WEIGHT / s of what the context holds against it.
-NAME_WEIGHT = 0.2
+# Where the lines and names said before name another language than the sound alone, the sound's own is taken only from
+# OWN_SECONDS of sound on, and where its name's log probability stands OWN_GAP above the next one's.
+OWN_SECONDS = 1.5
+OWN_GAP = 0.5
+# A naming alone is sure where the sound's seconds squared, times that gap with MOST_NAME_GAP of it at most, passes
+# SURE_STRENGTH.
 MOST_NAME_GAP = 8
-CONTEXT_WEIGHT = 0.25
-PLAIN_LEAD = 3
-# Past this the language the sound alone names is a sure one.
-SURE_LEAD = 10
-# The least a language's name counts as, so one that is all but ruled out does not outweigh everything else.
-LEAST_NAME = -16
+SURE_STRENGTH = 50
 # The most lines a sound is heard after, and the most characters of each.
 MOST_LINES = 3
 MOST_LINE = 200
@@ -652,37 +648,43 @@ class Hearer:
         context = [*(lines or []), *([f"Vocabulary: {', '.join(names)}."] if names else [])] if short else []
         kept = self._kept(prefix) if prefix and not short else []
         turns = [self.turn, *([self._turn("\n".join(context))] if context else [])]
-        # The turn each row of a language's answers is heard after: the sound alone, then, where there is a context,
+        seconds = len(sound) / HEAR_RATE
+        # The turn each row of the answers is heard after: the sound alone, then, where there is a context,
         # the sound alone following the answer made after the context, and the context.
         per_language = [0, 0, 1] if context else [0]
 
         def decode(model, inputs, cache=None) -> tuple[list[list[int]], tuple | None]:
-            followings = [Following(self.ends, self.end, first)
-                          for first in range(0, len(inputs["input_ids"]), 3)] if context else []
+            followings = [Following(self.ends, self.end, 0)] if context else []
 
             return self._take_down(model, inputs, len(sound), followings, cache)
 
-        def taken(answers, logits, first: int, name: str | None, sure: bool, start: list[int]):
-            answers = answers[first:first + len(per_language)]
-
-            if short and self._wordless(logits, first, answers[0]):
+        def taken(answers, logits, name: str | None, sure: bool, start: list[int]):
+            if short and self._wordless(logits, 0, answers[0]):
                 return "", name, sure
 
             if not context:
                 return self._words([start + answers[0]])[0], name, sure
 
             plain, followed = self._words(answers[:2])
-            short_by = (self._likelihood(logits, first, answers[0])
-                        - self._likelihood(logits, first + 1, answers[1]))
+            short_by = self._likelihood(logits, 0, answers[0]) - self._likelihood(logits, 1, answers[1])
 
             return (followed if short_by <= most_short(plain, followed, names, bool(lines)) else plain), name, sure
+
+        def lead(chances: dict[str, float], name: str) -> float:
+            return chances[name] - sorted(chances.values())[-2]
+
+        def strong(gap: float) -> bool:
+            return seconds ** 2 * min(gap, MOST_NAME_GAP) > SURE_STRENGTH
+
+        def written(name: str, start: list[int]) -> list[int]:
+            return self.cutter.encode(f" {name}{TEXT_START_TOKEN}", add_special_tokens=False) + start
 
         def in_the_given(model):
             said = f"language {language}<asr_text>"
             start = self.cutter.decode(kept)
             prompts = [turns[row] + said + start for row in per_language]
 
-            return taken(*decode(model, self._inputs(model, sound, prompts)), 0, language, True, kept)
+            return taken(*decode(model, self._inputs(model, sound, prompts)), language, True, kept)
 
         def in_the_named(model):
             # The answer always opens with the word "language", so its name is the first step there is to weigh.
@@ -695,34 +697,39 @@ class Hearer:
                 return "", None, False
 
             other = max(chances[1], key=chances[1].get) if context else NO_LANGUAGE
-            languages = [plain] if other in (plain, NO_LANGUAGE) else [plain, other]
-            start = kept if plain == heard_in else []
-            endings = [self.cutter.encode(f" {name}{TEXT_START_TOKEN}", add_special_tokens=False) + start
-                       for name in languages for _ in per_language]
-            inputs = self._go_on(model, inputs, cache, per_language * len(languages), endings)
-            answers, logits = decode(model, inputs, cache)
-            seconds = len(sound) / HEAR_RATE
+            gap = lead(bare, plain)
 
-            def named_by(gap: float) -> float:
-                return NAME_WEIGHT * seconds ** 2 * min(gap, MOST_NAME_GAP)
+            if other in (plain, NO_LANGUAGE):
+                name, sure = plain, other == plain or strong(gap)
+            elif seconds >= OWN_SECONDS and gap > OWN_GAP:
+                name, sure = plain, strong(gap)
+            else:
+                name, sure = other, False
 
-            if len(languages) == 1:
-                second = sorted(bare.values())[-2]
-                sure = other == plain or named_by(bare[plain] - second) > SURE_LEAD
+            start = kept if name == heard_in else []
+            inputs = self._go_on(model, inputs, cache, per_language, [written(name, start)] * len(per_language))
 
-                return taken(answers, logits, 0, plain, sure, start)
+            return taken(*decode(model, inputs, cache), name, sure, start)
 
-            rival = len(per_language)
-            lead = (named_by(bare[plain] - bare[other])
-                    + self._likelihood(logits, 0, answers[0]) - self._likelihood(logits, rival, answers[rival])
-                    - CONTEXT_WEIGHT * (chances[1][other] - chances[1][plain]) / seconds)
+        def in_the_heard(model):
+            # The language heard and the prefix are written on at once, and the same pass names the sound where the
+            # name stands, so going on costs no pass more than a given language does.
+            inputs = self._inputs(model, sound, [self.turn + "language"])
+            place = len(inputs["input_ids"][0]) - 1
+            whole = self._written(model, inputs, [0], [written(heard_in, kept)])
+            chances, cache = self._name_chances(
+                model, {**inputs, **{key: value[:, :-1] for key, value in whole.items()}}, place)
+            bare = chances[0]
 
-            if lead > PLAIN_LEAD:
-                return taken(answers, logits, 0, plain, lead > SURE_LEAD, start)
+            if max(bare, key=bare.get) != heard_in:
+                return in_the_named(model)
 
-            return taken(answers, logits, rival, other, False, start)
+            return taken(*decode(model, whole, cache), heard_in, strong(lead(bare, heard_in)), kept)
 
-        take = in_the_named if language is None else in_the_given
+        if language is not None:
+            take = in_the_given
+        else:
+            take = in_the_heard if heard_in and kept else in_the_named
 
         if self.card.ready() and self.card.keep(0.0):
             with self.card_lock:
@@ -769,31 +776,40 @@ class Hearer:
         return self.reader(text=prompts, audio=[sound] * len(prompts), sampling_rate=HEAR_RATE,
                            return_tensors="pt", padding=True).to(model.device, model.dtype)
 
-    def _name_chances(self, model, inputs) -> tuple[list[dict[str, float]], object]:
-        """The log probability each prompt gives each language's name, and what the model keeps of the prompts."""
+    def _name_chances(self, model, inputs, place: int | None = None) -> tuple[list[dict[str, float]], object]:
+        """The log probability each prompt gives each language's name, where the prompt ends or at `place`, and what
+        the model keeps of the prompts."""
         import torch
 
         # Each row is numbered from its own start, as the decoding that goes on from this cache numbers it.
         mask = inputs["attention_mask"]
         positions = (mask.cumsum(-1) - 1) * mask
+        kept = 1 if place is None else torch.tensor([place], device=model.device)
 
         with torch.inference_mode():
-            named = model(**inputs, position_ids=positions, use_cache=True, logits_to_keep=1)
+            named = model(**inputs, position_ids=positions, use_cache=True, logits_to_keep=kept)
 
         rows = named.logits[:, -1].float().log_softmax(-1)
 
-        return ([{name: max(float(row[token]), LEAST_NAME) for token, name in self.names.items()} for row in rows],
+        return ([{name: float(row[token]) for token, name in self.names.items()} for row in rows],
                 named.past_key_values)
 
     def _go_on(self, model, inputs, cache, rows: list[int], endings: list[list[int]]) -> dict:
-        """The inputs that go on from the named prompts: for each of `rows`, one of those prompts with its ending
-        written on. The cache is left holding the same rows. The sound is in the cache and is not handed over again."""
+        """The inputs that go on from the named prompts, the cache left holding the same rows. The sound is in the cache
+        and is not handed over again."""
+        import torch
+
+        cache.batch_select_indices(torch.tensor(rows, device=model.device))
+
+        return self._written(model, inputs, rows, endings)
+
+    def _written(self, model, inputs, rows: list[int], endings: list[list[int]]) -> dict:
+        """For each of `rows`, one of the prompts with its ending written on."""
         import torch
 
         ids, mask = inputs["input_ids"].tolist(), inputs["attention_mask"].tolist()
         pad = self.reader.tokenizer.pad_token_id
         longest = max(map(len, endings))
-        cache.batch_select_indices(torch.tensor(rows, device=model.device))
 
         return {
             "input_ids": torch.tensor([ids[row] + [pad] * (longest - len(ending)) + ending
