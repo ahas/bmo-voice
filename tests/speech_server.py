@@ -2218,6 +2218,28 @@ class ReadingVoiceTest(ServerCase):
         self.assertIn("park", self.narrated())
         self.assertEqual(self.queue.count("DELETE"), 1)
 
+    def test_a_line_waiting_for_the_card_is_refused_once_the_card_is_banned(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        self.wait_turn()
+        self.queue.grants_rest = False
+        self.queue.turn = False
+        self.queue.told_to_give_way("comfyui")
+        self.assertTrue(until(lambda: "park" in self.narrated()))
+        self.assertTrue(until(lambda: self.queue.saw("POST", "/tickets", rest=True) is not None))
+
+        def normal_asks() -> int:
+            return sum(1 for method, _, body in self.queue.calls if method == "POST" and "rest" not in body)
+
+        asked = normal_asks()
+        asking, answered = self.speaking("One.")
+        self.assertTrue(until(lambda: normal_asks() > asked))
+
+        self.call("/v1/card", {"use": False})
+        asking.join(10)
+
+        self.assert_refused(answered[0], 503, "reader-away")
+
     def test_a_load_past_its_limit_is_ended_and_the_turn_is_handed_on(self) -> None:
         (self.room / "reader-load-hold").touch()
         self.start_reading(BMO_READER_LOAD_WAIT_S="0.5")

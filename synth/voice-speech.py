@@ -1833,17 +1833,19 @@ def handler(service: Service):
             waiting = service.narrate(voice, began)
 
             try:
-                service.narrator.wait_ready(losses, deadline,
-                                            lambda: service.card_barred() or self.caller_gone())
+                line = None
 
-                if self.caller_gone():
-                    self.close_connection = True
-
-                    return True
-
-                line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage, asked.live)
+                # The card can be left between the reader standing and the line reaching it: then it is waited for again.
+                while line is None and service.narrator.wait_ready(
+                        losses, deadline, lambda: service.card_barred() or self.caller_gone()):
+                    line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage, asked.live)
 
                 if line is None:
+                    if self.caller_gone():
+                        self.close_connection = True
+
+                        return True
+
                     return False
 
                 try:
