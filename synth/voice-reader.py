@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 
 import reading
+import stray
 
 # The positions the model is built with: the voice's clip, what is carried, a bundle's words and its sound.
 CONTEXT = 4096
@@ -311,13 +312,14 @@ class Turn:
 class Strand:
     """A conversation the model carries on: its turns, the tokens of what the cache was last written with, how many
     positions of the cache hold them, the characters said since its last breath, and the cache past the clip kept in
-    host memory while another strand has the card's."""
+    host memory while another strand has the card's. `reference` is what its sound is judged against."""
 
     turns: list = field(default_factory=list)
     tokens: np.ndarray | None = None
     fed: int = 0
     since_breath: int = 0
     saved: list | None = None
+    reference: stray.Reference | None = None
 
 
 @dataclass
@@ -345,6 +347,10 @@ class Line:
     made: int = 0
     most: int = 0
     sampling: tuple | None = None
+    # A laugh is not judged.
+    judged: bool = True
+    judge: stray.Judge | None = None
+    place: stray.Place | None = None
 
 
 class Mouth:
@@ -446,6 +452,8 @@ class Mouth:
 
         audio, rate = sf.read(Path(voice["folder"]) / "reference.wav", dtype="float32", always_2d=True)
         mono = torchaudio.functional.resample(torch.from_numpy(audio.mean(axis=1))[None], rate, self.codec.sample_rate)
+
+        self.clip_reference = stray.Reference.of_clip(mono[0].numpy())
 
         with torch.inference_mode():
             heard = mono[None].to(device="cuda", dtype=torch.bfloat16)
@@ -599,7 +607,7 @@ class Mouth:
 
     def line(self, id: int, voice: dict, text: str, strand: Strand, answer: str | None) -> Line:
         return Line(id, voice, reading.bundles(text, voice.get("names", [])), reading.Standing(answer), strand,
-                    key=self.key_of(voice))
+                    key=self.key_of(voice), judged=text != reading.LAUGH)
 
     def carried(self, strand: Strand, within_line: bool, text: str) -> list:
         """The turns the next bundle carries on from: every one for a new sentence of an answer where they and it fit
@@ -657,9 +665,82 @@ class Mouth:
         line.previous = torch.zeros((self.rows, self.ras()), dtype=torch.int, device="cuda")
         line.random = torch.cuda.get_rng_state()
         line.said, line.prompt = sentences, tokens
-        line.codes, line.levels, line.made, line.most = [line.cur[0, 1:].clone()], [], 0, reading.most_frames(text)
+        line.codes = [] if int(line.cur[0, 0, 0]) == self.end else [line.cur[0, 1:].clone()]
+        line.levels, line.made, line.most = [], 0, reading.most_frames(text)
         strand.fed = tokens.shape[1]
         strand.tokens = np.concatenate((tokens, line.cur[0].cpu().numpy()), axis=1)
+        strand.reference = strand.reference or self.clip_reference.afresh()
+        line.judge = stray.Judge(strand.reference) if line.judged else None
+        line.place = None
+
+    def again(self, line: Line, kept: np.ndarray) -> None:
+        """The bundle being read taken back to the frames of `kept`, one column a frame, and the next one sampled anew:
+        the generator goes on, so the same frames do not come again."""
+        import torch
+
+        strand = line.strand
+        tokens = np.concatenate((line.prompt, kept), axis=1)
+        start = min(reading.first_difference(strand.tokens, tokens), strand.fed, tokens.shape[1] - 1)
+        line.cur = self.fill(tokens, max(self.clip, start), *line.sampling)
+        line.random = torch.cuda.get_rng_state()
+        strand.fed = tokens.shape[1]
+        strand.tokens = np.concatenate((tokens, line.cur[0].cpu().numpy()), axis=1)
+        line.position = torch.tensor([strand.fed], device="cuda", dtype=torch.int)
+        # As the frames made one by one leave it: the first frame of a bundle is never in it.
+        made = strand.tokens[:, line.prompt.shape[1] + 1:][:, -self.ras():]
+        line.previous = torch.zeros((self.rows, self.ras()), dtype=torch.int, device="cuda")
+
+        if made.shape[1]:
+            line.previous[:, -made.shape[1]:] = torch.from_numpy(made).cuda()
+
+        frames = kept.shape[1]
+        line.codes = [torch.from_numpy(kept[1:, at:at + 1]).to(line.cur) for at in range(frames)]
+
+        if int(line.cur[0, 0, 0]) != self.end:
+            line.codes.append(line.cur[0, 1:].clone())
+
+        del line.levels[frames:]
+        line.made = min(line.made, frames)
+
+    def judged(self, line: Line, sound: np.ndarray) -> tuple[np.ndarray, bool]:
+        """What of the sound may go out, and whether the bundle was taken back to be read again. A stray sound is read
+        again `stray.TRIES` times at one place, and after that goes out muted or in its lowest reading."""
+        judge = line.judge
+        out, flag = judge.take(sound)
+        parts = [out]
+
+        while flag is not None:
+            if line.place is None or judge.passed:
+                line.place = stray.Place(flag.frame)
+
+            place = line.place
+            frames = line.strand.tokens[:, line.prompt.shape[1]:][:, :len(line.codes)]
+            place.ratios.append(flag.ratio)
+            place.takes.append(frames[:, place.frame:].copy())
+            outcome, take = stray.settled(flag.kind, place.ratios)
+            high = f" at {flag.ratio:.1f} times the voice's pitch" if flag.kind == "jump" else ""
+            journal(f"a stray {flag.kind}{high}, reading {len(place.ratios)} of its place: "
+                    f"{outcome}{'' if take is None else f' reading {take + 1}'}")
+
+            if outcome == "again" or take is not None and take != len(place.ratios) - 1:
+                kept = frames[:, :place.frame]
+
+                if take is not None:
+                    kept = np.concatenate((kept, place.takes[take]), axis=1)
+
+                self.again(line, kept)
+                judge.rewind(place.frame)
+
+                if outcome != "again":
+                    judge.settle(outcome)
+
+                return np.concatenate(parts), True
+
+            judge.settle(outcome)
+            out, flag = judge.take(np.zeros(0, dtype=np.float32))
+            parts.append(out)
+
+        return np.concatenate(parts), False
 
     @staticmethod
     def ras() -> int:
@@ -684,9 +765,6 @@ class Mouth:
             strand = line.strand
             ended = int(line.cur[0, 0, 0]) == self.end
             frames = []
-
-            if ended:
-                line.codes = []
 
             size = reading.block_frames(line.standing.made_s)
 
@@ -722,6 +800,13 @@ class Mouth:
                 sound = decoded(self.codec, codes, line.made).float().cpu().numpy()
                 line.levels.extend(np.sqrt(np.mean(sound.reshape(-1, reading.HOP) ** 2, axis=1)))
                 line.made = codes.shape[1]
+
+            if line.judge is not None:
+                sound, rewound = self.judged(line, sound)
+                ended = ended and not rewound
+
+                if ended:
+                    sound = np.concatenate((sound, line.judge.finish()))
 
             if ended:
                 if line.made:
@@ -822,6 +907,7 @@ class Reader:
             self.mouth.owner = None
 
         line.strand.tokens, line.strand.fed, line.strand.turns, line.strand.saved = None, 0, [], None
+        line.strand.reference = None
         self.say_back({"did": "failed", "id": line.id, "why": why[:300]})
 
     def read_one(self) -> None:

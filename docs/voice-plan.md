@@ -544,7 +544,7 @@ environment, told over its standard input when it may use the card; its adapter 
 quantized to int4 and the fast one to int8. An `adapter.safetensors` is read as safetensors alone and holds nothing
 but `lora_A` and `lora_B` pairs of the slow model's layers, of rank 64 at most, with a finite `scale` in its metadata.
 A change of voice between two that fold the same adapter, none among them, reads the new clip alone and keeps the
-model. What it works out without torch is `synth/reading.py`.
+model. What it works out without torch is `synth/reading.py`, and `synth/stray.py` judges its sound.
 
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
   one before; an abbreviation or an initial ends no sentence. With `breaths`, a sentence is breathed in before once 20
@@ -554,6 +554,10 @@ model. What it works out without torch is `synth/reading.py`.
 - **The sound streams** in blocks of 4 frames (0.19 s) until a line has sent 0.5 s and of 11 (0.51 s) from then on, the
   codec decoding each on the 8 frames before it; the opening silence of a line that carries nothing on is cut and its
   first 0.2 s of audible sound leave together.
+- **No stray sound goes out.** Before the effect, the sound is judged against the pitch and loudness of the last 6 s of
+  the answer's speech, the clip's until 0.5 s of it is heard: a breath that rings like a voice, a breath too long or too
+  loud and a syllable far above the voice are held and their frames read again, three times at one place. A breath still
+  stray then goes out as a pause of its length, and a syllable in the lowest of its readings. A laugh is not judged.
 - **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A
   sentence of the same answer is a further turn of one conversation, read after the one before it; the last four answers
   are carried.

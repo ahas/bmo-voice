@@ -3,7 +3,9 @@ characters at most, its brackets taken out; a breath goes before a sentence once
 only the earliest line of an answer takes a turn, a line with no sound first and then the one with the least sound ahead;
 the end of a reading is carried on from at a pause near where its words are counted to start; the last four answers are
 carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
-its blocks small until 0.5 s of it has gone out.
+its blocks small until 0.5 s of it has gone out. What `synth/stray.py` judges of the sound, on made tones and noise: a
+breath that rings high, a long breath and a syllable far above the voice are found, a plain breath, a rising voice and a
+soft ending go out as they came, and a place read three times over is muted or goes out in its lowest reading.
 
 Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/reading.rs` runs it.
 """
@@ -18,6 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "synth"))
 
 import reading  # noqa: E402
+import stray  # noqa: E402
 from reading import Standing  # noqa: E402
 
 
@@ -182,6 +185,127 @@ class OpeningTest(unittest.TestCase):
 
     def test_a_line_is_read_in_small_blocks_until_enough_of_it_has_gone_out(self) -> None:
         self.assertEqual([reading.block_frames(sent) for sent in (0.0, 0.49, 0.5, 3.0)], [4, 4, 11, 11])
+
+
+def tone(pitch, seconds: float, level_db: float = -18.0) -> np.ndarray:
+    """A tone of one pitch, or gliding from the first to the second of two."""
+    count = round(seconds * reading.RATE)
+    pitches = np.linspace(*pitch, count) if isinstance(pitch, tuple) else np.full(count, pitch)
+
+    return (np.sqrt(2) * 10 ** (level_db / 20) * np.sin(2 * np.pi * np.cumsum(pitches) / reading.RATE)).astype(np.float32)
+
+
+def noise(seconds: float, level_db: float) -> np.ndarray:
+    made = np.random.default_rng(1).standard_normal(round(seconds * reading.RATE))
+
+    return (10 ** (level_db / 20) * made).astype(np.float32)
+
+
+def quiet(seconds: float = 0.2) -> np.ndarray:
+    return sound(seconds, 0.0)
+
+
+def framed(*parts: np.ndarray) -> np.ndarray:
+    whole = np.concatenate(parts)
+
+    return np.pad(whole, (0, -len(whole) % reading.HOP))
+
+
+def judge() -> stray.Judge:
+    return stray.Judge(stray.Reference(250.0, -18.0))
+
+
+def heard(judged: stray.Judge, whole: np.ndarray, frames: int) -> tuple[np.ndarray, stray.Flag | None]:
+    """The sound given to the judge `frames` at a time, up to the first stray one."""
+    out = []
+
+    for at in range(0, len(whole), frames * reading.HOP):
+        clear, flag = judged.take(whole[at:at + frames * reading.HOP])
+        out.append(clear)
+
+        if flag is not None:
+            return np.concatenate(out), flag
+
+    return np.concatenate([*out, judged.finish()]), None
+
+
+class StrayTest(unittest.TestCase):
+    def test_a_stray_sound_is_found_and_held_from_before_it_starts(self) -> None:
+        for kind, stray_sound in [("breath", tone(530.0, 0.3, -30.0)), ("long", noise(0.9, -30.0)),
+                                  ("loud", noise(0.3, -16.0)), ("jump", tone(650.0, 0.2))]:
+            before = [tone(250.0, 1.0)] if kind == "jump" else [tone(250.0, 1.0), quiet()]
+            whole = framed(*before, stray_sound, tone(250.0, 0.5))
+            starts = sum(map(len, before))
+
+            for frames in (1, 4, 11):
+                with self.subTest(kind=kind, frames=frames):
+                    out, flag = heard(judge(), whole, frames)
+
+                    self.assertEqual(flag.kind, kind)
+                    self.assertLessEqual(len(out), flag.frame * reading.HOP)
+
+                    # The onset's first 40 ms may have gone out before it could be judged.
+                    if kind != "long":
+                        self.assertLessEqual(flag.frame * reading.HOP, starts + reading.HOP)
+
+    def test_a_plain_breath_a_rising_voice_and_a_soft_ending_go_out_as_they_came(self) -> None:
+        whole = framed(tone(250.0, 1.0), quiet(), noise(0.35, -32.0), tone(250.0, 0.6), tone((250.0, 550.0), 1.5),
+                       tone(250.0, 0.6), quiet(), tone(250.0, 0.5), tone(200.0, 0.3, -32.0), quiet(),
+                       tone(650.0, 0.06), tone(250.0, 0.4))
+
+        for frames in (1, 4, 11, 200):
+            with self.subTest(frames=frames):
+                out, flag = heard(judge(), whole, frames)
+
+                self.assertIsNone(flag)
+                np.testing.assert_array_equal(out, whole)
+
+    def test_a_muted_breath_is_silence_as_long_as_it_was_and_the_speech_beside_it_stands(self) -> None:
+        start, breath = tone(250.0, 1.0), tone(530.0, 0.4, -30.0)
+        whole = framed(start, quiet(), breath, quiet(), tone(250.0, 0.5))
+        judged = judge()
+        out, _ = heard(judged, whole, 200)
+        judged.settle("mute")
+        rest, flag = judged.take(np.zeros(0, dtype=np.float32))
+        out = np.concatenate((out, rest, judged.finish()))
+        breath_at = len(start) + len(quiet())
+
+        self.assertIsNone(flag)
+        self.assertEqual(len(out), len(whole))
+        self.assertEqual(float(np.abs(out[breath_at + 2000:breath_at + len(breath) - 2000]).max()), 0.0)
+        np.testing.assert_array_equal(out[:len(start)], whole[:len(start)])
+        np.testing.assert_array_equal(out[-len(tone(250.0, 0.4)):], whole[-len(tone(250.0, 0.4)):])
+
+    def test_a_reading_taken_back_is_judged_as_if_the_stray_one_was_never_made(self) -> None:
+        first = framed(tone(250.0, 1.0), tone(650.0, 0.2), tone(250.0, 0.5))
+        again = framed(tone(250.0, 2.0))
+        judged = judge()
+        out, flag = heard(judged, first, 200)
+        judged.rewind(flag.frame)
+        rest, found = heard(judged, again[flag.frame * reading.HOP:], 4)
+
+        self.assertIsNone(found)
+        np.testing.assert_array_equal(np.concatenate((out, rest)),
+                                      np.concatenate((first[:len(out)], again[len(out):])))
+
+    def test_a_jump_let_pass_goes_out_as_it_came(self) -> None:
+        whole = framed(tone(250.0, 1.0), tone(650.0, 0.2), tone(250.0, 0.5))
+        judged = judge()
+        out, _ = heard(judged, whole, 200)
+        judged.settle("pass")
+        rest, flag = judged.take(np.zeros(0, dtype=np.float32))
+
+        self.assertIsNone(flag)
+        np.testing.assert_array_equal(np.concatenate((out, rest, judged.finish())), whole)
+
+    def test_a_place_is_read_three_times_over_then_muted_or_let_pass_in_its_lowest_reading(self) -> None:
+        for kind in ("breath", "long", "loud", "jump"):
+            for readings in (1, 2, 3):
+                self.assertEqual(stray.settled(kind, [3.0] * readings), ("again", None))
+
+        self.assertEqual(stray.settled("breath", [np.inf] * 4), ("mute", None))
+        self.assertEqual(stray.settled("jump", [3.0, 2.6, 2.9, 2.7]), ("pass", 1))
+        self.assertEqual(stray.settled("jump", [3.0, 2.6, 2.9, 2.7, 3.1]), ("pass", 4))
 
 
 if __name__ == "__main__":
