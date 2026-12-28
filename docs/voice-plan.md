@@ -402,17 +402,23 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | Route | What it answers |
 |---|---|
 | `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
-| `POST /v1/audio/transcriptions?language=<code>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, timings: {hearMs, device}}`: what was heard, the sound's length and what the hearing took; `language` left out is detected; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
+| `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
 | `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
+- **Without a `language` the model names the one it hears** at the start of its answer, one for every answer weighed
+  of that sound, so words are written in the language spoken. A sound of up to 1.5 s takes the one named after the
+  lines and names, and its own where none are given or they are named no language; a longer sound tells its own. A
+  sound the model names no language for without them answers an empty `text`. A `language` given fixes it.
+- **A `prefix` is taken with a `language` alone,** and a sound over 3 s goes on from it; a shorter one is heard from
+  its start. A caller that keeps what it heard of a sound's start sends back the answer's `language` with it.
 - **A sound of up to 3 s is heard after what was said before it.** The JSON body carries the WAV in base64 as
-  `audio` and up to 3 lines of up to 200 characters as `lines`, taken with a `language` alone, kept and journalled
-  nowhere. The model's answer after them, and after the `names` asked for, is taken only where the sound bears it: its
-  answer without them is weighed against it.
-- **A sound of up to 3 s with no words in it answers an empty `text`,** where a `language` is given and no `prefix`: the
-  model makes its answer hardly likelier than ending at once.
+  `audio` and up to 3 lines of up to 200 characters as `lines`, kept and journalled nowhere. The model's answer after
+  them, and after the `names` asked for, is taken only where the sound bears it: its answer without them is weighed
+  against it.
+- **A sound of up to 3 s with no words in it answers an empty `text`:** the model makes its answer hardly likelier
+  than ending at once, weighed from where the words start.
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of), `unspoken-language` (400, a language no engine of the voice reads),
   `voice-not-installed` (404), `speaking-failed` (500), `hearing-failed` (500) and `reader-away` (503, the reader made
@@ -460,7 +466,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   processor's and the card's, the latter waiting in host memory. While the node's card turn is held
   the hearing model's card copy stands on the card, and beside it, where a voice is converted, a card copy of the
   converter and Supertonic's card sessions: an utterance is
-  heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A language given starts the hearing's answer in that language, and the model names one itself where none is. A piece is read and converted there
+  heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A piece is read and converted there
   where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
   memory over is done on the processor for that piece alone. A card let go keeps the converter's and the hearing model's card copies in host
