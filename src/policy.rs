@@ -146,6 +146,8 @@ pub struct ClockSpans {
   pub node_answer_seconds: u64,
   /// How long a briefing or a speech stream waits for a first sound.
   pub line_wait_seconds: u64,
+  /// How long a line is asked again of a speech server on a node that refuses the connection.
+  pub server_restart_seconds: u64,
   /// How long the card stays held after the last line on it.
   pub card_linger_seconds: u64,
   /// How long a speech API may take to answer a line's first sound, and each piece after it.

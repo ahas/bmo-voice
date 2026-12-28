@@ -515,6 +515,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
     stamp the node holds with what a push would leave, which counts the server's share and the voices apart: where the
     voices alone differ it replaces the node's voices folder and restarts nothing, and where anything of the server's
     differs it pushes.
+  - `push`, `sync`, `lay` and `install` end a node's work only once its server's `GET /v1/card` says the reader is
+    `prepared` or that none is to stand; a `failed` reader, or one `preparing` for 10 minutes, fails the node. The
+    stamp is left as soon as the server answers, and `adapter install` does not wait.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
     carries one, its files left, then does as `lay`. Every deployment runs it once the service answers
     (`docs/deploy.md`).

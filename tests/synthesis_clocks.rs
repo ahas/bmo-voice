@@ -78,6 +78,7 @@ pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
     node_answer: LONG,
     speech_answer: LONG,
     line_wait: LONG,
+    server_restart: LONG,
     card_linger: Duration::ZERO,
     service_answer: LONG,
     names: Clocks::default().names,

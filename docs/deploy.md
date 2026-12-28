@@ -37,7 +37,8 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   line」) and the studio, at the address `script-studio address` reads from the release's settings, answers 401 on
   its API without a session and HTML on its screen.
 - **After health:** `scripts/voice-speech.ts sync` brings the speech server on every voice node up to date, building
-  its environment where a node has none and pushing only where a node's stamp differs, and does nothing where the
+  its environment where a node has none, pushing only where a node's stamp differs and waiting until each server's
+  reader can speak, and does nothing where the
   settings name no `[speech_server]` (`docs/voice-plan.md`, 「The speech server」); a failure is a warning, never a
   rollback. Each voice is put there with `install`.
 - **The card declaration:** the service's attachment names the deploy tree under `agency/card-declarations`

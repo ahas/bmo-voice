@@ -386,7 +386,7 @@ pub async fn speak_stream(
 ) -> Result<Sound, Unspoken> {
   let body = line.body(format);
   let url = speech_url(address, "/v1/audio/speech");
-  let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)));
+  let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)), true);
   let mut timing = None;
 
   let first = loop {
@@ -410,6 +410,18 @@ pub async fn speak_stream(
     first,
     rest,
   })
+}
+
+#[derive(Deserialize)]
+struct Card {
+  reader: Option<String>,
+}
+
+/// Whether the speech server at `address` on a node says its reader is still getting ready, as its `GET /v1/card` does.
+pub async fn reader_preparing(clocks: &Clocks, address: &str, node: &NodeShell) -> Result<bool, Unspoken> {
+  let (_, body) = answered(clocks, address, node, "/v1/card").await?;
+
+  Ok(serde_json::from_slice::<Card>(&body).is_ok_and(|card| card.reader.as_deref() == Some("preparing")))
 }
 
 #[derive(Deserialize)]

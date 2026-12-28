@@ -54,6 +54,8 @@ const voicesOn = (node: string): string[] => readdirSync(join(home(node), "bmo-v
 // A node's speech server, which knows the token as the node's own copy holds it and keeps its card policy in
 // `banned`: the card routes read and set it, and a ban is answered as the emptying the server makes before it.
 const banned = new Set<string>();
+// What the card route says of the reader, an answer a question, the last one kept; "prepared" where a case names none.
+const reader: string[] = [];
 
 async function speech(request: Request, node: string, path: string): Promise<Response> {
   const token = read(join(home(node), ".config/bmo-voice/speech.token")).trim();
@@ -75,7 +77,7 @@ async function speech(request: Request, node: string, path: string): Promise<Res
       }
     }
 
-    return Response.json({ use: !banned.has(node) });
+    return Response.json({ use: !banned.has(node), reader: (reader.length > 1 ? reader.shift() : reader[0]) ?? "prepared" });
   }
 
   return Response.json(path === "/v1/models" ? { data: [{ id: "supertonic-rvc" }] } : { voices: voicesOn(node) });
@@ -125,7 +127,7 @@ function voiceAt(folder: string, more = ""): void {
 
 async function run(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const ran = Bun.spawn([process.execPath, script, ...args], {
-    env: { ...process.env, HOME: join(scratch, "home"), BMO_VOICE_SETTINGS: join(scratch, "settings.toml"), HF_HUB_CACHE: join(scratch, "cache") },
+    env: { ...process.env, HOME: join(scratch, "home"), BMO_VOICE_SETTINGS: join(scratch, "settings.toml"), HF_HUB_CACHE: join(scratch, "cache"), BMO_VOICE_READER_ASK_MS: "10" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -143,6 +145,7 @@ async function answered(...args: string[]): Promise<Record<string, unknown>> {
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), "voice-speech-node-"));
   banned.clear();
+  reader.length = 0;
   hub = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -485,4 +488,26 @@ test("with nothing keeping machines a sync does nothing and says nothing", async
 
   expect([synced.code, synced.stdout, synced.stderr]).toEqual([0, "", ""]);
   expect(existsSync(join(home("n1"), "systemctl.log"))).toBe(false);
+});
+
+test("a sync ends only once the server's reader stands", async () => {
+  makeNode("n1", true);
+  reader.push("preparing", "preparing", "prepared");
+
+  const synced = await run("sync", "--node", "n1");
+
+  expect(synced.stderr).toBe("");
+  expect(synced.code).toBe(0);
+  expect(reader).toEqual(["prepared"]);
+});
+
+test("a sync fails a node whose reader failed to load, its push stamped all the same", async () => {
+  makeNode("n1", true);
+  reader.push("failed");
+
+  const synced = await run("sync", "--node", "n1");
+
+  expect(synced.code).toBe(1);
+  expect(synced.stderr).toContain("n1: the reader failed to load");
+  expect(existsSync(join(home("n1"), "bmo-voice/speech-pushed"))).toBe(true);
 });

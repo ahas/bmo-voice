@@ -189,6 +189,8 @@ pub struct Clocks {
   pub speech_answer: Duration,
   /// How long a briefing or a speech stream waits for a first sound.
   pub line_wait: Duration,
+  /// How long a line is asked again of a speech server on a node that refuses the connection.
+  pub server_restart: Duration,
   /// How long the card stays held after the last line on it.
   pub card_linger: Duration,
   /// How long a registered speech service may take to answer a call.
@@ -265,6 +267,7 @@ impl Default for Clocks {
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
       line_wait: Duration::from_secs(spans.line_wait_seconds),
+      server_restart: Duration::from_secs(spans.server_restart_seconds),
       card_linger: Duration::from_secs(spans.card_linger_seconds),
       service_answer: Duration::from_secs(spans.service_answer_seconds),
       names: Retries {

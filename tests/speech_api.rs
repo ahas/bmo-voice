@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +61,9 @@ pub(crate) struct Server {
   let_go: Arc<AtomicBool>,
   /// Each hearing's content type, query and sound.
   pub(crate) heard: Mutex<Vec<(String, String, Vec<u8>)>>,
+  /// Where the reader stands as `GET /v1/card` says, and how often it was asked.
+  reader: Mutex<Option<&'static str>>,
+  card_asks: AtomicUsize,
   /// Set where the server is one that takes no `names`.
   pub(crate) takes_no_names: AtomicBool,
   /// Set where the server is one that takes a WAV alone, with no lines said before it.
@@ -252,16 +255,24 @@ async fn installed() -> Json<Value> {
   Json(json!({ "voices": ["voice-y", "voice-x"] }))
 }
 
+async fn card(State(server): State<Arc<Server>>) -> Json<Value> {
+  server.card_asks.fetch_add(1, Ordering::SeqCst);
+
+  Json(json!({ "use": true, "reader": *server.reader.lock().unwrap() }))
+}
+
+fn speech_routes(server: Arc<Server>) -> Router {
+  Router::new()
+    .route("/v1/audio/speech", post(speech))
+    .route("/v1/audio/transcriptions", post(hearing).layer(DefaultBodyLimit::disable()))
+    .route("/v1/models", get(models))
+    .route("/v1/voices", get(installed))
+    .route("/v1/card", get(card))
+    .with_state(server)
+}
+
 pub(crate) async fn speech_server(server: Arc<Server>) -> SocketAddr {
-  serve(
-    Router::new()
-      .route("/v1/audio/speech", post(speech))
-      .route("/v1/audio/transcriptions", post(hearing).layer(DefaultBodyLimit::disable()))
-      .route("/v1/models", get(models))
-      .route("/v1/voices", get(installed))
-      .with_state(server),
-  )
-  .await
+  serve(speech_routes(server)).await
 }
 
 /// A port held bound with nobody listening, so a call to it is refused for as long as the tests run.
@@ -470,6 +481,16 @@ pub(crate) async fn served_on_nodes(
   master: Option<SocketAddr>,
   nodes: &[&str],
 ) -> (Served, Arc<ShellNode>) {
+  served_on_nodes_with(scratch, at, master, nodes, Clocks::default()).await
+}
+
+async fn served_on_nodes_with(
+  scratch: &Scratch,
+  at: SocketAddr,
+  master: Option<SocketAddr>,
+  nodes: &[&str],
+  clocks: Clocks,
+) -> (Served, Arc<ShellNode>) {
   let home = scratch.root.join("node-home");
 
   std::fs::create_dir_all(home.join(".config/bmo-voice")).expect("the node's configuration folder is made");
@@ -491,7 +512,7 @@ pub(crate) async fn served_on_nodes(
   std::fs::write(&token_file, "JAKE_CONTROL_TOKEN=a-hub-token\n").expect("the hub's token is written");
 
   let service = hub_nodes(hub, token_file).await;
-  let mut served = served_with(scratch, master, Some(service), Clocks::default()).await;
+  let mut served = served_with(scratch, master, Some(service), clocks).await;
 
   name_server(scratch, &mut served, at).await;
 
@@ -1357,4 +1378,135 @@ async fn a_speech_streams_refusal_by_the_speech_api_is_the_callers_fault_only_wh
     assert_eq!((status, code(&body).as_str()), expected, "{name}");
     assert!(String::from_utf8_lossy(&body).contains(said), "{name}: the server's own words are lost");
   }
+}
+
+#[tokio::test]
+async fn a_line_asked_while_the_speech_server_restarts_is_asked_again_until_it_listens() {
+  let scratch = Scratch::new().await;
+  let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+
+  socket.bind("127.0.0.1:0".parse().expect("an address")).expect("a port");
+
+  let at = socket.local_addr().expect("its address");
+  let (_, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let waiting =
+    tokio::spawn(async move { say(&engine, Some(TOKEN), asked_for("model-b", "tester")).await });
+  let calls = node.home.join("bmo-voice/spoken");
+
+  until("the connection was never refused", async || {
+    std::fs::read_dir(&calls).is_ok_and(|files| {
+      files.flatten().any(|file| {
+        file.path().extension().is_some_and(|kind| kind == "err")
+          && file.metadata().is_ok_and(|found| found.len() > 0)
+      })
+    })
+  })
+  .await;
+
+  let listener = socket.listen(16).expect("it listens");
+  let routes = speech_routes(Arc::new(Server::default()));
+
+  tokio::spawn(async move { axum::serve(listener, routes).await });
+
+  let (status, _, bytes) = waiting.await.expect("the line is answered");
+
+  assert_eq!((status, bytes), (StatusCode::OK, sound()));
+}
+
+#[tokio::test]
+async fn a_speech_server_that_stays_away_past_its_restart_fails_the_line() {
+  let scratch = Scratch::new().await;
+  let (_, master) = demands::master(Answer::Granted, vec![]).await;
+  let clocks = Clocks {
+    server_restart: Duration::from_secs(1),
+    ..Clocks::default()
+  };
+  let (served, _) = served_on_nodes_with(&scratch, nobody_at().await, Some(master), &[], clocks).await;
+  let (status, _, bytes) = say(&router(served), Some(TOKEN), asked_for("model-b", "tester")).await;
+  let said = String::from_utf8_lossy(&bytes);
+
+  assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{said}");
+  assert!(said.contains("curl on the node ended 7"), "{said}");
+}
+
+#[tokio::test]
+async fn a_room_and_a_talk_are_not_given_up_while_the_reader_gets_ready() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  *server.reader.lock().unwrap() = Some("preparing");
+  let at = speech_server(Arc::clone(&server)).await;
+  let (_, master) = demands::master(Answer::Granted, vec![]).await;
+  let hand = HandClock::new();
+  let line_wait = Clocks::default().line_wait;
+  let clocks = Clocks {
+    line_wait,
+    ..long_on(&hand)
+  };
+  let (served, _) = served_on_nodes_with(&scratch, at, Some(master), &[], clocks).await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let engine_at = listener.local_addr().expect("its address");
+
+  std::fs::write(scratch.root.join("env/speech.token"), TOKEN).expect("the key is kept");
+  voice(
+    &served.context,
+    "voice-api",
+    &declaration(engine_at, "model = \"model-a\"\nvoice = \"slow\"\nkey_file = \"speech.token\"\n"),
+  )
+  .await;
+
+  let away = served.context.away.clone();
+  let engine = router(served);
+  let serving = engine.clone();
+
+  tokio::spawn(async move { axum::serve(listener, serving).await });
+
+  let briefing = taken(&engine, "voice-api").await["id"].as_i64().expect("an id");
+  let talking = engine.clone();
+  let said = tokio::spawn(async move {
+    let body = json!({ "voiceName": "voice-api", "text": "A line.", "language": "ko" });
+
+    call(&talking, "POST", "/speech-streams", Some(body)).await
+  });
+
+  until("a line never reached the server", async || server.asked.lock().unwrap().len() == 2).await;
+
+  for _ in 0..5 {
+    hand.advance(Duration::from_secs(5));
+
+    let now = hand.now();
+
+    until("the reader was not heard getting ready", async || away.heard_preparing() == Some(now)).await;
+  }
+
+  let (_, read) = call(&engine, "GET", &format!("/syntheses/{briefing}"), None).await;
+
+  assert_eq!(read["state"], "speaking", "{read}");
+  assert!(!said.is_finished(), "the talk's line was given up");
+
+  *server.reader.lock().unwrap() = Some("prepared");
+
+  let asks = server.card_asks.load(Ordering::SeqCst);
+
+  hand.advance(Duration::from_secs(5));
+  until("the node was not asked again", async || server.card_asks.load(Ordering::SeqCst) > asks).await;
+  hand.advance(line_wait);
+
+  let over = ended(&engine, briefing).await;
+
+  assert!(
+    over["failure"]
+      .as_str()
+      .is_some_and(|why| why.starts_with("no sound came within 20 s;")),
+    "{over}"
+  );
+
+  let (status, refused) = said.await.expect("the stream is answered");
+
+  assert_eq!(
+    (status, &refused["code"]),
+    (StatusCode::SERVICE_UNAVAILABLE, &json!("reader-away")),
+    "{refused}"
+  );
 }

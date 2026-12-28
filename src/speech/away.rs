@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Local, SecondsFormat};
+use tokio::time::Instant;
 
 use crate::context::Clocks;
 use crate::speech::api::Unspoken;
@@ -20,9 +21,12 @@ struct Outage {
   reason: Option<String>,
 }
 
-/// The outage this process's lines are in, if any.
+/// The outage this process's lines are in, if any, and when a speech server was last heard getting its reader ready.
 #[derive(Clone, Debug, Default)]
-pub struct Away(Arc<Mutex<Outage>>);
+pub struct Away {
+  outage: Arc<Mutex<Outage>>,
+  preparing: Arc<Mutex<Option<Instant>>>,
+}
 
 /// A line with no first sound: one the room or the talk is told of in a sentence, or the speech API's own failure.
 #[derive(Debug)]
@@ -33,7 +37,16 @@ pub enum Silence {
 
 impl Away {
   fn outage(&self) -> std::sync::MutexGuard<'_, Outage> {
-    self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    self.outage.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// A speech server was heard at `now` getting its reader ready.
+  pub fn prepares(&self, now: Instant) {
+    *self.preparing.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+  }
+
+  pub fn heard_preparing(&self) -> Option<Instant> {
+    *self.preparing.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   /// What the latest line waits on.
@@ -57,8 +70,9 @@ impl Away {
     format!("{what}; no line has sounded since {since}: {reason}")
   }
 
-  /// A call for a line's first sound. With a `wait`, a call that runs past it is let go, and it or a 503 of the
-  /// speech API answers the outage's sentence.
+  /// A call for a line's first sound. With a `wait`, a call that runs past it, counted from its asking or from when a
+  /// reader was last heard getting ready, whichever is later, is let go, and it or a 503 of the speech API answers the
+  /// outage's sentence.
   pub async fn first_sound<T>(
     &self,
     clocks: &Clocks,
@@ -67,11 +81,16 @@ impl Away {
   ) -> Result<T, Silence> {
     let asked = Local::now();
     let answered = match wait {
-      Some(wait) => clocks.within(wait, call).await.ok_or_else(|| {
-        let what = format!("no sound came within {}", node::span(wait));
+      Some(wait) => {
+        let waits_from = clocks.now();
+        let since = || self.heard_preparing().map_or(waits_from, |heard| heard.max(waits_from));
 
-        Silence::Away(self.missed(asked, &what, "the speech API did not answer"))
-      })?,
+        node::unless_silent(clocks, wait, since, call).await.ok_or_else(|| {
+          let what = format!("no sound came within {}", node::span(wait));
+
+          Silence::Away(self.missed(asked, &what, "the speech API did not answer"))
+        })?
+      }
       None => call.await,
     };
 

@@ -281,11 +281,15 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the line's | `line_wait_seconds`, 20 | the wait for the first sound of a line a room or a talk waits on: a briefing said by its voice's speech API, each part of one with alerts, and a speech stream; a synthesis taken in through `POST /syntheses` has none | that no sound came within the span, since when no line has sounded and why |
+| the line's | `line_wait_seconds`, 20 | the wait for the first sound of a line a room or a talk waits on: a briefing said by its voice's speech API, each part of one with alerts, and a speech stream; a synthesis taken in through `POST /syntheses` has none. It is counted from the latest moment a speech server was heard getting its reader ready, where that is later than the asking | that no sound came within the span, since when no line has sounded and why |
 | the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that stands still before it is heard, whose words are asked again without alerts (「Briefings」) |
 | a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
+- **A speech server on a node that is starting or getting ready** is waited for. A line whose connection it refuses is
+  asked of it again every second for `server_restart_seconds`, 30. One with no first sound for 5 s has the node's
+  `GET /v1/card` asked every 5 s, and each answer that the reader is `preparing` starts the line clock again, within
+  the speech answer's clock.
 - **A line that does not sound on the line clock,** or that its speech API answers 503, fails with one English
   sentence: what happened, the moment with its UTC offset since which no line has sounded, and why the latest one did
   not, which is the reason its card was waited on, or that the card is granted and the voice's reader does not stand
@@ -1371,7 +1375,7 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
-`line_wait_seconds`, `card_linger_seconds`, how long a card is held after the last line on it (「The speech API」),
+`line_wait_seconds`, `server_restart_seconds`, `card_linger_seconds`, how long a card is held after the last line on it (「The speech API」),
 `speech_answer_seconds`, `service_answer_seconds`, the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`, and an account voice's file's `fetch_first_wait_seconds`, `fetch_longest_wait_seconds` and
 `fetch_answer_seconds` (「Account voices」); `reading`, what an account's voice is read with where it leaves a number out

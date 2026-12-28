@@ -86,6 +86,11 @@ const askMs = 10_000;
 // How long the card policy call waits: a ban is answered only once the card stands empty, and a reader loading
 // onto it is waited for and parked first.
 const cardAskMs = 360_000;
+// How often a deployment asks a server it brought up to date where its reader stands, how often it says it still
+// waits (a step silent for ten minutes is cut), and how long it waits.
+const readerAskMs = Number(process.env.BMO_VOICE_READER_ASK_MS ?? 2_000);
+const readerSaidMs = 60_000;
+const readerWaitMs = 600_000;
 
 function fail(why: string): never {
   console.error(`voice-speech: ${why}`);
@@ -180,6 +185,47 @@ const installedVoices = async (node: Node): Promise<string[]> => (await askOnNod
 const servedModels = async (node: Node): Promise<string[]> => (await askOnNode<{ data: { id: string }[] }>(node, "/v1/models")).data.map((model) => model.id);
 
 const cardUse = async (node: Node): Promise<boolean> => (await askOnNode<{ use: boolean }>(node, "/v1/card")).use;
+
+// Ends once the node's server can speak a first line: its reader stands, or none is to stand.
+async function readerStands(node: Node): Promise<void> {
+  const began = Date.now();
+  let said = began;
+
+  for (;;) {
+    const { reader } = await askOnNode<{ reader: "preparing" | "prepared" | "failed" | null }>(node, "/v1/card");
+
+    if (reader === "prepared") {
+      return;
+    }
+
+    if (reader === null) {
+      say(node, "no reader is to stand here, with no voice it reads, its card banned or no place for it");
+
+      return;
+    }
+
+    if (reader === "failed") {
+      throw new Error("the reader failed to load");
+    }
+
+    if (Date.now() - began >= readerWaitMs) {
+      throw new Error(`the reader is still getting ready after ${readerWaitMs / 60_000} minutes`);
+    }
+
+    if (Date.now() - said >= readerSaidMs) {
+      said = Date.now();
+      say(node, "the reader is still getting ready");
+    }
+
+    await Bun.sleep(readerAskMs);
+  }
+}
+
+// The verb's work on a node, ended only once its server can speak.
+const untilReady = (work: (node: Node) => Promise<void>) => async (node: Node): Promise<void> => {
+  await work(node);
+  await readerStands(node);
+};
 
 // The card policy set on the node's server: a ban empties the card before it is answered, an allowance brings
 // the turn back. The unit is left alone either way, so the server keeps speaking on the processor meanwhile.
@@ -445,6 +491,7 @@ async function install(): Promise<void> {
     }
 
     say(node, `${name} is installed and the server lists it`);
+    await readerStands(node);
   });
 }
 
@@ -667,14 +714,14 @@ try {
       await everyNode(setup);
       break;
     case "push":
-      await everyNode(push);
+      await everyNode(untilReady(push));
       break;
     case "sync":
     case "lay":
       if (settings().speech_server === undefined) {
         console.log("voice-speech: the settings name no [speech_server], so there is nothing to do");
       } else {
-        await everyNode(verb === "sync" ? sync : lay);
+        await everyNode(untilReady(verb === "sync" ? sync : lay));
       }
       break;
     case "health":

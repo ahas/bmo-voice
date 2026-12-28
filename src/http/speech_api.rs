@@ -167,6 +167,35 @@ struct Forwarded {
   timing: Value,
 }
 
+// How long a line goes without its first sound before its node is asked whether the reader is getting ready, and
+// between two such asks.
+const READER_ASK: Duration = Duration::from_secs(5);
+
+// `call` for a line's first sound, the node's server asked beside it whether its reader is still getting ready, which
+// the line's clock is told (`Away::first_sound`). An ask that fails tells it nothing.
+async fn heeding_reader<T>(
+  context: &Context,
+  address: &str,
+  shell: &NodeShell,
+  call: impl Future<Output = T>,
+) -> T {
+  let asking = async {
+    loop {
+      context.clocks.until(context.clocks.now() + READER_ASK).await;
+
+      if api::reader_preparing(&context.clocks, address, shell).await.unwrap_or(false) {
+        context.away.prepares(context.clocks.now());
+      }
+    }
+  };
+
+  tokio::select! {
+    biased;
+    done = call => done,
+    never = asking => never,
+  }
+}
+
 // How long the master may hold its answer to a demand for a grant, so a card free now is granted in the answer.
 const GRANT_WAIT_MS: u64 = 1_000;
 
@@ -201,7 +230,8 @@ async fn forwarded(
     language: language.as_ref().and_then(Language::unruled_code),
     live: asked.live.as_ref(),
   };
-  let sound = api::speak_stream(&server.address, &shell, &line, format)
+  let spoken = api::speak_stream(&server.address, &shell, &line, format);
+  let sound = heeding_reader(context, &server.address, &shell, spoken)
     .await
     .map_err(|why| refused(&node, why))?;
   let mut timing = sound

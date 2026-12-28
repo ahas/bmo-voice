@@ -26,6 +26,9 @@ node_answer_seconds = 60
 # A line a room or a talk waits on (a briefing, a speech stream) answers its first sound within this, and each part of
 # a briefing with alerts does, or the line fails.
 line_wait_seconds = 20
+# A line asked of a voice node's speech server that refuses the connection, as one starting again does, is asked again
+# every second for this long.
+server_restart_seconds = 30
 # A card the speech API's last line has ended on is held this much longer, so a line that follows finds it.
 card_linger_seconds = 10
 # A speech API asked for a line answers its first sound within this, and each piece after it, or the line fails: it did not
