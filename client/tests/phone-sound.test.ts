@@ -89,9 +89,10 @@ function phone() {
   const element = new Keeper();
   const told: (string | number)[] = [];
   const events: PhoneEvents = { level: (level) => told.push(level), paused: () => told.push("paused"), resumed: () => told.push("resumed") };
-  const sound = phoneSound(events, { keeper: () => ({ element, peak: () => element.peak }), after: time.after });
+  const page = { hidden: false };
+  const sound = phoneSound(events, { keeper: () => ({ element, peak: () => element.peak }), after: time.after, hidden: () => page.hidden });
 
-  return { time, element, told, sound };
+  return { time, element, told, page, sound };
 }
 
 describe("the phone's sound", () => {
@@ -129,6 +130,24 @@ describe("the phone's sound", () => {
 
     expect(element.held).toBe(true);
     expect(told).toContain("resumed");
+    sound.close();
+  });
+
+  test("keeps the request it has when the phone goes on with the page hidden", async () => {
+    const { time, element, told, page, sound } = phone();
+
+    sound.hold();
+    await settle();
+    element.pause();
+    await settle();
+    page.hidden = true;
+    void element.play();
+    await settle();
+
+    expect(element.held).toBe(true);
+    expect(told).toContain("resumed");
+    time.pass(300);
+    expect(told.filter((one) => one === "resumed")).toHaveLength(1);
     sound.close();
   });
 

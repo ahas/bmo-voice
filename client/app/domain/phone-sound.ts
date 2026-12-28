@@ -32,6 +32,7 @@ export interface PhoneDeps {
   // The element, and what reads the peak of its sound.
   keeper: () => { element: KeeperElement; peak: () => number };
   after: After;
+  hidden: () => boolean;
 }
 
 export interface PhoneEvents {
@@ -73,7 +74,8 @@ export function phoneDeps(context: AudioContext): PhoneDeps {
         }
       };
     },
-    after: timer
+    after: timer,
+    hidden: () => document.visibilityState === "hidden"
   };
 }
 
@@ -166,6 +168,15 @@ export function phoneSound(events: PhoneEvents, deps: PhoneDeps): PhoneSound {
   }, { signal: listening.signal });
   element.addEventListener("play", () => {
     if (state !== "paused") return;
+
+    // Android refuses a hidden page a new request, so the one it has is kept, and other apps stay paused meanwhile.
+    if (deps.hidden()) {
+      state = "held";
+      calledOff = deps.after(READ_MS, read);
+      events.resumed();
+
+      return;
+    }
 
     state = "regaining";
     drop();

@@ -91,7 +91,7 @@ sound on their own elements and stop the other app's sound.
 
 | The browser | How a briefing is heard | Another app's music |
 |---|---|---|
-| Chromium 135 or newer on Android | the element stays muted, and a copy of its output sounds through an audio context | plays on at its own volume |
+| Chromium 135 or newer on Android | the element stays muted, and a copy of its output sounds through an audio context | plays on, lower while the briefing speaks |
 | One with an audio session (`navigator.audioSession`, as Safari) | the element, under a `transient` session | mixes with the briefing |
 | Any other | the element by itself | as the browser does; on a phone it stops |
 
@@ -104,15 +104,33 @@ sound on their own elements and stop the other app's sound.
 - **A new briefing on a page already hidden** may be refused by Android 17 or newer, as any sound of a hidden page. It
   stays handed to the element, so a later press plays it there and the music stops.
 - **An element loaded again,** as after a freeze or a failure, sounds by itself: its copy carries no sound.
+- **Beside the copy a silent sound of four seconds loops** in an element that is never heard, held while the copy is
+  heard. For an element that short Chrome asks the phone to lower other sound, not to stop it. It is given up as the
+  briefing pauses, ends, fails, is muted, is loaded again or is handed to its element, and the music comes back. Where
+  the browser refuses that element, the briefing plays without it.
+- **The copy gives way as the phone asks.** Where another app, as navigation, asks other sound to lower, the briefing
+  drops to about a fifth until it is done. Where one asks it to pause, the briefing stands still, keeps its turn and
+  goes on once that sound is done. It stands paused instead, for a press, after thirty seconds, or where another player
+  of the page starts meanwhile. A press to pause or play comes first. On a hidden page, where Android refuses a new
+  request, the one held is kept, so music the phone had paused stays paused until the briefing ends.
 - **The session is `transient` only while a briefing is heard on a page in sight,** and `auto` again once it pauses,
   ends, fails, is muted or the page hides. A live talk's session is left as it is.
 
 What is lost beside the music:
 
 - **On Android** a copied briefing has no notification and no lock screen controls; one handed to the element has
-  them again. The music is not turned down while the briefing speaks.
-- **On an iPhone** a briefing is expected to follow the silent switch while the page is in sight. Whether it goes on
-  as the phone locks is not confirmed on a device.
+  them again.
+- **Android 17 or newer with the page hidden,** as with a navigation app in front or the screen off, the briefing is
+  heard and gives way to navigation, and the music stops and does not come back by itself.
+- **A briefing that starts on a page already hidden** may not start on any Android, as Chrome holds back a muted
+  element there; it waits for a press.
+- **Navigation already speaking as a briefing starts** is asked to lower like any other sound, and the briefing starts
+  at full volume: a page cannot tell that another app is sounding. How much the navigation lowers itself is its own.
+- **A beep that asks the phone for nothing** sounds over the briefing, which is not lowered.
+- **Below Chromium 135 and in other browsers on Android** the briefing stops the music.
+- **On an iPhone** the music is not lowered: WebKit turns a `transient` session into mixing alone. A live talk stops
+  the music there, as its microphone is open. A briefing is expected to follow the silent switch while the page is in
+  sight; whether it goes on as the phone locks is not confirmed on a device.
 - **A console installed as an app** runs on the same browser engine and is expected to do the same.
 
 The Android rows rest on emulators (Android 17 with Chrome 145) and the Safari row on Apple's documents; none was

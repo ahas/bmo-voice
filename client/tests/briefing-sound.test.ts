@@ -220,7 +220,7 @@ function besideMusic(route: QuietRoute, talking: () => boolean = () => false, wa
   const told: string[] = [];
   const handlers = { ...unheard, playing: () => told.push("playing"), paused: () => told.push("paused") };
   const keeper = new Keeper();
-  const keeping = () => ({ keeper: () => ({ element: keeper, peak: () => keeper.peak }), after: keeper.after });
+  const keeping = () => ({ keeper: () => ({ element: keeper, peak: () => keeper.peak }), after: keeper.after, hidden: () => document.visibilityState === "hidden" });
   const sound = elementSound("/sound", handlers, { route, talking, wait, keeping });
   const element = [...document.body.querySelectorAll("audio")].at(-1)!;
   const says = { paused: true, starts: 0, error: null as object | null, length: 27, at: 0 };
