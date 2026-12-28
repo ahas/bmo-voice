@@ -38,7 +38,7 @@ import { anyNodeShell, keptNodeToken, pushDue, VOICE_PLACE, VOICE_SERVICE, voice
 import type { NodeShell } from "./lib/node-shell";
 import type { VoiceFile } from "./lib/voice-node";
 
-const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|lay|health|voices [--node <name>] | install <name> --from <folder> [--node <name>] | export <name> --to <folder> [--node <name>]";
+const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|lay|health|voices [--node <name>] [--no-wait] | install <name> --from <folder> [--node <name>] | export <name> --to <folder> [--node <name>]";
 const args = process.argv.slice(2);
 const verb = args[0] ?? "";
 const argValue = (name: string): string | null => {
@@ -221,10 +221,14 @@ async function readerStands(node: Node): Promise<void> {
   }
 }
 
-// The verb's work on a node, ended only once its server can speak.
+// The verb's work on a node, ended only once its server can speak; `--no-wait` ends it with the work, as the service
+// asks of the lay it runs for a changed voice.
 const untilReady = (work: (node: Node) => Promise<void>) => async (node: Node): Promise<void> => {
   await work(node);
-  await readerStands(node);
+
+  if (!args.includes("--no-wait")) {
+    await readerStands(node);
+  }
 };
 
 // The card policy set on the node's server: a ban empties the card before it is answered, an allowance brings

@@ -511,3 +511,13 @@ test("a sync fails a node whose reader failed to load, its push stamped all the 
   expect(synced.stderr).toContain("n1: the reader failed to load");
   expect(existsSync(join(home("n1"), "bmo-voice/speech-pushed"))).toBe(true);
 });
+
+test("a lay told not to wait ends without asking where the reader stands", async () => {
+  makeNode("n1", true);
+  reader.push("failed");
+
+  const laid = await run("lay", "--node", "n1", "--no-wait");
+
+  expect(laid.stderr).toBe("");
+  expect(laid.code).toBe(0);
+});

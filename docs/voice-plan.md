@@ -517,7 +517,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
     differs it pushes.
   - `push`, `sync`, `lay` and `install` end a node's work only once its server's `GET /v1/card` says the reader is
     `prepared` or that none is to stand; a `failed` reader, or one `preparing` for 10 minutes, fails the node. The
-    stamp is left as soon as the server answers, and `adapter install` does not wait.
+    stamp is left as soon as the server answers. `adapter install` does not wait, nor does a verb given `--no-wait`, as
+    the service gives the `lay` it runs for a changed voice.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
     carries one, its files left, then does as `lay`. Every deployment runs it once the service answers
     (`docs/deploy.md`).

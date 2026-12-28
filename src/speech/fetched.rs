@@ -41,7 +41,8 @@ pub trait Lay: fmt::Debug + Send + Sync {
   fn lay(&self, settings: &Settings) -> BoxFuture<'static, Result<(), String>>;
 }
 
-/// The release's own `scripts/voice-speech.ts lay`.
+/// The release's own `scripts/voice-speech.ts lay`, which does not wait for a server's reader: a voice is on a node once
+/// its files are there.
 #[derive(Debug)]
 pub struct ScriptLay;
 
@@ -59,7 +60,7 @@ impl Lay for ScriptLay {
 
       let done = tokio::process::Command::new("flock")
         .arg(folder.join("lay.lock"))
-        .args(["bun", "scripts/voice-speech.ts", "lay"])
+        .args(["bun", "scripts/voice-speech.ts", "lay", "--no-wait"])
         .current_dir(release)
         .stdin(Stdio::null())
         .output()
