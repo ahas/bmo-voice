@@ -1,4 +1,4 @@
-import { TAP_FFT, tapOf } from "bmo-ui/app/domain/sound-tap";
+import { TAP_FFT } from "bmo-ui/app/domain/sound-tap";
 import { useIsland } from "bmo-ui/app/domain/island";
 import { playAlone } from "bmo-ui/app/domain/player";
 
@@ -6,13 +6,14 @@ import { followBriefingMute, useBriefingMute } from "./briefing-mute";
 import { consoleAddress, followEngine, soundAddress } from "./engine";
 import { oneVoice } from "./one-voice";
 import { followPageSound, pagePlayers, pageSoundPlaying } from "./page-sound";
+import { briefingWay, quietRoute } from "./quiet-sound";
 
 import type { Playing } from "bmo-ui/app/domain/player";
-import type { Tap } from "bmo-ui/app/domain/sound-tap";
 import type { Translate } from "bmo-ui/shared/wording";
 import type { Ref } from "vue";
 import type { EngineBriefing, EngineEvent, ExactMessageId } from "./engine";
 import type { LeftWaiting, Page } from "./one-voice";
+import type { QuietRoute } from "./quiet-sound";
 
 export type LiveVoicePhase = "playing" | "paused" | "ended";
 
@@ -1502,18 +1503,28 @@ export class BriefingDesk {
   }
 }
 
+// What a briefing's sound is told of the device it plays on.
+export interface Beside {
+  route?: QuietRoute;
+  talking?: () => boolean;
+  wait?: (ms: number) => Promise<void>;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 // The page's own element for a briefing's sound. Heard, it is one of the page's players, so a voice
 // message started on the room screen pauses it as it pauses any other; silent, it carries no
 // player's mark, so nothing pauses it for the sound it does not make. It is marked as the
-// briefing's, so the briefing starting does not pause itself. The tap is taken the first time the
-// sound is read while it is heard, since the copy of a sound that has not started carries nothing
-// to read, and a silent one is never tapped, so nothing of it reaches the page's audio.
-export function elementSound(src: string, on: SoundHandlers): BriefingSound {
+// briefing's, so the briefing starting does not pause itself. How it is heard beside another app's
+// sound is its way's (quiet-sound.ts).
+export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}): BriefingSound {
+  const { route = { kind: "plain" }, talking = () => false, wait = sleep } = beside;
   const element = document.createElement("audio");
   const listening = new AbortController();
   const options = { signal: listening.signal };
-  let tap: Tap | null = null;
-  let tapped = false;
+  let way = briefingWay(element, route, { talking, wait, paused: () => on.paused() });
   let playedTo = 0;
   // Where it stood as it was last loaded again, which a load that fails may forget.
   let place = 0;
@@ -1557,22 +1568,20 @@ export function elementSound(src: string, on: SoundHandlers): BriefingSound {
 
   function loadAgain(): void {
     place = element.currentTime || place;
-    tap?.release();
-    tap = null;
-    tapped = false;
+    way = way.reloaded();
     element.load();
     element.currentTime = place;
   }
 
   return {
     get paused() {
-      return element.paused;
+      return !way.starting && element.paused;
     },
     get muted() {
-      return element.muted;
+      return way.muted;
     },
     set muted(silent: boolean) {
-      element.muted = silent;
+      way.mute(silent);
 
       if (silent) delete element.dataset.player;
       else element.dataset.player = "";
@@ -1590,24 +1599,14 @@ export function elementSound(src: string, on: SoundHandlers): BriefingSound {
     play: () => {
       if (element.error !== null) loadAgain();
 
-      return element.play();
+      return way.play();
     },
-    pause: () => element.pause(),
-    levels: (into) => {
-      if (element.muted) return false;
-
-      if (!tapped) {
-        tapped = true;
-        tap = tapOf(element);
-      }
-
-      return tap?.levels(into) ?? false;
-    },
+    pause: () => way.pause(),
+    levels: (into) => way.levels(into),
     position: () => (Number.isFinite(element.duration) && element.duration > 0 ? { at: element.currentTime, length: element.duration } : null),
     release: () => {
       listening.abort();
-      tap?.release();
-      tap = null;
+      way.release();
       element.removeAttribute("src");
       element.load();
       element.remove();
@@ -1734,6 +1733,7 @@ export function useBriefings(t: Translate): void {
   const island = useIsland(t);
   const { muted: mute } = useBriefingMute();
   const stopFollowingMute = followBriefingMute(mute);
+  const route = quietRoute();
   // Made as the layout stands, so it hears what a closing tab hands over.
   const { desk, close } = oneVoice(
     (deps) => new BriefingDesk(deps),
@@ -1741,7 +1741,7 @@ export function useBriefings(t: Translate): void {
       t,
       shown: { read: () => state.value, write: (next) => (state.value = next) },
       queued: (keys) => (queue.value = keys),
-      sound: elementSound,
+      sound: (src, on) => elementSound(src, on, { route, talking: () => talking.value }),
       src: soundAddress,
       players: pagePlayers,
       pagePlaying: pageSoundPlaying,
@@ -1756,7 +1756,7 @@ export function useBriefings(t: Translate): void {
       // every new briefing; what another tab offers it takes last (`rankFor`).
       rank: () => (talking.value ? -1 : tabRank()),
       now: Date.now,
-      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      wait: sleep,
       failed: (error, fallback) => void island.fail(error, fallback)
     },
     undefined,

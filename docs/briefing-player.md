@@ -83,6 +83,40 @@ The console takes the player off its page and puts it back where it finds a new 
 - **A line of the talk itself** heard in another tab has no player. It is dropped after three seconds of waiting for
   another tab's voice, or where its sound stays away for fifteen, and an engine starting again ends it.
 
+## Beside another app's sound
+
+A phone stops another app's music for a sound element that plays unmuted and lasts over five seconds. A briefing is
+heard by one of three ways, chosen by what the browser gives. A file a person presses to play, and a voice message,
+sound on their own elements and stop the other app's sound.
+
+| The browser | How a briefing is heard | Another app's music |
+|---|---|---|
+| Chromium 135 or newer on Android | the element stays muted, and a copy of its output sounds through an audio context | plays on at its own volume |
+| One with an audio session (`navigator.audioSession`, as Safari) | the element, under a `transient` session | mixes with the briefing |
+| Any other | the element by itself | as the browser does; on a phone it stops |
+
+- **The copy** is started only once the audio context runs. Where it does not within a second, the briefing stands
+  refused and waits for a press. A device that muted the briefings plays the muted element alone.
+- **Android 17 or newer silences the copy of a hidden page,** as no media service stands behind it. As such a page
+  hides, or where it is hidden as the briefing starts, the element is unmuted and sounds by itself to the briefing's
+  end: the briefing plays on, the music stops then and does not come back by itself. An Android whose version is not
+  yet known counts as such.
+- **A new briefing on a page already hidden** may be refused by Android 17 or newer, as any sound of a hidden page.
+- **An element loaded again,** as after a freeze or a failure, sounds by itself: its copy carries no sound.
+- **The session is `transient` only while a briefing is heard on a page in sight,** and `auto` again once it pauses,
+  ends, fails, is muted or the page hides. A live talk's session is left as it is.
+
+What is lost beside the music:
+
+- **On Android** a copied briefing has no notification and no lock screen controls; one handed to the element has
+  them again. The music is not turned down while the briefing speaks.
+- **On an iPhone** a briefing is expected to follow the silent switch while the page is in sight. Whether it goes on
+  as the phone locks is not confirmed on a device.
+- **A console installed as an app** runs on the same browser engine and is expected to do the same.
+
+The Android rows rest on emulators (Android 17 with Chrome 145) and the Safari row on Apple's documents; none was
+measured on a phone.
+
 ## A stop
 
 `briefings.stopped` ends every briefing of its room, or of every room, that began to sound at or before it by the
