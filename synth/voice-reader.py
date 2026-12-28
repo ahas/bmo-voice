@@ -6,7 +6,8 @@ says when the card may be used.
 The server writes one JSON object a line on standard input:
 
 - `{do: "load", voice}`: stand on the card for this voice, loading it or coming back to it; answered `ready`;
-- `{do: "say", id, text, passage, voice}`: read a line; `passage` names the answer it is a sentence of, or is null;
+- `{do: "say", id, text, passage, live, voice}`: read a line; `passage` names the answer it is a sentence of, or is null;
+  `live` is `{talk, line, ahead_of}` for a line of a live talk and else null (`reading.Turns`);
 - `{do: "drop", id}`: leave the line;
 - `{do: "park"}`: empty the card, the weights and every line in hand kept in host memory; answered `parked`.
 
@@ -329,10 +330,11 @@ class Line:
     id: int
     voice: dict
     bundles: list
-    standing: reading.Standing
     strand: Strand
     opening: reading.Opening = field(default_factory=reading.Opening)
     at: int = 0
+    # The seconds of sound sent of it.
+    made_s: float = 0.0
     # The voice as its files stood when the line was asked, so files replaced meanwhile do not cut it off.
     key: tuple = ()
     # Set while a bundle is being read.
@@ -469,10 +471,10 @@ class Mouth:
 
     def warm(self, voice: dict) -> None:
         """A short line read and thrown away, so the step is compiled and captured before the reader says it is ready."""
-        line = self.line(0, voice, "Ready.", Strand(), None)
+        line = self.line(0, voice, "Ready.", Strand())
 
         for made_s in (0.0, reading.FIRST_S):
-            line.standing.made_s = made_s
+            line.made_s = made_s
             self.block(line)
 
         self.owner = None
@@ -605,9 +607,9 @@ class Mouth:
 
         self.owner = strand
 
-    def line(self, id: int, voice: dict, text: str, strand: Strand, answer: str | None) -> Line:
-        return Line(id, voice, reading.bundles(text, voice.get("names", [])), reading.Standing(answer), strand,
-                    key=self.key_of(voice), judged=text != reading.LAUGH)
+    def line(self, id: int, voice: dict, text: str, strand: Strand) -> Line:
+        return Line(id, voice, reading.bundles(text, voice.get("names", [])), strand, key=self.key_of(voice),
+                    judged=text != reading.LAUGH)
 
     def carried(self, strand: Strand, within_line: bool, text: str) -> list:
         """The turns the next bundle carries on from: every one for a new sentence of an answer where they and it fit
@@ -702,7 +704,7 @@ class Mouth:
         del line.levels[frames:]
         line.made = min(line.made, frames)
 
-    def judged(self, line: Line, sound: np.ndarray) -> tuple[np.ndarray, bool]:
+    def judged(self, line: Line, sound: np.ndarray, ahead_of_playing) -> tuple[np.ndarray, bool]:
         """What of the sound may go out, and whether the bundle was taken back to be read again. A stray sound is read
         again at its place while `stray.settled` says so, and after that goes out muted or in its lowest reading."""
         judge = line.judge
@@ -717,11 +719,9 @@ class Mouth:
             frames = line.strand.tokens[:, line.prompt.shape[1]:][:, :len(line.codes)]
             place.ratios.append(flag.ratio)
             place.takes.append(frames[:, place.frame:].copy())
-            standing = line.standing
-            ahead = None
-            if standing.first_at is not None:
-                made_s = standing.made_s + sum(map(len, parts)) / reading.RATE
-                ahead = made_s - (time.monotonic() - standing.first_at)
+            ahead = ahead_of_playing()
+            if ahead is not None:
+                ahead += sum(map(len, parts)) / reading.RATE
 
             outcome, take = stray.settled(flag.kind, place.ratios, ahead, place.given_up)
             place.given_up = outcome != "again"
@@ -755,7 +755,7 @@ class Mouth:
 
         return inference.RAS_WIN_SIZE
 
-    def block(self, line: Line) -> tuple[np.ndarray, bool]:
+    def block(self, line: Line, ahead_of_playing=lambda: None) -> tuple[np.ndarray, bool]:
         """One block of the line: the sound made, empty while its opening is held, and whether the line has ended."""
         import torch
 
@@ -773,7 +773,7 @@ class Mouth:
             ended = int(line.cur[0, 0, 0]) == self.end
             frames = []
 
-            size = reading.block_frames(line.standing.made_s)
+            size = reading.block_frames(line.made_s)
 
             while not ended and len(frames) < size:
                 if strand.fed >= CONTEXT - 1 or len(line.codes) >= line.most:
@@ -809,7 +809,7 @@ class Mouth:
                 line.made = codes.shape[1]
 
             if line.judge is not None:
-                sound, rewound = self.judged(line, sound)
+                sound, rewound = self.judged(line, sound, ahead_of_playing)
                 ended = ended and not rewound
 
                 if ended:
@@ -837,6 +837,7 @@ class Reader:
         self.out = out
         self.commands: queue.Queue = queue.Queue()
         self.lines: list[Line] = []
+        self.turns = reading.Turns()
         self.answers = reading.Answers()
         self.standing = False
 
@@ -881,10 +882,12 @@ class Reader:
                 # A laugh carries nothing of a passage on, and with nothing said before it takes no breath.
                 name = None if command["text"] == reading.LAUGH else command.get("passage")
                 strand = Strand() if name is None else self.answers.of(name, Strand)
-                line = self.mouth.line(command["id"], voice, command["text"], strand, name)
+                line = self.mouth.line(command["id"], voice, command["text"], strand)
                 self.lines.append(line)
+                self.turns.add(line.id, time.monotonic(), name, command.get("live"))
             case "drop":
-                self.lines = [line for line in self.lines if line.id != command["id"]]
+                for line in [line for line in self.lines if line.id == command["id"]]:
+                    self.leave(line)
             case other:
                 raise ValueError(f"no command {other}")
 
@@ -901,14 +904,18 @@ class Reader:
         self.answers.clear()
 
         for line in list(self.lines):
-            if line.standing.first_at is None:
+            if not line.made_s:
                 line.strand, line.said, line.at, line.random = Strand(), None, 0, None
                 line.opening = reading.Opening()
             else:
                 self.fail(line, "the voice changed")
 
-    def fail(self, line: Line, why: str) -> None:
+    def leave(self, line: Line) -> None:
         self.lines.remove(line)
+        self.turns.drop(line.id)
+
+    def fail(self, line: Line, why: str) -> None:
+        self.leave(line)
 
         if self.mouth.owner is line.strand:
             self.mouth.owner = None
@@ -919,20 +926,21 @@ class Reader:
 
     def read_one(self) -> None:
         # A line in another voice waits for those in the one that stands.
-        ready = [line for line in self.lines if line.key == self.mouth.key] or self.lines
-        at = reading.whose_turn([line.standing for line in ready], time.monotonic())
+        ready = {line.id: line for line in self.lines if line.key == self.mouth.key} \
+            or {line.id: line for line in self.lines}
+        chosen = self.turns.next(time.monotonic(), among=ready)
 
-        if at is None:
+        if chosen is None:
             return
 
-        line = ready[at]
+        line = ready[chosen]
 
         try:
             if self.mouth.key != line.key:
                 self.stand(line.voice)
                 line.key = self.mouth.key
 
-            sound, done = self.mouth.block(line)
+            sound, done = self.mouth.block(line, lambda: self.turns.ahead(line.id, time.monotonic()))
         except Exception as failure:
             journal(f"a line could not be read: {type(failure).__name__}: {failure}")
 
@@ -943,17 +951,14 @@ class Reader:
             return
 
         if sound.size:
-            standing = line.standing
-
-            if standing.first_at is None:
-                standing.first_at = time.monotonic()
-
-            standing.made_s += len(sound) / reading.RATE
+            seconds = len(sound) / reading.RATE
+            line.made_s += seconds
+            self.turns.made(line.id, seconds, time.monotonic())
             raw = sound.astype("<f4").tobytes()
             self.say_back({"did": "block", "id": line.id, "bytes": len(raw)}, raw)
 
         if done:
-            self.lines.remove(line)
+            self.leave(line)
             self.say_back({"did": "end", "id": line.id})
 
 

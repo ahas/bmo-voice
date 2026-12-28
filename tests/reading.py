@@ -1,6 +1,7 @@
 """What the reader works out without torch (`synth/reading.py`): a line is cut into bundles of whole sentences of 600
 characters at most, its brackets taken out; a breath goes before a sentence once enough has been said since the last;
-only the earliest line of an answer takes a turn, a line with no sound first and then the one with the least sound ahead;
+only the earliest line of an answer takes a turn, a line with no sound first and then the one with the least sound ahead,
+and a live talk's playing line stays ahead of its playing while its other lines and everything else are still made;
 the end of a reading is carried on from at a pause near where its words are counted to start; the last four answers are
 carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
 its blocks small until 0.5 s of it has gone out. What `synth/stray.py` judges of the sound, on made tones and noise: a
@@ -13,6 +14,7 @@ Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/readin
 import json
 import sys
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "synth"))
 
 import reading  # noqa: E402
 import stray  # noqa: E402
-from reading import Standing  # noqa: E402
+from reading import Turns  # noqa: E402
 
 
 def sound(seconds: float, level: float = 0.1) -> np.ndarray:
@@ -90,19 +92,159 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(reading.breathed(["E."], 20)[0], ["E."])
 
 
+# The seconds of six long lines of a talk, asked 2.4 s apart.
+SIX = (19, 30, 44, 33, 28, 34)
+
+
+@dataclass
+class Asked:
+    name: str
+    at: float
+    seconds: float
+    talk: str | None = "talk"
+    ahead_of: tuple[str, ...] = ()
+
+
+def six() -> list:
+    return [Asked(str(number), number * 2.4, seconds) for number, seconds in enumerate(SIX)]
+
+
+def made(lines: list, speed: float) -> dict:
+    """The lines made a block at a time at `speed` times real time, on a clock of its own: each line's blocks as the
+    moment each was out and the seconds made by then."""
+    turns, waiting, events = Turns(), sorted(lines, key=lambda line: line.at), {line.name: [] for line in lines}
+    asked = {line.name: line for line in lines}
+    now, last = 0.0, None
+
+    while waiting or turns.lines:
+        while waiting and waiting[0].at <= now:
+            line = waiting.pop(0)
+            live = None if line.talk is None else {"talk": line.talk, "line": line.name, "ahead_of": list(line.ahead_of)}
+            turns.add(line.name, line.at, live=live)
+
+        name = turns.next(now)
+
+        if name is None:
+            now = waiting[0].at
+            continue
+
+        done = events[name][-1][1] if events[name] else 0.0
+        block = min(0.19 if done < 0.5 else 0.51, asked[name].seconds - done)
+        # A line's prompt is read before its first block, and a change of line costs a little.
+        now += block / speed + (0.0 if events[name] else 0.3) + (0.03 if last != name else 0.0)
+        last = name
+        turns.made(name, block, now)
+        events[name].append((now, done + block))
+
+        if done + block >= asked[name].seconds - 1e-6:
+            turns.drop(name)
+
+    return events
+
+
+def dry(events: dict, names: list) -> int:
+    """How often the playing of the named lines, one after another, runs dry: a line starts once 0.2 s of it has come,
+    and after running dry once 0.4 s more has."""
+    gaps, clock = 0, 0.0
+
+    for name in names:
+        blocks = events[name]
+        total = blocks[-1][1]
+
+        def when(seconds: float) -> float:
+            return next(at for at, have in blocks if have >= min(seconds, total) - 1e-9)
+
+        clock, played = max(clock, when(0.2)), 0.0
+
+        while (have := max(have for at, have in blocks if at <= clock + 1e-9)) < total - 1e-9:
+            end = clock + have - played
+
+            if max(more for at, more in blocks if at <= end + 1e-9) > have + 1e-9:
+                clock, played = end, have
+            else:
+                gaps += 1
+                clock, played = when(have + 0.4), have
+
+        clock += total - played
+
+    return gaps
+
+
 class TurnTest(unittest.TestCase):
     def test_a_line_with_no_sound_goes_first_and_then_the_one_with_the_least_ahead(self) -> None:
-        playing = [Standing(None, made_s=5.0, first_at=0.0), Standing(None, made_s=2.0, first_at=0.0)]
+        turns = Turns()
+        self.assertIsNone(turns.next(0.0))
 
-        self.assertEqual(reading.whose_turn(playing, 1.0), 1)
-        self.assertEqual(reading.whose_turn([*playing, Standing(None)], 1.0), 2)
-        self.assertIsNone(reading.whose_turn([], 1.0))
+        for key, seconds in (("first", 5.0), ("second", 2.0)):
+            turns.add(key, 0.0)
+            turns.made(key, seconds, 0.0)
+
+        self.assertEqual(turns.next(1.0), "second")
+        turns.add("new", 1.0)
+        self.assertEqual(turns.next(1.0), "new")
 
     def test_only_the_earliest_line_of_an_answer_takes_a_turn(self) -> None:
-        lines = [Standing("answer", made_s=9.0, first_at=0.0), Standing("answer"), Standing("other", 4.0, 0.0)]
+        turns = Turns()
 
-        self.assertEqual(reading.whose_turn(lines, 1.0), 2)
-        self.assertEqual(reading.whose_turn(lines[:2], 1.0), 0)
+        for key, passage, seconds in (("first", "answer", 9.0), ("next", "answer", 0.0), ("other", None, 4.0)):
+            turns.add(key, 0.0, passage)
+
+            if seconds:
+                turns.made(key, seconds, 0.0)
+
+        self.assertEqual(turns.next(1.0), "other")
+        turns.drop("other")
+        self.assertEqual(turns.next(1.0), "first")
+
+    def test_six_long_lines_of_a_talk_are_played_without_running_dry(self) -> None:
+        for speed in (2.0, 1.4):
+            with self.subTest(speed=speed):
+                self.assertEqual(dry(made(six(), speed), [str(number) for number in range(6)]), 0)
+
+    def test_a_narration_and_another_rooms_line_beside_a_talk_are_made_whole_and_leave_no_gap_in_it(self) -> None:
+        beside = [Asked("narration", 0.0, 200, talk=None), Asked("elsewhere", 5.0, 20, talk=None)]
+
+        for speed in (2.0, 1.4):
+            with self.subTest(speed=speed):
+                events = made(six() + beside, speed)
+
+                self.assertEqual(dry(events, [str(number) for number in range(6)]), 0)
+                self.assertEqual([events[one.name][-1][1] for one in beside], [200, 20])
+
+    def test_a_line_put_ahead_of_others_is_made_before_them_and_not_before_the_one_playing(self) -> None:
+        turns = Turns()
+
+        for name, ahead_of in (("playing", []), ("held", []), ("answer", ["held"])):
+            turns.add(name, 0.0, live={"talk": "talk", "line": name, "ahead_of": ahead_of})
+            turns.made(name, 1.0, 0.0)
+
+        self.assertEqual(turns.next(0.0), "playing")
+        turns.drop("playing")
+        self.assertEqual(turns.next(0.0), "answer")
+
+    def test_a_later_part_of_a_line_keeps_the_lines_place(self) -> None:
+        turns = Turns()
+
+        for key, name in (("first part", "cut in two"), ("after", "after")):
+            turns.add(key, 0.0, live={"talk": "talk", "line": name, "ahead_of": []})
+            turns.made(key, 1.0, 0.0)
+
+        turns.drop("first part")
+        turns.add("second part", 0.0, live={"talk": "talk", "line": "cut in two", "ahead_of": []})
+        turns.made("second part", 1.0, 0.0)
+
+        self.assertEqual(turns.next(0.0), "second part")
+
+    def test_a_line_that_cannot_be_made_now_keeps_its_talks_turn(self) -> None:
+        turns = Turns()
+
+        for name in ("playing", "after"):
+            turns.add(name, 0.0, live={"talk": "talk", "line": name, "ahead_of": []})
+            turns.made(name, 1.0, 0.0)
+
+        self.assertIsNone(turns.next(0.0, busy={"playing"}))
+        # A line not among those named takes no turn, so the next one can be made.
+        self.assertEqual(turns.next(0.0, among={"after"}), "after")
 
 
 class CarryTest(unittest.TestCase):

@@ -122,7 +122,7 @@ while True:
         command = None
 
     if command is not None:
-        said(narrator=command["do"], text=command.get("text"), passage=command.get("passage"),
+        said(narrator=command["do"], text=command.get("text"), passage=command.get("passage"), live=command.get("live"),
              names=(command.get("voice") or {}).get("names"))
 
         if command["do"] == "load":
@@ -1879,6 +1879,19 @@ class ReadingVoiceTest(ServerCase):
 
         for passage in ("", "p" * 65, 1):
             self.assert_refused(self.speak(passage=passage), 400, "bad-request")
+
+    def test_the_place_of_a_line_in_its_live_talk_reaches_the_reader(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        live = {"talk": "talk-1", "line": "2", "ahead_of": ["1"]}
+
+        self.assertEqual(self.speak(live=live)[0], 200)
+
+        self.assertEqual([one["live"] for one in self.asked() if one.get("narrator") == "say"], [live])
+
+        for wrong in ("talk-1", live | {"talk": ""}, live | {"line": "l" * 65}, live | {"ahead_of": "1"},
+                      live | {"ahead_of": [1]}, live | {"more": 1}, {"talk": "talk-1", "line": "2"}):
+            self.assert_refused(self.speak(live=wrong), 400, "bad-request")
 
     def test_a_recorded_line_waits_for_the_reader(self) -> None:
         (self.room / "reader-load-hold").touch()

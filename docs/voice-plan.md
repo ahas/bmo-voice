@@ -401,7 +401,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 
 | Route | What it answers |
 |---|---|
-| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
+| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?`, `live?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
 | `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `POST /v1/audio/alignments` with `audio`, a WAV or an OGG/Opus in base64, and `units`, the words said in it | `{marks: [{text, start_ms, end_ms}]}`, a mark a unit; 422 `unreadable-sound` or 503 `aligner-away` |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
@@ -478,8 +478,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
   memory over is done on the processor for that piece alone. A card let go keeps the converter's and the hearing model's card copies in host
-  memory, so they come back without being read again. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
-  first, so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
+  memory, so they come back without being read again. One piece is made at a time, the lines in hand taking turns as the reader's do
+  (「The reader」), so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
   piece count and devices go to the journal.
 - **The answer streams as it is made,** its OGG pages held 100 ms at most (libsndfile's OGG page latency). The
   whole line is read through before its first byte, so an unsayable line is a refusal and never a cut stream; a
@@ -568,6 +568,11 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
 - **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A
   sentence of the same answer is a further turn of one conversation, read after the one before it; the last four answers
   are carried.
+- **A live talk's playing line is made first.** A request's `live` is `{talk, line, ahead_of}`, each name 1 to 64
+  characters: the talk plays its lines in the order their names first came, a new one going before those named in
+  `ahead_of`, and the earliest line in hand has the talk's turn. A turn line with no sound goes first, then any line that
+  has waited 10 s for its first sound, then a turn line less than 3 s ahead of its playing, unless the other lines have
+  had nothing for 5 s. A talk's line that is not its turn gets its first sound alone.
 - **Leaving the card** keeps the weights and every line in host memory, and coming back refills the same storage, so the
   compiled frame step stands; compiled kernels are kept in `bmo-voice/compiled`.
 

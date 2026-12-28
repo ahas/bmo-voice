@@ -30,6 +30,9 @@ CUT_REACH = round(RATE / HOP)
 MOST_BUNDLE = 600
 # The most answers whose sentences are still carried on.
 ANSWERS_KEPT = 4
+# A live talk's turn line is made before the rest while less than this much sound ahead of its playing; the rest are
+# never passed over for longer than `OTHERS_S`, and no line waits longer than `FIRST_WAIT_S` for its first sound.
+AHEAD_S, OTHERS_S, FIRST_WAIT_S = 3.0, 5.0, 10.0
 # A sentence is breathed in before once this many characters have been said since the last breath.
 BREATH_AFTER, BREATH_AFTER_LATIN = 20, 40
 BREATH = "[inhale]"
@@ -261,37 +264,160 @@ class Answers:
 
 @dataclass
 class Standing:
-    """How a line in hand stands: the answer it belongs to, the seconds of sound made for it and when its first went
-    out, None while none has."""
+    """How a line in hand stands: when it came, the answer it is a sentence of, its name in the live talk it is said in,
+    the seconds of sound made for it, when its first went out, since when it has been its talk's turn and how long it
+    had been before it last lost it."""
 
-    answer: str | None
+    came: float
+    passage: str | None = None
+    talk: str | None = None
+    name: str | None = None
     made_s: float = 0.0
     first_at: float | None = None
+    turn_since: float | None = None
+    turn_s: float = 0.0
 
 
-def whose_turn(lines: list[Standing], now: float) -> int | None:
-    """Which of the lines in hand, listed as they came, the next block is read for. Only the earliest line of an answer
-    can be read, since each carries on from the one before. A line that has made no sound goes first, and then the one
-    with the least sound made ahead of what has had time to play."""
-    answers: set[str] = set()
-    best, least = None, None
+class Turns:
+    """Whose sound is made next of the lines in hand. A live talk plays its lines one after another, in the order their
+    names first came, a line put ahead of others where it says so (`ahead_of`); the earliest in hand has the talk's
+    turn. A turn line with no sound goes first, then a line that has waited `FIRST_WAIT_S` for its first, then a turn
+    line less than `AHEAD_S` ahead of its playing, unless the rest have had nothing for `OTHERS_S`. Among the rest, one
+    with no sound goes first and then the one with the least sound ahead; a talk's line that is not its turn gets its
+    first sound alone. Only the earliest line of an answer takes a turn, since each carries on from the one before."""
 
-    for at, line in enumerate(lines):
-        if line.answer is not None:
-            if line.answer in answers:
-                continue
+    def __init__(self) -> None:
+        # The lines in hand by the caller's keys, in the order they came.
+        self.lines: dict = {}
+        # Each talk's line names in the order they are played, while any line of it is in hand.
+        self.orders: dict[str, list[str]] = {}
+        # When a line that is not an urgent turn line was last chosen or none was waiting.
+        self.others_at: float | None = None
 
-            answers.add(line.answer)
+    def add(self, key, now: float, passage: str | None = None, live: dict | None = None) -> None:
+        line = Standing(now, passage)
+
+        if live is not None:
+            line.talk, line.name = live["talk"], live["line"]
+            order = self.orders.setdefault(line.talk, [])
+
+            if line.name not in order:
+                passed = [name for name in order if name in live["ahead_of"]]
+                order[:] = [name for name in order if name not in passed] + [line.name, *passed]
+
+        self.lines[key] = line
+
+    def made(self, key, seconds: float, now: float) -> None:
+        line = self.lines.get(key)
+
+        if line is None:
+            return
 
         if line.first_at is None:
-            return at
+            line.first_at = now
 
-        ahead = line.made_s - (now - line.first_at)
+        line.made_s += seconds
 
-        if least is None or ahead < least:
-            best, least = at, ahead
+    def drop(self, key) -> None:
+        line = self.lines.pop(key, None)
 
-    return best
+        if line is not None and line.talk is not None and all(one.talk != line.talk for one in self.lines.values()):
+            del self.orders[line.talk]
+
+    def ahead(self, key, now: float) -> float | None:
+        """The seconds of sound a line has that are not played yet, None where it has sent none. A talk's line plays only
+        from its turn on."""
+        line = self.lines.get(key)
+
+        if line is None or line.first_at is None:
+            return None
+
+        if line.talk is not None and line.turn_since is None:
+            return line.made_s - line.turn_s
+
+        playing = line.first_at if line.turn_since is None else max(line.turn_since, line.first_at)
+
+        return line.made_s - (now - playing)
+
+    def next(self, now: float, among=None, busy=()):
+        """The key of the line the next sound is made for, None where none may be. The turns are taken among the lines
+        `among` names, all where none is named; a line in `busy` keeps its turn but cannot be made now."""
+        answers: set[str] = set()
+        eligible = {}
+
+        for key, line in self.lines.items():
+            if (among is not None and key not in among) or line.passage in answers:
+                continue
+
+            if line.passage is not None:
+                answers.add(line.passage)
+
+            eligible[key] = line
+
+        turns = self._turns(eligible, now)
+        free = [key for key in eligible if key not in busy]
+        silent = [key for key in free if self.lines[key].first_at is None]
+        opening = [key for key in silent if key in turns]
+
+        if opening:
+            return opening[0]
+
+        late = [key for key in silent if now - self.lines[key].came >= FIRST_WAIT_S]
+
+        if late:
+            self.others_at = now
+
+            return late[0]
+
+        def turn_ahead(key) -> float:
+            line = self.lines[key]
+
+            return line.made_s - (now - line.turn_since)
+
+        def ahead(key) -> float:
+            line = self.lines[key]
+
+            return turn_ahead(key) if key in turns else line.made_s - (now - line.first_at)
+
+        urgent = [key for key in free if key in turns and turn_ahead(key) < AHEAD_S]
+        rest = [key for key in free
+                if key not in urgent and (key in turns or key in silent or self.lines[key].talk is None)]
+
+        if not rest or self.others_at is None:
+            self.others_at = now
+
+        if urgent and (not rest or now - self.others_at < OTHERS_S):
+            return min(urgent, key=turn_ahead)
+
+        if not rest:
+            return None
+
+        self.others_at = now
+
+        return next((key for key in rest if key in silent), None) or min(rest, key=ahead)
+
+    def _turns(self, eligible: dict, now: float) -> set:
+        """The keys of the lines whose talk's turn it is, each one's time as such kept."""
+        front: dict = {}
+
+        for key, line in eligible.items():
+            if line.talk is None:
+                continue
+
+            place = self.orders[line.talk].index(line.name)
+
+            if line.talk not in front or place < front[line.talk][0]:
+                front[line.talk] = (place, key)
+
+        turns = {key for _, key in front.values()}
+
+        for key, line in self.lines.items():
+            if key in turns and line.turn_since is None:
+                line.turn_since = now - line.turn_s
+            elif key not in turns and line.turn_since is not None:
+                line.turn_s, line.turn_since = now - line.turn_since, None
+
+        return turns
 
 
 class Opening:

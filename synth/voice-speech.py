@@ -6,7 +6,7 @@ hears a spoken utterance with Qwen3-ASR
 
 Every request carries the server's bearer token:
 
-- `POST /v1/audio/speech` `{model, voice, input, response_format?, passage?, language?}`: the line as one unbroken
+- `POST /v1/audio/speech` `{model, voice, input, response_format?, passage?, language?, live?}`: the line as one unbroken
   OGG/Opus stream at 48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way
   as soon as it is made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON.
   A `language` is the two or three letters of the line's language where it is not the voice's own, `und` where nothing
@@ -32,8 +32,10 @@ processor copy, and the hearing model's processor copy beside its card copy in h
 card sessions stand on it: a piece is read and converted on the card where they stand ready and on the processor
 otherwise, a conversion alone waiting for a held card's weights to get there, and a step the card runs out of memory over is done on the processor for that
 piece alone. A card let go keeps the converter's and the hearing model's card copies in host memory. An utterance is heard on
-the card where the hearing model's copy stands there and on the processor otherwise. One piece is made at a time: the lines in
-hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
+the card where the hearing model's copy stands there and on the processor otherwise. One piece is made at a time, the lines in
+hand taking turns (`reading.Turns`): a new line's first piece first, so a line's first sound waits on its own first piece.
+A line of a live talk says so in `live`, `{talk, line, ahead_of}`: the talk's name, the line's, and the names of the lines
+it is played before, so the line the talk is playing is made first.
 
 A voice with a `[reading]` table is spoken by the reader alone (`voice-reader.py`, run through `narrator.py`), which the
 server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. Its
@@ -93,7 +95,7 @@ from intonation import widened
 from effect import Speaker
 from level import Leveller, levelled
 from narrator import Narrator
-from reading import LAUGH, whole_sentences
+from reading import LAUGH, Turns, whole_sentences
 
 MODEL = "supertonic-rvc"
 # The engine of a voice the reader alone speaks.
@@ -148,8 +150,11 @@ TRIM_BELOW_PEAK_DB = 40
 MOST_BODY = 1024 * 1024
 # An alignment's body carries its sound in base64 beside its words.
 MOST_ALIGNMENT = (MOST_SOUND + 2) // 3 * 4 + MOST_BODY
-FIELDS = {"model", "voice", "input", "response_format", "passage", "language"}
+FIELDS = {"model", "voice", "input", "response_format", "passage", "language", "live"}
 MOST_PASSAGE = 64
+# What a line of a live talk says of its place in it, and the most characters of each name there.
+LIVE_FIELDS = {"talk", "line", "ahead_of"}
+MOST_LIVE_NAME = 64
 CARD_FIELDS = {"use"}
 # The reading speeds Supertonic takes, and its own where a voice names none.
 SLOWEST_SPEED, FASTEST_SPEED, USUAL_SPEED = 0.7, 2.0, 1.05
@@ -246,6 +251,7 @@ class Asked:
     format: str
     passage: str | None
     language: str | None
+    live: dict | None
 
 
 class Refused(Exception):
@@ -817,8 +823,9 @@ class Job:
     """One line on its way: the pieces still to be made, the one made and waiting for its answer, and what
     the first piece took."""
 
-    def __init__(self, voice: Voice, pieces: list[str], lang: str) -> None:
+    def __init__(self, voice: Voice, pieces: list[str], lang: str, live: dict | None) -> None:
         self.voice = voice
+        self.live = live
         # The language Supertonic reads the pieces in.
         self.lang = lang
         self.pieces = pieces
@@ -888,15 +895,15 @@ class Job:
 
 
 class Producer(threading.Thread):
-    """The server's one maker of pieces: the lines in hand are served a piece at a time, a line that has
-    made nothing yet first and the rest in turn, so no line's first sound waits behind another's length.
-    Where the card is held, each piece asks the turn whether it carries on before it is made."""
+    """The server's one maker of pieces: the lines in hand are served a piece at a time in the order
+    `reading.Turns` gives, so no line's first sound waits behind another's length and a live talk's playing
+    line stays ahead of its playing. Where the card is held, each piece asks the turn whether it carries on before it is made."""
 
     def __init__(self, service: "Service") -> None:
         super().__init__(daemon=True, name="speech-producer")
         self.service = service
         self.cond = threading.Condition(threading.Lock())
-        self.queue: list[Job] = []
+        self.turns = Turns()
 
     def submit(self, job: Job) -> None:
         job.woken = self.wake
@@ -905,7 +912,7 @@ class Producer(threading.Thread):
             self.service.card.want()
 
         with self.cond:
-            self.queue.append(job)
+            self.turns.add(job, job.at, live=job.live)
             self.cond.notify()
 
     def wake(self) -> None:
@@ -914,8 +921,7 @@ class Producer(threading.Thread):
 
     def drop(self, job: Job) -> None:
         with self.cond:
-            if job in self.queue:
-                self.queue.remove(job)
+            self.turns.drop(job)
 
     def run(self) -> None:
         while True:
@@ -944,19 +950,11 @@ class Producer(threading.Thread):
                 job.finish(Refused(500, "speaking-failed", "the speech server faulted"))
 
     def _pick(self) -> Job | None:
-        for job in self.queue:
-            if not job.started and not job.done and not job.canceled:
-                return job
+        for job in [job for job in self.turns.lines if job.done or job.canceled]:
+            self.turns.drop(job)
 
-        for at, job in enumerate(self.queue):
-            if not job.done and not job.canceled and not job.held:
-                self.queue.append(self.queue.pop(at))
-
-                return job
-
-        self.queue = [job for job in self.queue if not job.done and not job.canceled]
-
-        return None
+        # A job whose piece has not been taken waits, without giving up its turn.
+        return self.turns.next(time.monotonic(), busy={job for job in self.turns.lines if job.held})
 
     def _make(self, job: Job) -> None:
         piece = job.pieces[job.made]
@@ -991,6 +989,10 @@ class Producer(threading.Thread):
             }
 
         job.deliver(audio, read_device, device, timing)
+
+        with self.cond:
+            pause = PIECE_PAUSE if job.made > 1 else 0.0
+            self.turns.made(job, len(audio) / RATE + pause, time.monotonic())
 
         if job.made >= len(job.pieces):
             job.finish()
@@ -1518,8 +1520,22 @@ class Service:
         if language is not None and (not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language)):
             raise Refused(400, "bad-request", "a language is two or three lower-case letters")
 
+        live = request.get("live")
+
+        if live is not None and not is_live(live):
+            raise Refused(400, "bad-request", f"live is a talk, a line and the lines it is ahead_of, each named in 1 to "
+                                              f"{MOST_LIVE_NAME} characters")
+
         return Asked(voice_named(self.voices, request["voice"]), request["input"],
-                     request.get("response_format") or "opus", passage, language)
+                     request.get("response_format") or "opus", passage, language, live)
+
+
+def is_live(said) -> bool:
+    def named(name) -> bool:
+        return isinstance(name, str) and 1 <= len(name) <= MOST_LIVE_NAME
+
+    return (isinstance(said, dict) and set(said) == LIVE_FIELDS and named(said["talk"]) and named(said["line"])
+            and isinstance(said["ahead_of"], list) and all(map(named, said["ahead_of"])))
 
 
 def narrated(voice: Voice, language: str | None = None) -> dict:
@@ -1753,7 +1769,7 @@ def handler(service: Service):
             except Refused as refused:
                 return self.refuse(refused)
 
-            self.speak(voice, line.text, line.format, lang)
+            self.speak(line, lang)
 
         def card_policy(self, request) -> None:
             if not isinstance(request, dict) or set(request) - CARD_FIELDS or not isinstance(request.get("use"), bool):
@@ -1783,7 +1799,7 @@ def handler(service: Service):
 
                     return True
 
-                line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage)
+                line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage, asked.live)
 
                 if line is None:
                     return False
@@ -1874,11 +1890,11 @@ def handler(service: Service):
 
             return True
 
-        def speak(self, voice: Voice, text: str, format: str, lang: str) -> None:
+        def speak(self, asked: Asked, lang: str) -> None:
             """The line answered as one stream: the first piece waits for the whole line to be read through,
             every piece after it goes out as it is made, and a failure or a caller that goes away after the
             first byte leaves the stream unterminated."""
-            job = Job(voice, pieces_of(text), lang)
+            job = Job(asked.voice, pieces_of(asked.text), lang, asked.live)
             began = time.monotonic()
             journal(f"line asked · pieces {len(job.pieces)}")
             service.producer.submit(job)
@@ -1904,7 +1920,7 @@ def handler(service: Service):
             timing = dict(job.timing)
             timing["firstMs"] = round((time.monotonic() - began) * 1000)
             self.send_response(200)
-            writer_class, kind = FORMATS[format]
+            writer_class, kind = FORMATS[asked.format]
             self.send_header("Content-Type", kind)
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Speech-Timing", json.dumps(timing))
