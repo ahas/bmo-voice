@@ -1,7 +1,8 @@
-//! The two routes of whole lines a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard
+//! The routes of whole lines a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard
 //! by the speech server on the voice node of a card the card master grants,
 //! and a line said in a voice by name, its written words made spoken words first, as bare samples from its first sound
-//! on. A hearing or a line that names a registered speech service is asked of that service, with no card.
+//! on. A hearing or a line that names a registered speech service is asked of that service, with no card. When each
+//! word of a kept sound was said is asked of a speech server on a node, with no card either.
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -10,8 +11,11 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::response::Response;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::speech_api::{self, TIMING};
 use super::speech_services::{self, Reached};
@@ -19,7 +23,7 @@ use super::syntheses::{
   line_language, served_voice, sounded_by, unspeakable, within_bounds, within_passage,
 };
 use super::voiceprints::seal_of;
-use super::{Refused, Served, body_of, query_of};
+use super::{MOST_SOUND, Refused, Served, body_of, query_of};
 use crate::callers;
 use crate::context::{Clocks, Context};
 use crate::policy::POLICY;
@@ -33,7 +37,7 @@ use crate::speech::speaker::{Enrolled, Rules, Who, long_enough};
 use crate::speech::spoken::Unspeakable;
 use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::{hearing_corrections, voices};
-use crate::wire::{Hearing, NewSpeechStream, Speaker, SpeechKind};
+use crate::wire::{Alignment, Hearing, NewAlignment, NewSpeechStream, Speaker, SpeechKind};
 
 /// The most characters a talk's name may run to.
 pub(super) const MOST_TALK: usize = 64;
@@ -298,6 +302,58 @@ pub(super) async fn print_of(context: &Context, spoken: &[i16]) -> Result<Option
   let samples = spoken.iter().map(|&sample| f32::from(sample) / 32_768.0).collect();
 
   context.speakers.embed(context.settings.speaker_model_file(), samples).await.map(Some)
+}
+
+/// `POST /alignments`: when each word of a text is said in a sound, as the speech server on a voice node finds it.
+/// Neither is kept. A sound that can give no times is 422 `unreadable-sound`; whatever else keeps the speech server
+/// from answering is 503 `aligner-away`, so a caller may ask again.
+pub(super) async fn alignments(
+  State(served): State<Served>,
+  read: Result<Json<NewAlignment>, JsonRejection>,
+) -> Result<Json<Alignment>, Refused> {
+  let asked = body_of(read)?;
+  let sound = BASE64
+    .decode(&asked.audio)
+    .map_err(|why| Refused::bad_request(format!("the sound is not base64: {why}")))?;
+
+  if sound.is_empty() {
+    return Err(Refused::bad_request("an alignment takes a sound; this one is empty"));
+  }
+
+  if sound.len() > MOST_SOUND {
+    return Err(unreadable(format!("a sound to align is at most {MOST_SOUND} bytes")));
+  }
+
+  let units: Vec<&str> = asked.text.unicode_words().collect();
+
+  if units.is_empty() {
+    return Ok(Json(Alignment { marks: Vec::new() }));
+  }
+
+  let context = &served.context;
+  let Some(server) = &context.settings.speech_server else {
+    return Err(Refused::failed("no speech server is named to align with"));
+  };
+  let (node, shell) = speech_api::first_node(context).await?;
+  let answered =
+    api::align(&context.clocks, &server.address, &shell, &sound, &units)
+      .await
+      .map_err(|why| match why.status {
+        Some(StatusCode::UNPROCESSABLE_ENTITY) => unreadable(format!("on {node}: {}", why.why)),
+        _ => away(format!("on {node}: {}", why.why)),
+      })?;
+
+  serde_json::from_slice(&answered)
+    .map(Json)
+    .map_err(|why| away(format!("on {node}: the speech server answered no alignment: {why}")))
+}
+
+fn unreadable(why: String) -> Refused {
+  Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unreadable-sound", why)
+}
+
+fn away(why: String) -> Refused {
+  Refused::new(StatusCode::SERVICE_UNAVAILABLE, "aligner-away", why)
 }
 
 /// `POST /speech-streams`: a written line said as 24 kHz mono 16-bit samples by a voice's speech API, or by the

@@ -19,6 +19,9 @@ Every request carries the server's bearer token:
   answered empty where the model hears no words in it. The body may also be JSON, `{audio, lines}`: the WAV in base64
   and up to 3 lines of up to 200 characters said just before, which a sound of up to 3 s is heard after and nothing
   keeps;
+- `POST /v1/audio/alignments` `{audio, units}`: a WAV or OGG/Opus in base64 and the words said in it, in order, answered
+  as `{marks: [{text, start_ms, end_ms}]}`, the aligner's (`voice-aligner.py`) on the processor; a sound that cannot be
+  read is a 422 `unreadable-sound` and an aligner that cannot be asked a 503 `aligner-away`;
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
@@ -52,6 +55,9 @@ beside which `reference.wav` stands (and `lora.pt` where the voice has an adapte
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
            [--reader <fish-speech> --weights <dir> --compiled <dir>]
+
+The aligner is told by `ALIGNER_WORD_CONFIDENCE` and `ALIGNER_LINE_CONFIDENCE`, the least the model's score of a word's
+time and of a whole line may be for it to be taken.
 """
 
 import argparse
@@ -81,6 +87,7 @@ import numpy as np
 import soundfile as sf
 import soxr
 
+from aligner import Aligner, Away
 from card_turn import CardTurn
 from intonation import widened
 from effect import Speaker
@@ -139,6 +146,8 @@ FIRST_PIECE = 60
 TRIM_BELOW_PEAK_DB = 40
 # A body is read whole into memory, so it is bounded before it is read.
 MOST_BODY = 1024 * 1024
+# An alignment's body carries its sound in base64 beside its words.
+MOST_ALIGNMENT = (MOST_SOUND + 2) // 3 * 4 + MOST_BODY
 FIELDS = {"model", "voice", "input", "response_format", "passage", "language"}
 MOST_PASSAGE = 64
 CARD_FIELDS = {"use"}
@@ -453,16 +462,16 @@ def trimmed(audio):
 PAUSE = np.zeros(int(PIECE_PAUSE * RATE), dtype=np.float32)
 
 
-def heard_sound(raw: bytes):
-    """A WAV body as the samples the hearing model hears: mono, at `HEAR_RATE`."""
+def mono_sound(raw: bytes, formats: tuple[str, ...], refused: Refused):
+    """A sound file of one of these formats as the samples the models hear: mono, at `HEAR_RATE`."""
     try:
         with sf.SoundFile(io.BytesIO(raw)) as file:
-            if file.format not in ("WAV", "WAVEX"):
-                raise Refused(400, "bad-request", "a sound to hear is a WAV")
+            if file.format not in formats:
+                raise refused
 
             sound, rate = file.read(dtype="float32", always_2d=True), file.samplerate
     except sf.SoundFileError:
-        raise Refused(400, "bad-request", "a sound to hear is a WAV") from None
+        raise refused from None
 
     sound = sound.mean(axis=1)
 
@@ -491,6 +500,26 @@ def heard_body(raw: bytes) -> tuple[bytes, list[str]]:
     lines = [" ".join(line.split()).replace("<|", "<") for line in lines]
 
     return sound, [line for line in lines if line]
+
+
+def aligned_body(raw: bytes) -> tuple[bytes, list[str]]:
+    """An alignment's JSON body as its sound and its words."""
+    refused = Refused(400, "bad-request", "an alignment is {audio, units}: a sound in base64 and the words said in it")
+
+    try:
+        body = json.loads(raw)
+
+        if not isinstance(body, dict) or set(body) != {"audio", "units"}:
+            raise refused
+
+        sound, units = base64.b64decode(body["audio"], validate=True), body["units"]
+    except (ValueError, TypeError):
+        raise refused from None
+
+    if not isinstance(units, list) or not units or not all(isinstance(unit, str) and unit for unit in units):
+        raise refused
+
+    return sound, units
 
 
 def names_heard(text: str, names: list[str]) -> list[str]:
@@ -995,6 +1024,9 @@ class Service:
             on_ready=self.card_ready, on_yield=self.card_yield, log=journal,
         )
         self.hearer = Hearer(self.card)
+        self.aligner = Aligner([sys.executable, str(Path(__file__).with_name("voice-aligner.py"))],
+                               float(os.environ["ALIGNER_WORD_CONFIDENCE"]),
+                               float(os.environ["ALIGNER_LINE_CONFIDENCE"]), journal)
         self.producer = Producer(self)
         # The reader's process, None where the server is given no reader.
         self.narrator = None
@@ -1419,7 +1451,7 @@ class Service:
 
         raw, lines = heard_body(raw) if kind == "application/json" else (raw, [])
 
-        sound = heard_sound(raw)
+        sound = mono_sound(raw, ("WAV", "WAVEX"), Refused(400, "bad-request", "a sound to hear is a WAV"))
         text, name, device, began = "", None, "none", time.monotonic()
 
         if not silent(sound):
@@ -1442,6 +1474,25 @@ class Service:
 
         return {"text": text, "seconds": round(len(sound) / HEAR_RATE, 3), **({"language": name} if name else {}),
                 "timings": {"hearMs": hear_ms, "device": device}}
+
+    def align(self, raw: bytes) -> dict:
+        audio, units = aligned_body(raw)
+        unreadable = Refused(422, "unreadable-sound", "a sound to align is a WAV or an OGG with samples in it")
+        sound = mono_sound(audio, ("WAV", "WAVEX", "OGG"), unreadable)
+
+        if not len(sound):
+            raise unreadable
+
+        began = time.monotonic()
+
+        try:
+            marks = self.aligner.marks(sound, units)
+        except Away as away:
+            raise Refused(503, "aligner-away", str(away)) from None
+
+        journal(f"aligned {len(sound) / HEAR_RATE:.2f}s of sound in {round((time.monotonic() - began) * 1000)} ms")
+
+        return {"marks": marks}
 
     def asked(self, request) -> Asked:
         if not isinstance(request, dict) or set(request) - FIELDS:
@@ -1635,7 +1686,8 @@ def handler(service: Service):
         def do_POST(self) -> None:
             url = urllib.parse.urlsplit(self.path)
             hearing = url.path == "/v1/audio/transcriptions"
-            most = MOST_SOUND if hearing else MOST_BODY
+            aligning = url.path == "/v1/audio/alignments"
+            most = MOST_SOUND if hearing else MOST_ALIGNMENT if aligning else MOST_BODY
             size = int(self.headers.get("Content-Length") or 0)
 
             if size <= 0 or size > most:
@@ -1656,6 +1708,12 @@ def handler(service: Service):
                 except Refused as refused:
                     return self.refuse(refused)
 
+            if aligning:
+                try:
+                    return self.answer_json(200, service.align(raw))
+                except Refused as refused:
+                    return self.refuse(refused)
+
             try:
                 request = json.loads(raw)
             except ValueError:
@@ -1665,7 +1723,8 @@ def handler(service: Service):
                 return self.card_policy(request)
 
             if self.path != "/v1/audio/speech":
-                return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech, /v1/audio/transcriptions or /v1/card"))
+                return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech, /v1/audio/transcriptions, "
+                                                          "/v1/audio/alignments or /v1/card"))
 
             try:
                 line = service.asked(request)

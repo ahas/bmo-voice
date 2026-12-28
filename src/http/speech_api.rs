@@ -287,7 +287,7 @@ pub(super) fn refused_by(status: Option<StatusCode>, why: String) -> Refused {
 }
 
 // The first voice node, in the node list's order, whose own shell answers, with that shell.
-async fn first_node(context: &Context) -> Result<(String, NodeShell), Refused> {
+pub(super) async fn first_node(context: &Context) -> Result<(String, NodeShell), Refused> {
   let mut last = None;
 
   for name in voices::node_names(&context.db).await? {

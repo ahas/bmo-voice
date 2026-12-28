@@ -41,3 +41,8 @@ fn the_speech_server_speaks_on_a_free_card_or_the_processor() {
 fn the_speech_server_hears_utterances() {
   holds("hearing");
 }
+
+#[test]
+fn the_speech_server_times_the_words_of_a_sound() {
+  holds("aligning");
+}

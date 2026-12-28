@@ -32,6 +32,15 @@ version = "0.2.0"
 model = "Qwen/Qwen3-ASR-1.7B-hf"
 revision = "bcd2b5b7f32b480ab5790554cfa8347f246a14f3"
 
+# Qwen3-ForcedAligner (Apache-2.0), what says when each word of a text is said in a sound, on the processor. A word's
+# time is taken where the model's score of it reaches `word_confidence`, and none of a line's where their mean is under
+# `line_confidence`.
+[aligner]
+model = "Qwen/Qwen3-ForcedAligner-0.6B-hf"
+revision = "c07281df297b9905d24a508279258cccf987a064"
+word_confidence = 0.4
+line_confidence = 0.35
+
 # What reads for a voice with a `[reading]` table, built only while the data root holds one. Fish Audio's fish-speech,
 # checked out at this commit and used as it stands: its environment is built by uv from the checkout's own lockfile
 # with the CUDA 12.9 extra, the microphone package left out since nothing records, and torchao (BSD-3-Clause), which

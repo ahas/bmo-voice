@@ -403,10 +403,16 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 |---|---|
 | `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
 | `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
+| `POST /v1/audio/alignments` with `audio`, a WAV or an OGG/Opus in base64, and `units`, the words said in it | `{marks: [{text, start_ms, end_ms}]}`, a mark a unit; 422 `unreadable-sound` or 503 `aligner-away` |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
 | `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
+- **Words are timed by Qwen3-ForcedAligner on the processor** (`synth/aligner.py`, its model in the child
+  `synth/voice-aligner.py` at the lowest priority), loaded at the first alignment and ended when left alone, so no
+  hearing or line waits on it. Where the model is unsure of a word, the time is shared over the sounding stretches
+  between the sure ones by count of characters, so a pause holds no word; where it is unsure of the line, or the
+  sound is over 5 minutes, every word is shared so. The two thresholds stand in `synth/speech.toml`.
 - **Without a `language` the model names the one it hears** at the start of its answer, one for every answer weighed
   of that sound, so words are written in the language spoken. A sound of up to 1.5 s takes the one named after the
   lines and names, and its own where none are given or they are named no language; a longer sound tells its own. A

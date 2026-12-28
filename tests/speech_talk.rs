@@ -1,11 +1,14 @@
 //! A talk's lines through a registered service and the test route (`docs/boundary-api.md`, 「Using a service」 and
 //! 「Trying a service」): who may call which, what a line is handed to the service as, and what a try answers, over the
-//! stand-in services of `speech_providers` and the stand-in account service of `speech_services`.
+//! stand-in services of `speech_providers` and the stand-in account service of `speech_services`; and the words of a
+//! sound timed on a node, over the stand-in speech server and hub of `speech_api`.
 
 use std::time::Duration;
 
+use axum::Json;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::Clocks;
@@ -15,6 +18,7 @@ use tower::ServiceExt;
 
 use super::briefings::TOKEN;
 use super::scratch::Scratch;
+use super::speech_api::served_on_nodes;
 use super::speech_providers::{Says, stand};
 use super::speech_services::{Engine, engine, engine_of};
 use super::voiceprints::sound;
@@ -62,6 +66,68 @@ async fn said(engine: &Engine, person: Option<&str>, body: Value) -> (StatusCode
     (StatusCode::OK, Err(broken)) => (status, Err(Value::String(broken.to_string()))),
     (_, read) => (status, Err(serde_json::from_slice(&read.expect("a body")).expect("a refusal"))),
   }
+}
+
+// The speech server stood in for: each unit marked at its place in the list.
+async fn marking(Json(asked): Json<Value>) -> Response {
+  let units = asked["units"].as_array().expect("units");
+  let marks: Vec<Value> = units
+    .iter()
+    .enumerate()
+    .map(|(at, unit)| json!({ "text": unit, "start_ms": at, "end_ms": at + 1 }))
+    .collect();
+
+  Json(json!({ "marks": marks })).into_response()
+}
+
+#[tokio::test]
+async fn the_words_of_a_sound_are_timed_in_the_order_written_with_and_without_spaces() {
+  let scratch = Scratch::new().await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let address = listener.local_addr().expect("its address");
+  let server = axum::Router::new().route("/v1/audio/alignments", axum::routing::post(marking));
+  tokio::spawn(async move { axum::serve(listener, server).await });
+  let (served, _) = served_on_nodes(&scratch, address, None, &["node-a"]).await;
+  let routes = bmo_voice::http::router(served);
+  let asked = async |bearer: &str, text: &str| {
+    let body = json!({ "audio": STANDARD.encode(sound(1.0, 16_000).0), "text": text });
+    let request = Request::post("/alignments")
+      .header("authorization", format!("Bearer {bearer}"))
+      .header("content-type", "application/json")
+      .body(Body::from(body.to_string()))
+      .expect("a request");
+    let answer = routes.clone().oneshot(request).await.expect("an answer");
+    let status = answer.status();
+    let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.expect("a body");
+
+    (status, serde_json::from_slice::<Value>(&body).expect("it reads"))
+  };
+  let lines: Value = serde_json::from_str(include_str!("other_languages.json")).expect("the lines");
+  let unspaced = lines["lines"][0]["spoken"].as_str().expect("a line");
+
+  assert_eq!(asked("", "One, two.").await.0, StatusCode::UNAUTHORIZED);
+
+  for text in ["One, two - three!", unspaced] {
+    let (status, answer) = asked(TOKEN, text).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let words: Vec<&str> = answer["marks"]
+      .as_array()
+      .expect("marks")
+      .iter()
+      .map(|mark| mark["text"].as_str().expect("a word"))
+      .collect();
+    let mut rest = text;
+
+    for word in &words {
+      let at = rest.find(word).unwrap_or_else(|| panic!("{word} is not next in {rest}"));
+      rest = &rest[at + word.len()..];
+    }
+
+    assert!(words.len() > 2, "{words:?}");
+  }
+
+  assert_eq!(asked(TOKEN, "...").await, (StatusCode::OK, json!({ "marks": [] })));
 }
 
 #[tokio::test]

@@ -78,6 +78,13 @@ relation = "editor"
 object = "voice/route:hearings"
 why = "The receiver has a spoken turn of a talk heard."
 
+# The receiver has the words of a kept spoken message timed.
+[[relation]]
+subject = "service:receiver"
+relation = "editor"
+object = "voice/route:alignments"
+why = "The receiver has the words of a spoken message timed, for its text to follow its sound."
+
 # The receiver has a person's voice print learned from a talk, read and deleted.
 [[relation]]
 subject = "service:receiver"

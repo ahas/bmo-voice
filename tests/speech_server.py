@@ -11,6 +11,9 @@ goes away stops its line; and the card may be banned and allowed again over `GET
 
 The level a piece is brought to (`synth/level.py`) is driven on its own over made signals.
 
+A sound and its words are aligned by the aligner's own process, its model stood in for, and its times are shared
+over the sounding parts where the model is unsure.
+
 The turn itself (`synth/card_turn.py`) is also driven on its own against the stood-in queue: it takes the lock
 only once a turn is given, rests with its ask kept open, gives way when told, comes back for the seat, takes the
 lock as it comes where no queue answers, and never leaves the queue where one faults.
@@ -292,6 +295,10 @@ inference_mode = contextlib.nullcontext
 full_like, stack = numpy.full_like, numpy.stack
 
 
+def set_num_threads(count):
+    pass
+
+
 class cuda:
     @staticmethod
     def empty_cache():
@@ -320,6 +327,7 @@ def resolve_language(code):
 TRANSFORMERS = """
 import json
 import os
+import time
 
 import numpy as np
 
@@ -365,12 +373,77 @@ def spoken(ids):
     return bytes(one for one in ids if one < 256).decode()
 
 
+# The mark a word's start and end stand at in the aligner's input.
+MARK = 7
+
+
+class Chances:
+    def __init__(self, scores):
+        self.values = np.array(scores)
+
+    def __getitem__(self, at):
+        return self
+
+    def float(self):
+        return self
+
+    def softmax(self, dim):
+        return self
+
+    def max(self, dim):
+        return self
+
+
+class AlignerProcessor:
+    def apply_chat_template(self, conversations, tokenize, return_dict):
+        units = [one["text"] for one in conversations[0][0]["content"][1:]]
+
+        return Features(input_ids=np.array([[MARK] * (2 * len(units))]), units=units)
+
+    def decode_forced_alignment(self, logits, input_ids, word_lists, timestamp_token_id):
+        return [[{"text": word, "start_time": start, "end_time": end}
+                 for word, (start, end) in zip(word_lists[0], logits.times)]]
+
+
+class AutoModelForTokenClassification:
+    device, config = "cpu", type("Config", (), {"timestamp_token_id": MARK})
+
+    def __init__(self, dtype):
+        self.dtype = dtype
+
+    @classmethod
+    def from_pretrained(cls, folder, dtype):
+        if os.path.exists("aligner-gone"):
+            raise OSError("no such model")
+
+        said(aligner_loaded=folder)
+
+        return cls(dtype)
+
+    def __call__(self, input_ids, units):
+        said(aligning=units)
+
+        while os.path.exists("aligner-hold"):
+            time.sleep(0.01)
+
+        says = [[0, 0, 0, 0]] * len(units)
+
+        if os.path.exists("aligner-says"):
+            with open("aligner-says") as told:
+                says = json.load(told)
+
+        logits = Chances([score for row in says for score in row[2:]])
+        logits.times = [row[:2] for row in says]
+
+        return type("Answer", (), {"logits": logits})
+
+
 class AutoProcessor:
     tokenizer = Tokenizer()
 
     @classmethod
     def from_pretrained(cls, folder):
-        return cls()
+        return AlignerProcessor() if "aligner" in folder else cls()
 
     def apply_chat_template(self, conversations, add_generation_prompt, tokenize):
         return ["".join(f"<turn {m['content'][0]['text']}>" for m in one if m["role"] == "system") or "<turn>"
@@ -1304,7 +1377,10 @@ class ServerCase(unittest.TestCase):
                    STOOD_IN_LOG=str(self.log), STOOD_IN_LOCK=str(self.lock),
                    STOOD_IN_RELEASE=str(self.release), STOOD_IN_HOLD1=str(self.room / "hold1"),
                    CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice", HEARING_CACHE_DIR=str(self.room / "hearing"),
-                   HEARING_MODEL="stood-in/hearing", HEARING_MODEL_REVISION="a-revision")
+                   HEARING_MODEL="stood-in/hearing", HEARING_MODEL_REVISION="a-revision",
+                   ALIGNER_CACHE_DIR=str(self.room / "aligner"), ALIGNER_MODEL="stood-in/aligner",
+                   ALIGNER_MODEL_REVISION="a-revision", ALIGNER_WORD_CONFIDENCE="0.4",
+                   ALIGNER_LINE_CONFIDENCE="0.35")
         env.update(more)
         given = ["--reader", str(self.room / "fish"), "--weights", str(self.room), "--compiled", str(self.room)]
         server = subprocess.Popen(
@@ -2443,6 +2519,122 @@ class HearingTest(ServerCase):
         self.assertTrue(until(lambda: self.queue.count("PATCH", "/tickets", resting=True) > rested))
 
 
+def sounded(*parts: tuple[float, float], format: str = "WAV", subtype: str = "PCM_16", rate: int = 16_000) -> bytes:
+    """A mono tone of parts of these seconds and levels, one after another."""
+    file = io.BytesIO()
+    samples = np.concatenate([level * np.sin(2 * np.pi * 220 * np.arange(int(rate * seconds)) / rate, dtype=np.float32)
+                              for seconds, level in parts])
+    sf.write(file, samples, rate, format=format, subtype=subtype)
+
+    return file.getvalue()
+
+
+# Two stretches of sound with a second of silence between them.
+PAUSED = ((1.0, 0.2), (1.0, 0.0), (1.0, 0.2))
+
+
+class AlignmentTest(ServerCase):
+    def align(self, sound: bytes, units: list, token: str = TOKEN) -> tuple[int, dict]:
+        body = {"audio": base64.b64encode(sound).decode(), "units": units}
+        status, _, answered = self.call("/v1/audio/alignments", body, token)
+
+        return status, json.loads(answered)
+
+    def marks(self, sound: bytes, units: list[str], says: list[list[float]] | None = None) -> list[tuple[int, int]]:
+        if says is not None:
+            (self.applio / "aligner-says").write_text(json.dumps(says))
+
+        status, answered = self.align(sound, units)
+        self.assertEqual(status, 200, answered)
+        self.assertEqual([mark["text"] for mark in answered["marks"]], units)
+
+        return [(mark["start_ms"], mark["end_ms"]) for mark in answered["marks"]]
+
+    def test_unsure_times_are_shared_over_the_sounding_parts_alone(self) -> None:
+        self.start()
+        # The model places both words in the pause, unsure of them.
+        unsure = [[1.4, 1.5, 0.1, 0.1], [1.6, 1.7, 0.1, 0.1]]
+
+        (first_start, first_end), (second_start, second_end) = self.marks(sounded(*PAUSED), ["one", "two"], unsure)
+
+        self.assertEqual(first_start, 0)
+        self.assertAlmostEqual(first_end, 1000, delta=60)
+        self.assertAlmostEqual(second_start, 2000, delta=60)
+        self.assertAlmostEqual(second_end, 3000, delta=60)
+
+    def test_a_sure_time_is_taken_and_no_time_goes_back(self) -> None:
+        self.start()
+        sure = [[0.3, 2.5, 0.9, 0.9], [2.2, 2.8, 0.9, 0.9], [2.0, 9.0, 0.9, 0.9]]
+
+        self.assertEqual(self.marks(sounded(*PAUSED), ["one", "two", "three"], sure),
+                         [(300, 2200), (2200, 2200), (2200, 3000)])
+
+    def test_no_time_is_taken_where_the_line_as_a_whole_is_unsure(self) -> None:
+        self.start()
+        mixed = [[0.5, 0.6, 0.6, 0.6], [2.5, 2.6, 0.05, 0.05]]
+
+        self.assertEqual(self.marks(sounded(*PAUSED), ["one", "two"], mixed)[0][0], 0)
+
+    def test_a_sound_past_the_longest_is_shared_out_with_no_model_asked(self) -> None:
+        self.start()
+
+        marks = self.marks(sounded((301.0, 0.2), rate=8_000), ["one", "two"])
+
+        self.assertAlmostEqual(marks[1][0], 150_500, delta=60)
+        self.assertEqual(self.logged("aligning"), [])
+
+    def test_a_wav_and_an_ogg_are_read_and_the_model_is_loaded_once(self) -> None:
+        self.start()
+
+        for sound in (sounded((1.0, 0.2)), sounded((1.0, 0.2), format="OGG", subtype="OPUS", rate=48_000)):
+            self.assertAlmostEqual(self.marks(sound, ["one"])[0][1], 1000, delta=60)
+
+        self.assertEqual(len(self.logged("aligner_loaded")), 1)
+
+    def test_what_cannot_be_aligned_is_refused(self) -> None:
+        self.start()
+        wav = sounded((1.0, 0.2))
+
+        self.assertEqual(self.align(wav, ["one"], token="another")[0], 401)
+
+        for sound in (b"no sound", sounded((0.0, 0.0))):
+            status, answered = self.align(sound, ["one"])
+            self.assertEqual((status, answered["error"]["code"]), (422, "unreadable-sound"))
+
+        for units in ([], [""], [1]):
+            self.assertEqual(self.align(wav, units)[0], 400, units)
+
+    def test_a_model_that_cannot_be_loaded_gives_no_times_and_is_tried_again(self) -> None:
+        self.start()
+        gone = self.applio / "aligner-gone"
+        gone.touch()
+
+        status, answered = self.align(sounded((1.0, 0.2)), ["one"])
+        self.assertEqual((status, answered["error"]["code"]), (503, "aligner-away"))
+
+        gone.unlink()
+        self.assertEqual(self.align(sounded((1.0, 0.2)), ["one"])[0], 200)
+
+    def test_a_hearing_does_not_wait_on_an_alignment(self) -> None:
+        self.start()
+        self.wait_hearer()
+        hold = self.applio / "aligner-hold"
+        hold.touch()
+        aligned: list[int] = []
+        aligning = threading.Thread(target=lambda: aligned.append(self.align(sounded((1.0, 0.2)), ["one"])[0]))
+        aligning.start()
+
+        try:
+            self.assertTrue(until(lambda: self.logged("aligning")), "the alignment never began")
+            self.assertEqual(self.hear(self.spoken())[0], 200)
+            self.assertEqual(aligned, [])
+        finally:
+            hold.unlink()
+            aligning.join()
+
+        self.assertEqual(aligned, [200])
+
+
 # The classes `tests/speech_server.rs` runs together, side by side with the other groups: each case stands in a folder,
 # on ports and under a card lock of its own.
 GROUPS = {
@@ -2450,6 +2642,7 @@ GROUPS = {
     "reading": ("ReadingVoiceTest",),
     "card": ("CardTurnTest", "CardSpeechTest"),
     "hearing": ("HearingTest",),
+    "aligning": ("AlignmentTest",),
 }
 
 

@@ -277,6 +277,34 @@ pub struct NewSpeech {
   pub language: Option<String>,
 }
 
+/// A sound and the words said in it, to be timed (`POST /alignments`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewAlignment {
+  /// A WAV or an OGG/Opus of at most 10 MiB, in base64.
+  pub audio: String,
+  /// What is said in the sound.
+  pub text: String,
+}
+
+/// When each word of a text is said in a sound (`POST /alignments`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Alignment {
+  /// The text's words in the order said, none where it holds no word.
+  pub marks: Vec<WordMark>,
+}
+
+/// One word of an alignment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WordMark {
+  /// The word as the text writes it.
+  pub text: String,
+  /// When it starts, in milliseconds from the sound's start; no earlier than the word before it ends.
+  pub start_ms: u64,
+  /// When it ends.
+  pub end_ms: u64,
+}
+
 /// What was heard in a sound (`POST /hearings`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Hearing {

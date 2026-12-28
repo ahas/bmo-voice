@@ -664,14 +664,20 @@ API's own, and its failures are this engine's (`code` and `error`).
 ## Spoken talk
 
 A talk said aloud stands on three routes: one hears what a person said, one hears a live talk as it is said, one says
-a written line as it is made.
+a written line as it is made. A fourth times the words of a kept sound.
 
 | Route | Body | Answer |
 |---|---|---|
 | `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, language?, timings, speaker?}`: what was heard, the sound's length, its language, the stages of the hearing, and who spoke where a talk is named |
 | `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>&expected=<key,…>&names=<name,…>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
 | `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
+| `POST /alignments` | `audio`: a WAV or an OGG/Opus of at most 10 MiB in base64; `text` | 200, `{marks: [{text, start_ms, end_ms}]}`: each word of the text and when it is said |
 
+- **An alignment cuts the text at the Unicode word boundaries** and asks the speech server on the first node of the voice
+  node list whose shell answers, with no card; no language is named and neither sound nor text is kept. A text with no
+  word answers no mark. A sound that can give no times, one that is no sound or is over the bound, is 422
+  `unreadable-sound`, and asking again gives the same; a speech server that does not answer it is 503 `aligner-away`,
+  and no node answering is 500 `failed`, after either of which it may be asked again.
 - **A hearing that names `service`** is heard by that registered service (「Using a service」) with no card and no
   node, its corrections and speaker as any other's. `seconds` is measured from the WAV, a sound that is none being
   400 `bad-request`, and `timings` carries `hearMs`, `service` and `provider`, the form's key.

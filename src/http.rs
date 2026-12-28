@@ -195,6 +195,11 @@ pub fn router(served: Served) -> Router {
     )
     .route("/voice-servers", get(voices::list_voice_servers))
     .route("/hearings", post(live_speech::hearings).layer(DefaultBodyLimit::max(MOST_SOUND)))
+    .route(
+      "/alignments",
+      // A sound comes in base64 inside the JSON, beside its text.
+      post(live_speech::alignments).layer(DefaultBodyLimit::max(MOST_SOUND.div_ceil(3) * 4 + 256 * 1024)),
+    )
     .route("/hearing-streams", get(hearing_streams::hearing_streams))
     .route("/speech-streams", post(live_speech::speech_streams))
     .route("/voiceprints/{key}", get(voiceprints::read).delete(voiceprints::delete))

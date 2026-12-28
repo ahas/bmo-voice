@@ -23,6 +23,7 @@ interface Environment {
   supertonic: { version: string; onnxruntime_gpu: string; revision: string };
   pyloudnorm: { version: string };
   hearing: { model: string; revision: string };
+  aligner: { model: string; revision: string; word_confidence: number; line_confidence: number };
   reader: {
     repository: string;
     commit: string;
@@ -40,6 +41,7 @@ export const environment = Bun.TOML.parse(readFileSync(join(releaseRoot, "synth/
 export const applioPlace = `${VOICE_PLACE}/applio`;
 export const supertonicPlace = `${VOICE_PLACE}/supertonic`;
 export const hearingPlace = `${VOICE_PLACE}/hearing`;
+export const alignerPlace = `${VOICE_PLACE}/aligner`;
 export const readerPlace = `${VOICE_PLACE}/fish-speech`;
 export const weightsPlace = `${VOICE_PLACE}/s2-pro`;
 
@@ -58,9 +60,13 @@ const checkout = (folder: string, repository: string, commit: string): string[] 
   `{ git -C ${folder} -c advice.detachedHead=false checkout --quiet ${commit} 2>/dev/null || { git -C ${folder} fetch --quiet origin && git -C ${folder} -c advice.detachedHead=false checkout --quiet ${commit}; }; }`,
 ];
 
+// The download of a model's pinned revision into its folder under the account's home on the node.
+const fetched = ({ model, revision }: { model: string; revision: string }, place: string): string =>
+  `.venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('${model}', revision='${revision}', cache_dir='$HOME/${place}', allow_patterns=['*.json', '*.txt', '*.jinja', 'model.safetensors'])"`;
+
 // The setup's steps, run in the voice's place on the node.
 export function setupSteps(): string {
-  const { applio, supertonic, pyloudnorm, hearing } = environment;
+  const { applio, supertonic, pyloudnorm, hearing, aligner } = environment;
 
   return [
     uvStep,
@@ -76,10 +82,12 @@ export function setupSteps(): string {
       // build is written anew over what its removal took.
       "~/.local/bin/uv pip uninstall --python .venv/bin/python onnxruntime",
       `~/.local/bin/uv pip install --python .venv/bin/python --reinstall-package onnxruntime-gpu onnxruntime-gpu==${supertonic.onnxruntime_gpu}`,
-      // Applio's embedder and pitch models, then Supertonic's and the hearing model's, so no call waits on a download.
+      // Applio's embedder and pitch models, then Supertonic's, the hearing model's and the aligner's, so no call waits on
+      // a download.
       ".venv/bin/python -m rvc.lib.tools.prerequisites_download --models",
       `SUPERTONIC_CACHE_DIR="$HOME/${supertonicPlace}" SUPERTONIC_MODEL_REVISION=${supertonic.revision} .venv/bin/python -c "from supertonic import TTS; TTS()"`,
-      `.venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('${hearing.model}', revision='${hearing.revision}', cache_dir='$HOME/${hearingPlace}', allow_patterns=['*.json', '*.txt', '*.jinja', 'model.safetensors'])"`,
+      fetched(hearing, hearingPlace),
+      fetched(aligner, alignerPlace),
     ].join(" && ")})`,
   ].join(" && ");
 }

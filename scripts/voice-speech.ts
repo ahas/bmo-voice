@@ -31,7 +31,7 @@ import { basename, join } from "node:path";
 import { machinesAddress } from "./lib/node";
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
-import { applioPlace, environment, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsPlace, weightsSnapshot } from "./lib/speech-environment";
+import { alignerPlace, applioPlace, environment, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsPlace, weightsSnapshot } from "./lib/speech-environment";
 import { nowSeconds, store } from "./lib/store";
 import { anyNodeShell, keptNodeToken, pushDue, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
@@ -58,7 +58,9 @@ const intonationFile = join(releaseRoot, "synth/intonation.py");
 const readingNames = ["narrator.py", "voice-reader.py", "reading.py", "effect.py",
   "stray.py",
 ];
-const readingFiles = (): Uint8Array[] => readingNames.map((name) => readFileSync(join(releaseRoot, "synth", name)));
+// The aligner's process and the server's side of it.
+const alignerNames = ["aligner.py", "voice-aligner.py"];
+const synthFiles = (names: string[]): Uint8Array[] => names.map((name) => readFileSync(join(releaseRoot, "synth", name)));
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
@@ -209,6 +211,11 @@ function unitText(): string {
     `Environment=HEARING_CACHE_DIR=%h/${hearingPlace}`,
     `Environment=HEARING_MODEL=${environment.hearing.model}`,
     `Environment=HEARING_MODEL_REVISION=${environment.hearing.revision}`,
+    `Environment=ALIGNER_CACHE_DIR=%h/${alignerPlace}`,
+    `Environment=ALIGNER_MODEL=${environment.aligner.model}`,
+    `Environment=ALIGNER_MODEL_REVISION=${environment.aligner.revision}`,
+    `Environment=ALIGNER_WORD_CONFIDENCE=${environment.aligner.word_confidence}`,
+    `Environment=ALIGNER_LINE_CONFIDENCE=${environment.aligner.line_confidence}`,
     "Environment=PYTHONUNBUFFERED=1",
     "Environment=TQDM_DISABLE=1",
     "Restart=always",
@@ -289,7 +296,7 @@ async function prepare(node: Node): Promise<void> {
 
 // What a push would bring a node with these voices, as the stamp it leaves there.
 function stampOf(voices: readonly VoiceFile[]): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: readingFiles(), unit: unitText(), environment: speechDigest(), token: token(), voices });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: synthFiles(readingNames), aligner: synthFiles(alignerNames), unit: unitText(), environment: speechDigest(), token: token(), voices });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to, with the files they were packed from.
@@ -328,8 +335,8 @@ async function push(node: Node): Promise<void> {
   await node.shell.put(`${home}/${VOICE_PLACE}/level.py`, readFileSync(levelFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/intonation.py`, readFileSync(intonationFile));
 
-  for (const [at, file] of readingFiles().entries()) {
-    await node.shell.put(`${home}/${VOICE_PLACE}/${readingNames[at]}`, file);
+  for (const name of [...readingNames, ...alignerNames]) {
+    await node.shell.put(`${home}/${VOICE_PLACE}/${name}`, readFileSync(join(releaseRoot, "synth", name)));
   }
 
   await layVoices(node, home, voices.tar);

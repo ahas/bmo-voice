@@ -128,6 +128,8 @@ serde_json = { version = "1.0.140", features = ["float_roundtrip", "preserve_ord
 # The language data files under data/, read as YAML.
 serde-saphyr = { version = "2.0.0", default-features = false, features = ["deserialize"] }
 thiserror = "2.0.17"
+# A text cut at the Unicode word boundaries into the words an alignment times.
+unicode-segmentation = "1.13.3"
 # A word quoted for a POSIX shell line.
 shlex = "1.3.0"
 # A hub's exec stream read as the server-sent events it is.

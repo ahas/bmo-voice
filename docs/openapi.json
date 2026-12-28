@@ -1668,6 +1668,49 @@
         }
       }
     },
+    "/alignments": {
+      "post": {
+        "operationId": "createAlignment",
+        "tags": [
+          "speech"
+        ],
+        "summary": "When each word of a text is said in a sound; neither is kept.",
+        "responses": {
+          "200": {
+            "description": "When each word of a text is said in a sound; neither is kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alignment"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "failed",
+          "unreadable-sound",
+          "aligner-away",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAlignment"
+              }
+            }
+          }
+        }
+      }
+    },
     "/hearing-streams": {
       "get": {
         "operationId": "openHearingStream",
@@ -4429,6 +4472,68 @@
           "sure"
         ],
         "description": "Who spoke a sound in a talk (`POST /hearings`). Recognising a voice grants nothing."
+      },
+      "NewAlignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "type": "string",
+            "description": "A WAV or an OGG/Opus of at most 10 MiB, in base64."
+          },
+          "text": {
+            "type": "string",
+            "description": "What is said in the sound."
+          }
+        },
+        "required": [
+          "audio",
+          "text"
+        ],
+        "description": "A sound and the words said in it, to be timed (`POST /alignments`)."
+      },
+      "Alignment": {
+        "type": "object",
+        "properties": {
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WordMark"
+            },
+            "description": "The text's words in the order said, none where it holds no word."
+          }
+        },
+        "required": [
+          "marks"
+        ],
+        "description": "When each word of a text is said in a sound (`POST /alignments`)."
+      },
+      "WordMark": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The word as the text writes it."
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it starts, in milliseconds from the sound's start; no earlier than the word before it ends."
+          },
+          "end_ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "When it ends."
+          }
+        },
+        "required": [
+          "text",
+          "start_ms",
+          "end_ms"
+        ],
+        "description": "One word of an alignment."
       },
       "HearingEvent": {
         "oneOf": [

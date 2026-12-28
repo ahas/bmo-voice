@@ -13,13 +13,13 @@ use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, tools};
 use crate::speech::services::{BAD_ANSWER, KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE};
 use crate::wire::{
-  AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
-  EventQuery, Health, Hearing, HearingCorrection, HearingEvent, ModelList, NewBriefing, NewEncoding,
-  NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService, NewSpeechStream,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoice, NewVoiceName, Page, RoomHeld,
-  ScriptReading, SpeechProvider, SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest,
-  SpeechServiceTested, SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint,
-  VoiceServer, WireError,
+  AccountCounts, AccountRemoved, Alignment, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding,
+  Event, EventQuery, Health, Hearing, HearingCorrection, HearingEvent, ModelList, NewAlignment,
+  NewBriefing, NewEncoding, NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech,
+  NewSpeechService, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription, NewVoice,
+  NewVoiceName, Page, RoomHeld, ScriptReading, SpeechProvider, SpeechService, SpeechServiceChange,
+  SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested, SpokenConversion, Synthesis, Transcription,
+  Voice, VoiceName, VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -846,6 +846,22 @@ pub fn openapi() -> Value {
     "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
   });
   path("/hearings", "post", hearing);
+  path(
+    "/alignments",
+    "post",
+    operation(
+      "createAlignment",
+      "speech",
+      "When each word of a text is said in a sound; neither is kept.",
+      Asked {
+        parameters: Vec::new(),
+        body: Some(generator.subschema_for::<NewAlignment>().to_value()),
+      },
+      200,
+      json_answer::<Alignment>(&mut generator),
+      &["unauthorized", "bad-request", "failed", "unreadable-sound", "aligner-away"],
+    ),
+  );
 
   let asked = |name: &str, required: bool, kind: &str, description: &str| {
     json!({ "name": name, "in": "query", "required": required, "description": description,

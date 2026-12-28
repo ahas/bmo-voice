@@ -461,6 +461,29 @@ pub async fn hear(
   in_time(clocks, address, asked).await
 }
 
+/// When each of `units` is said in a sound, as the speech server at `address` on a node answers it, its JSON answer
+/// as it wrote it, within the speech answer's clock.
+pub async fn align(
+  clocks: &Clocks,
+  address: &str,
+  node: &NodeShell,
+  sound: &[u8],
+  units: &[&str],
+) -> Result<Vec<u8>, Unspoken> {
+  let url = speech_url(address, "/v1/audio/alignments");
+  let body = node::Sent::json(&json!({ "audio": BASE64.encode(sound), "units": units }));
+  let asked = async {
+    let (status, body) = node::speech_on_node(node, "POST", &url, Some(body))
+      .await
+      .map_err(|why| silent(address, why))?;
+    let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
+
+    said_well(address, status, body)
+  };
+
+  in_time(clocks, address, asked).await
+}
+
 // A 2xx answer's body, any other status being the refusal it is.
 fn said_well(address: &str, status: StatusCode, body: Vec<u8>) -> Result<Vec<u8>, Unspoken> {
   if status.is_success() {
