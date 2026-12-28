@@ -441,7 +441,12 @@ pub enum HearingEvent {
     /// How long before this event `at` was, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     at_ms: Option<u64>,
+    /// The number of the voice, where the sound is a device's speech.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<u32>,
   },
+  /// Whether a device's voice is being heard.
+  Background { on: bool },
   /// No part holds any sound before the sample `to`; told while nobody speaks.
   Quiet { to: u64 },
   /// A part the speaker finished.

@@ -32,7 +32,7 @@ use super::scratch::Scratch;
 use super::speech_api::{Server, served_on_nodes, speech_server, until};
 use super::speech_services::engine;
 use super::support::lay_onnx_runtime;
-use super::voiceprints::{KEY, keyed};
+use super::voiceprints::{KEY, keyed, learn, send};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -261,6 +261,7 @@ struct Stand {
   server: Arc<Server>,
   master: Arc<demands::Stand>,
   engine: SocketAddr,
+  router: Router,
   _node: Arc<super::speech_api::ShellNode>,
 }
 
@@ -316,10 +317,13 @@ async fn stand_hearing(scratch: &Scratch, judge: Arc<Stub>, ears: Arc<dyn Ears>)
     .await
     .expect("the names are seeded");
 
+  let router = router(served);
+
   Stand {
     server,
     master,
-    engine: serve(router(served)).await,
+    engine: serve(router.clone()).await,
+    router,
     _node: node,
   }
 }
@@ -1137,4 +1141,116 @@ fn a_pause_stands_between_words_however_the_part_was_put_right() {
   assert_eq!(pauses::place("One two.", "..."), None);
   assert_eq!(pauses::place("One two.", "one two"), None);
   assert_eq!(pauses::place("One", "one two"), None);
+}
+
+// Registers the first speaker as `tester`, from what a hearing heard of them.
+async fn registered(stand: &Stand) {
+  let spec = hound::WavSpec {
+    channels: 1,
+    sample_rate: 16_000,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+  };
+  let mut wav = std::io::Cursor::new(Vec::new());
+  let mut writer = hound::WavWriter::new(&mut wav, spec).expect("a WAV");
+
+  for _ in 0..48_000 {
+    writer.write_sample(FIRST).expect("a sample");
+  }
+
+  writer.finalize().expect("the WAV ends");
+
+  let (status, heard) = send(&stand.router, "POST", "/hearings?talk=enrol", wav.into_inner()).await;
+
+  assert!(status.is_success(), "{heard}");
+
+  let body = json!({ "talk": "enrol", "utterances": [heard["speaker"]["utterance"]], "consent": "v1" });
+  let (status, learned) = learn(&stand.router, "tester", body).await;
+
+  assert!(status.is_success(), "{learned}");
+}
+
+/// Every event up to the first `holds` admits.
+async fn events_until(socket: &mut Socket, holds: impl Fn(&Value) -> bool) -> Vec<Value> {
+  let mut events: Vec<Value> = Vec::new();
+
+  while events.last().is_none_or(|event| !holds(event)) {
+    events.push(event(socket).await);
+  }
+
+  events
+}
+
+#[tokio::test]
+async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  registered(&stand).await;
+
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 1_200, FIRST).await;
+  sound(&mut socket, 1_600, NOBODY).await;
+  assert_eq!(next(&mut socket, "part").await["speaker"]["key"], "tester");
+
+  // The second voice goes on while the registered one speaks, three times over.
+  for _ in 0..3 {
+    sound(&mut socket, 4_000, SECOND).await;
+    sound(&mut socket, 2_000, BOTH).await;
+  }
+
+  sound(&mut socket, 4_000, SECOND).await;
+  sound(&mut socket, 9_000, NOBODY).await;
+  // Nothing is quiet past a device's speech still to be told.
+  events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(396_800))
+    .await;
+
+  // Told as a device's from here on: no part and nobody said to speak.
+  sound(&mut socket, 3_000, SECOND).await;
+  sound(&mut socket, 9_000, NOBODY).await;
+
+  let events =
+    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(588_800))
+      .await;
+  let [told] = of(&events, "sound")[..] else {
+    panic!("one sound: {events:?}");
+  };
+
+  assert_eq!(
+    (&told["sounds"][0]["code"], &told["voice"]),
+    (&json!("speech"), &json!(2)),
+    "{events:?}"
+  );
+  for on in [true, false] {
+    assert!(events.contains(&json!({ "type": "background", "on": on })), "{events:?}");
+  }
+  assert!(of(&events, "part").is_empty() && of(&events, "partial").is_empty(), "{events:?}");
+  assert!(!events.contains(&json!({ "type": "speaking", "on": true })), "{events:?}");
+
+  // Words said over it are a part all the same.
+  sound(&mut socket, 1_000, SECOND).await;
+  sound(&mut socket, 2_000, BOTH).await;
+  sound(&mut socket, 1_000, SECOND).await;
+  sound(&mut socket, 1_600, NOBODY).await;
+  assert_eq!(next(&mut socket, "part").await["speaker"]["number"], 1);
+
+  // A voice held a person's while it speaks is heard as one, its words from before that too.
+  sound(&mut socket, 2_000, SECOND).await;
+  taken_in(&mut socket).await;
+  socket.send(Message::text(json!({ "person": 2 }).to_string())).await.expect("it goes");
+  sound(&mut socket, 1_500, SECOND).await;
+  sound(&mut socket, 9_000, NOBODY).await;
+
+  let events =
+    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(878_400))
+      .await;
+  let parts = of(&events, "part");
+
+  assert!(of(&events, "sound").is_empty() && !parts.is_empty(), "{events:?}");
+  assert!(parts.iter().all(|part| part["speaker"]["number"] == 2), "{events:?}");
+
+  let length = |part: &&Value| part["to"].as_u64().unwrap() - part["from"].as_u64().unwrap();
+
+  assert!(parts.iter().map(length).sum::<u64>() >= 56_000, "{events:?}");
 }

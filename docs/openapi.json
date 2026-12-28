@@ -1760,10 +1760,10 @@
         "tags": [
           "speech"
         ],
-        "summary": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound and the lines said before in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech out.",
+        "summary": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound, the lines said before and the voices held to be people's in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech or a device's speech out.",
         "responses": {
           "101": {
-            "description": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound and the lines said before in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech out.",
+            "description": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound, the lines said before and the voices held to be people's in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech or a device's speech out.",
             "content": {}
           },
           "default": {
@@ -4723,6 +4723,15 @@
                 "format": "uint64",
                 "minimum": 0,
                 "description": "How long before this event `at` was, in milliseconds."
+              },
+              "voice": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0,
+                "description": "The number of the voice, where the sound is a device's speech."
               }
             },
             "required": [
@@ -4735,6 +4744,23 @@
               "sounds"
             ],
             "description": "A sound that is no speech, between the samples `from` and `to` of the sound sent over this socket."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "background"
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "on"
+            ],
+            "description": "Whether a device's voice is being heard."
           },
           {
             "type": "object",

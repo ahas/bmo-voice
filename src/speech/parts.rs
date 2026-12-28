@@ -1,7 +1,8 @@
 //! The parts a live talk's sound falls into (`docs/boundary-api.md`, 「Spoken talk」): the sound of the part being
 //! said, whose it is, the pause it stands in, and where it is cut from the next. A voice opens a part, speech that goes
-//! on from its words without a break is held in it, and a pause ends it. Every place is a sample number of the sound
-//! heard, on a frame's edge.
+//! on from its words without a break is held in it, and a pause ends it. The parts are those of the voices kept: every
+//! other voice is taken out of the frames, and sound it alone speaks in is silent in what is handed on. Every place is a
+//! sample number of the sound heard, on a frame's edge.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -30,6 +31,8 @@ const SAME_SPEAKER: usize = 80;
 const LEAD: u64 = 300 * PER_MS;
 /// The latest sound kept while no part is open.
 const KEPT: u64 = SAMPLE_RATE as u64;
+/// The frames on either side of kept speech in which a voice taken out is still heard.
+const AROUND: usize = 15;
 
 /// A pause the part's voice is in.
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +72,10 @@ pub struct Cut {
   pub owner: u32,
   /// The frames of its sound in which that voice speaks.
   pub spoken: Vec<i16>,
+  /// Those of them in which no voice taken out speaks too.
+  pub alone: Vec<i16>,
+  /// Whether it ended because its voice is no longer one of those kept, its sound left for the others.
+  pub taken: bool,
   /// How many parts that voice had opened.
   pub opening: u64,
   /// Where that voice began and ended speaking in it.
@@ -83,12 +90,18 @@ pub struct Parts {
   silence: u64,
   lull_after: u64,
   patience_ms: u64,
+  /// The most samples one part holds.
+  most: u64,
+  /// The most samples one stretch of a taken part holds.
+  piece: u64,
   from: u64,
   samples: Vec<i16>,
   /// The voices of each frame of `samples`.
   voices: Vec<Vec<u32>>,
   /// Whether each of those frames holds speech no number is given to.
   unnumbered: Vec<bool>,
+  /// Whether a voice was taken out of each of them.
+  others: Vec<bool>,
   open: Option<Open>,
   pause: Option<Pause>,
   pauses: u64,
@@ -107,10 +120,13 @@ impl Parts {
       silence: silence_ms * PER_MS,
       lull_after: policy.hear_pause_ms.min(silence_ms) * PER_MS,
       patience_ms,
+      most: MOST,
+      piece: MOST,
       from: 0,
       samples: Vec::new(),
       voices: Vec::new(),
       unnumbered: Vec::new(),
+      others: Vec::new(),
       open: None,
       pause: None,
       pauses: 0,
@@ -118,6 +134,18 @@ impl Parts {
       openings: HashMap::new(),
       hushed: true,
     }
+  }
+
+  /// The same, a part cut once it holds `ms` of sound.
+  pub fn cut_at(mut self, ms: u64) -> Self {
+    self.most = ms * PER_MS;
+    self
+  }
+
+  /// The same, a part ended as its voice is taken out handed on in stretches of at most `ms`.
+  pub fn taken_at(mut self, ms: u64) -> Self {
+    self.piece = ms * PER_MS;
+    self
   }
 
   /// Where the kept sound begins: everything before it is in a part already cut, or in none.
@@ -129,8 +157,37 @@ impl Parts {
     self.from + self.samples.len() as u64
   }
 
-  pub fn samples(&self) -> &[i16] {
-    &self.samples
+  /// The kept sound, silent where only voices taken out speak.
+  pub fn samples(&self) -> Vec<i16> {
+    let mut samples = self.samples.clone();
+    let spoken = |at: usize| !self.voices[at].is_empty() || self.unnumbered[at];
+
+    for (at, frame) in samples.as_chunks_mut::<FRAME_SAMPLES>().0.iter_mut().enumerate() {
+      let near = at.saturating_sub(AROUND)..self.voices.len().min(at + AROUND + 1);
+
+      if self.others.get(at) == Some(&true) && !near.into_iter().any(spoken) {
+        frame.fill(0);
+      }
+    }
+
+    samples
+  }
+
+  // The frames of the kept sound from `from` to `to` in which `voice` speaks, none was taken out, and `of` admits who
+  // speaks.
+  fn alone_of(&self, voice: u32, from: u64, to: u64, of: impl Fn(&[u32]) -> bool) -> Vec<i16> {
+    self
+      .samples
+      .as_chunks::<FRAME_SAMPLES>()
+      .0
+      .iter()
+      .zip(&self.voices)
+      .zip(&self.others)
+      .take(self.frame(to))
+      .skip(self.frame(from))
+      .filter(|((_, voices), others)| voices.contains(&voice) && !**others && of(voices))
+      .flat_map(|((sound, _), _)| *sound)
+      .collect()
   }
 
   /// Whether a part is open.
@@ -179,14 +236,15 @@ impl Parts {
     self.openings.get(&owner).copied().unwrap_or_default()
   }
 
-  /// More of the sound, whole frames of it, with who spoke in them and again in those just before; and the parts it
-  /// ended.
-  pub fn hear(&mut self, sound: &[i16], heard: &Heard) -> Vec<Cut> {
+  /// More of the sound, whole frames of it, with who spoke in them and again in those just before, and which voices
+  /// are kept; and the parts it ended.
+  pub fn hear(&mut self, sound: &[i16], heard: &Heard, keeps: impl Fn(u32) -> bool) -> Vec<Cut> {
     let kept = self.voices.len();
 
     self.samples.extend_from_slice(sound);
     self.voices.resize(self.samples.len() / FRAME_SAMPLES, Vec::new());
     self.unnumbered.resize(self.voices.len(), false);
+    self.others.resize(self.voices.len(), false);
 
     for (at, (voices, &unnumbered)) in heard.frames.iter().zip(&heard.unnumbered).enumerate() {
       // A frame judged again may lie before what is kept.
@@ -194,12 +252,73 @@ impl Parts {
       {
         self.voices[frame].clone_from(voices);
         self.unnumbered[frame] = unnumbered;
+        self.others[frame] = false;
       }
     }
 
-    self.hushed = heard.frames.iter().skip(heard.before).all(Vec::is_empty);
+    self.hushed = heard.frames.iter().skip(heard.before).flatten().all(|&voice| !keeps(voice));
 
-    self.settled()
+    // The frames judged again are heard by whoever keeps the voice now, so a part taken ends where they begin.
+    let again = self.from + kept.saturating_sub(heard.before) as u64 * FRAME;
+    let mut cuts = match self.open.filter(|open| !keeps(open.owner)) {
+      Some(open) => self.taken(open, again),
+      None => Vec::new(),
+    };
+
+    for (voices, others) in self.voices.iter_mut().zip(&mut self.others) {
+      let all = voices.len();
+
+      voices.retain(|&voice| keeps(voice));
+      *others |= voices.len() < all;
+    }
+
+    cuts.extend(self.settled());
+    cuts
+  }
+
+  // Ends the open part of a voice no longer kept before `until`, the sound staying for whoever spoke over it.
+  fn taken(&mut self, open: Open, until: u64) -> Vec<Cut> {
+    self.open = None;
+    self.pause = None;
+
+    let mut lull = self.lull.take();
+    let spoke = self
+      .voices
+      .iter()
+      .take(self.frame(until))
+      .rposition(|voices| voices.contains(&open.owner));
+    let Some(spoke) = spoke else {
+      return Vec::new();
+    };
+    let ended = self.from + (spoke as u64 + 1) * FRAME;
+    let samples = self.samples();
+    let opening = self.openings(open.owner);
+
+    (self.from..ended)
+      .step_by(self.piece as usize)
+      .filter_map(|from| {
+        let to = ended.min(from + self.piece);
+        let mut spoken = self.spoken(open.owner, to);
+
+        spoken.drain(..self.spoken(open.owner, from).len());
+
+        (!spoken.is_empty()).then(|| Cut {
+          from,
+          to,
+          samples: samples[self.frame(from) * FRAME_SAMPLES..self.frame(to) * FRAME_SAMPLES].to_vec(),
+          unfinished: false,
+          lull: lull.take_if(|lull| *lull < to),
+          mixed: true,
+          owner: open.owner,
+          spoken,
+          alone: self.alone_of(open.owner, from, to, |voices| voices.len() == 1),
+          taken: true,
+          opening,
+          began: open.began.clamp(from, to),
+          ended: to,
+        })
+      })
+      .collect()
   }
 
   /// Where the sound to judge ends, where a judging of the pause is due.
@@ -315,7 +434,7 @@ impl Parts {
         continue;
       }
 
-      if self.samples.len() as u64 >= MOST {
+      if self.samples.len() as u64 >= self.most {
         cuts.extend(self.close(self.end(), true));
         // Its voice goes on, in a part of its own.
         self.begin(open.owner, self.from);
@@ -476,7 +595,11 @@ impl Parts {
       .any(|voices| voices.iter().any(|&voice| voice != open.owner));
     let from = self.from;
     let own = self.spoken(open.owner, at);
-    let samples = self.drop_to(at);
+    let alone = self.alone_of(open.owner, from, at, |_| true);
+    let mut samples = self.samples();
+
+    samples.truncate(self.frame(at) * FRAME_SAMPLES);
+    self.drop_to(at);
 
     Some(Cut {
       from,
@@ -487,22 +610,23 @@ impl Parts {
       mixed,
       owner: open.owner,
       spoken: own,
+      alone,
+      taken: false,
       opening: self.openings(open.owner),
       began: open.began,
       ended: open.ended,
     })
   }
 
-  // The kept sound before `at`, taken out of what is kept.
-  fn drop_to(&mut self, at: u64) -> Vec<i16> {
+  // Lets go of the kept sound before `at`.
+  fn drop_to(&mut self, at: u64) {
     let frames = (at.saturating_sub(self.from) / FRAME) as usize;
-    let rest = self.samples.split_off(frames * FRAME_SAMPLES);
 
+    self.samples.drain(..frames * FRAME_SAMPLES);
     self.voices.drain(..frames);
     self.unnumbered.drain(..frames);
+    self.others.drain(..frames);
     self.from += (frames * FRAME_SAMPLES) as u64;
-
-    std::mem::replace(&mut self.samples, rest)
   }
 }
 

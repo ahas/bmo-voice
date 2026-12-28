@@ -1,8 +1,8 @@
 //! `GET /hearing-streams`, the socket a live talk is heard over (`docs/boundary-api.md`, 「Spoken talk」): sound comes
 //! in as it is made, the words so far go out while it is said, and each part the speaker finishes goes out once it is
-//! settled, in the order said.
+//! settled, in the order said. What a device's voice says goes out as a sound.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,11 +31,11 @@ use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
 use crate::speech::pauses;
 use crate::speech::sounds::Sounds;
-use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked};
+use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked, registered};
 use crate::speech::tracker::{Cost, Heard as Voices, Rules};
 use crate::speech::turn;
 use crate::store::voices;
-use crate::wire::{HeardPause, HearingEvent, Speaker, SpeechKind};
+use crate::wire::{HeardPause, HeardSound, HearingEvent, Speaker, SpeechKind};
 
 /// The longest silence a talk may wait out before a part ends.
 const MOST_PATIENCE_MS: u64 = 60_000;
@@ -73,10 +73,12 @@ pub(super) struct StreamQuery {
 /// The most names one hearing listens for; a longer list is apt to be read back from a short sound.
 const MOST_NAMES: usize = 4;
 
-/// A text message of the socket: the lines said just before what the talk hears next.
+/// A text message of the socket: the lines said just before what the talk hears next, or the number of a voice to
+/// hold a person's.
 #[derive(Deserialize)]
-struct SaidBefore {
-  lines: Vec<String>,
+struct Word {
+  lines: Option<Vec<String>>,
+  person: Option<u32>,
 }
 
 // The names a talk listens for, each as every language with reading rules says it, since the one spoken is not known.
@@ -209,10 +211,15 @@ struct Onward {
 type Hearing<'a> = Shared<BoxFuture<'a, Result<Words, Unheard>>>;
 type Card<'a> = Shared<BoxFuture<'a, Result<Arc<Granted>, Unheard>>>;
 
-// A hearing answered: where its sound began and ended, what was heard, and who was then judged to say it.
-type Heard<'a> = BoxFuture<'a, (u64, u64, Result<Words, Unheard>, Option<Speaker>)>;
-// A step of the talk answered: its sound, who spoke in it and what hearing that cost.
-type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<(Voices, Option<Cost>), String>)>;
+// A hearing answered: the part it heard, where its sound began and ended, what was heard, and who was then judged to
+// say it.
+type Heard<'a> = BoxFuture<'a, (u64, u64, u64, Result<Words, Unheard>, Option<Speaker>)>;
+// Who spoke in a step of the talk, which of the voices are a device's, and what hearing that cost.
+type Spoke = (Voices, BTreeSet<u32>, Option<Cost>);
+// A step of the talk answered: its sound and who spoke in it.
+type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<Spoke, String>)>;
+// A part of a device's voice, and whether its own sound is a registered person's.
+type Sorted<'a> = BoxFuture<'a, (Cut, bool)>;
 // A judging answered: its pause, where its sound ended, and the probability.
 type Judging<'a> = BoxFuture<'a, (u64, u64, Result<f32, String>)>;
 
@@ -285,7 +292,22 @@ struct Talk<'a> {
   /// The tracker that numbers the voices heard.
   tracker: u64,
   policy: TalkPolicy,
+  /// The parts of the people's voices, and those of the devices'.
   parts: Parts,
+  device: Parts,
+  /// The number of the part being said, another for each.
+  part: u64,
+  /// The voices the caller holds to be people's, and those of them the tracker has still to be told.
+  restored: BTreeSet<u32>,
+  restoring: Vec<u32>,
+  /// Where a device's voice was last heard, and whether `background` was last told on.
+  device_heard: Option<u64>,
+  told_background: bool,
+  /// The devices' parts whose speaker is being checked, and where each begins.
+  sorting: FuturesOrdered<Sorted<'a>>,
+  sorting_from: VecDeque<u64>,
+  /// The devices' parts to be told as sounds.
+  device_told: VecDeque<Cut>,
   sounds: Sounds,
   said: Said<'a>,
   card: Option<Card<'a>>,
@@ -350,9 +372,8 @@ impl<'a> Talk<'a> {
   // words so far.
   fn listen(&mut self, onward: Option<Onward>) -> Hearing<'a> {
     let samples = self.parts.samples();
-    let (length, wav) = (samples.len(), turn::wav(samples));
-    let hearing = self.hearing(length, wav, self.parts.owner(), onward);
-    let (from, to) = (self.parts.from(), self.parts.end());
+    let hearing = self.hearing(samples.len(), turn::wav(&samples), self.parts.owner(), onward);
+    let (part, from, to) = (self.part, self.parts.from(), self.parts.end());
     let answered = hearing.clone();
     let guessing = self.guessing();
 
@@ -363,7 +384,7 @@ impl<'a> Talk<'a> {
       async move {
         let (words, speaker) = tokio::join!(answered, guessing);
 
-        (from, to, words, speaker)
+        (part, from, to, words, speaker)
       }
       .boxed(),
     );
@@ -577,7 +598,7 @@ impl<'a> Talk<'a> {
     let Some((number, to)) = self.parts.due() else {
       return;
     };
-    let samples = self.parts.samples().iter().map(|&sample| f32::from(sample) / 32_768.0).collect();
+    let samples = self.parts.samples().into_iter().map(|sample| f32::from(sample) / 32_768.0).collect();
     let context = &self.served.context;
 
     self.judgings.push(
@@ -617,6 +638,7 @@ impl<'a> Talk<'a> {
     let fresh: Vec<i16> = self.pending.drain(..whole).collect();
     let context = &self.served.context;
     let talk = self.asked.talk.clone();
+    let restoring = std::mem::take(&mut self.restoring);
 
     self.diarizing.push(
       async move {
@@ -625,6 +647,11 @@ impl<'a> Talk<'a> {
         let diarizer = context.settings.diarizer_file();
         let speaker = context.settings.speaker_model_file();
         let mut tracker = tracker.lock().await;
+
+        for voice in restoring {
+          tracker.tally().restore(voice);
+        }
+
         let heard = tracker
           .hear(
             &fresh,
@@ -633,7 +660,12 @@ impl<'a> Talk<'a> {
             |sound| context.speakers.embed(speaker.clone(), sound),
           )
           .await
-          .map(|heard| (heard, tracker.cost()));
+          .map(|heard| {
+            let people = context.speakers.printed(&talk, heard.tracker, Naming::policy(), now);
+            let devices = tracker.tally().background(&people);
+
+            (heard, devices, tracker.cost())
+          });
 
         (fresh, heard)
       }
@@ -641,10 +673,11 @@ impl<'a> Talk<'a> {
     );
   }
 
-  fn hear(&mut self, sound: &[i16], heard: &Voices) {
+  fn hear(&mut self, sound: &[i16], heard: &Voices, mut devices: BTreeSet<u32>) {
     self.tracker = heard.tracker;
+    devices.retain(|voice| !self.restored.contains(voice));
 
-    if heard.frames.iter().skip(heard.before).any(|voices| !voices.is_empty()) {
+    if heard.frames.iter().skip(heard.before).flatten().any(|voice| !devices.contains(voice)) {
       self.voiced = tokio::time::Instant::now();
       // A card let go, or refused, is asked again as a voice is heard.
       self.card();
@@ -654,14 +687,93 @@ impl<'a> Talk<'a> {
     for (slice, voices) in heard.slices(sound, (POLICY.live.step_most_ms * PER_MS) as usize) {
       self.sounds.hear(slice, &voices);
 
-      for cut in self.parts.hear(slice, &voices) {
-        self.settle(cut);
+      for cut in self.parts.hear(slice, &voices, |voice| !devices.contains(&voice)) {
+        if cut.taken {
+          self.forget_said();
+          self.sort(cut);
+        } else {
+          self.settle(cut);
+        }
+      }
+
+      for cut in self.device.hear(slice, &voices, |voice| devices.contains(&voice)) {
+        // A voice no longer a device's said a person's words.
+        if cut.taken {
+          self.hear_part(cut);
+        } else {
+          self.sort(cut);
+        }
+      }
+
+      if voices.frames.iter().skip(voices.before).flatten().any(|voice| devices.contains(voice)) {
+        self.device_heard = Some(self.device.end());
       }
     }
 
     self.tag();
     self.go_on();
     self.diarize();
+  }
+
+  // Holds a voice to be a person's from here on.
+  fn restore(&mut self, voice: u32) {
+    if self.restored.insert(voice) {
+      self.restoring.push(voice);
+    }
+  }
+
+  // What was heard of the part being said is of no part any more.
+  fn forget_said(&mut self) {
+    self.said = Said::default();
+    self.heard_lull = None;
+    self.part += 1;
+  }
+
+  // A device's part is checked for a registered person's voice, in what it said while nobody else did.
+  fn sort(&mut self, cut: Cut) {
+    let context = &self.served.context;
+
+    self.sorting_from.push_back(cut.from);
+    self.sorting.push_back(
+      async move {
+        let person = async {
+          let enrolled = enrolled_people(context).await?;
+          let print = print_of(context, &cut.alone).await?;
+
+          Ok::<_, String>(print.is_some_and(|print| registered(&enrolled, &print, Naming::policy())))
+        }
+        .await;
+        let person = person.unwrap_or_else(|why| {
+          eprintln!("voice: who a device's speech is in a talk was not checked: {why}");
+          false
+        });
+
+        (cut, person)
+      }
+      .boxed(),
+    );
+  }
+
+  // A registered person's words are heard as a part, anything else is told as a sound.
+  fn sorted(&mut self, cut: Cut, person: bool) {
+    self.sorting_from.pop_front();
+
+    if !person && !self.restored.contains(&cut.owner) {
+      self.device_told.push_back(cut);
+      return;
+    }
+
+    self.restore(cut.owner);
+    self.hear_part(cut);
+  }
+
+  // A part of a voice the people's parts did not hold, heard whole and told as one.
+  fn hear_part(&mut self, mut cut: Cut) {
+    cut.opening = self.parts.openings(cut.owner);
+
+    let hearing = self.hearing(cut.samples.len(), turn::wav(&cut.samples), Some(cut.owner), None);
+
+    self.queue(cut, hearing, Vec::new());
   }
 
   // Tells the log how far the sound waiting runs behind, and once that is caught up, how far it got.
@@ -764,14 +876,21 @@ impl<'a> Talk<'a> {
         self.hearing(cut.samples.len(), turn::wav(&cut.samples), Some(cut.owner), onward)
       }
     };
-    let cut_at = Instant::now();
-    let behind_ms = self.received.saturating_sub(self.parts.end()) / PER_MS;
-    let context = &self.served.context;
     let mut pauses = std::mem::take(&mut self.said.pauses);
 
     // The lull that ended the part is none within it.
     pauses.retain(|&(began, _)| began > cut.from && began < cut.ended);
 
+    self.told_quiet = cut.to;
+    self.forget_said();
+    self.queue(cut, hearing, pauses);
+  }
+
+  // A part's words and speaker on their way, told after the parts queued before it.
+  fn queue(&mut self, cut: Cut, hearing: Hearing<'a>, pauses: Vec<(u64, Hearing<'a>)>) {
+    let cut_at = Instant::now();
+    let behind_ms = self.received.saturating_sub(self.parts.end()) / PER_MS;
+    let context = &self.served.context;
     let Cut {
       from,
       to,
@@ -788,9 +907,6 @@ impl<'a> Talk<'a> {
       number: owner,
     };
 
-    self.said = Said::default();
-    self.heard_lull = None;
-    self.told_quiet = to;
     self.settling.push_back(
       async move {
         let printing = async {
@@ -841,6 +957,34 @@ impl<'a> Talk<'a> {
         sounds: told.sounds,
         at: Some(told.at),
         at_ms: Some(self.ago(told.at)),
+        voice: None,
+      });
+    }
+
+    let gone = POLICY.background.gone_ms * PER_MS;
+    let heard = self.device_heard.is_some_and(|at| self.device.end() < at + gone);
+
+    if heard != self.told_background {
+      self.told_background = heard;
+
+      return Some(HearingEvent::Background { on: heard });
+    }
+
+    if let Some(cut) = self.device_told.pop_front() {
+      return Some(HearingEvent::Sound {
+        id: self.number(),
+        from: cut.from,
+        to: cut.to,
+        began_ms: self.ago(cut.from),
+        quiet_ms: self.ago(cut.ended),
+        sounds: vec![HeardSound {
+          name: "Background speech".to_owned(),
+          code: "speech".to_owned(),
+          score: 1.0,
+        }],
+        at: None,
+        at_ms: None,
+        voice: Some(cut.owner),
       });
     }
 
@@ -862,7 +1006,9 @@ impl<'a> Talk<'a> {
       return Some(HearingEvent::Rested { part });
     }
 
-    let to = self.parts.from().min(self.sounds.needed_from());
+    // Nor does a device's part still to be told begin before it.
+    let device = self.sorting_from.iter().copied().chain([self.device.from()]).min();
+    let to = self.parts.from().min(self.sounds.needed_from()).min(device.unwrap_or_default());
 
     if on || !self.parts.hushed() || to < self.told_quiet + QUIET_EVERY {
       return None;
@@ -971,7 +1117,17 @@ async fn talk(
     ),
     tracker: 0,
     policy,
-    parts: Parts::new(policy, asked.silence_ms, asked.patience_ms),
+    parts: Parts::new(policy, asked.silence_ms, asked.patience_ms)
+      .taken_at(POLICY.background.sound_most_ms),
+    device: Parts::new(policy, asked.silence_ms, asked.patience_ms).cut_at(POLICY.background.sound_most_ms),
+    part: 0,
+    restored: BTreeSet::new(),
+    restoring: Vec::new(),
+    device_heard: None,
+    told_background: false,
+    sorting: FuturesOrdered::new(),
+    sorting_from: VecDeque::new(),
+    device_told: VecDeque::new(),
     sounds: Sounds::new(POLICY.live),
     said: Said::default(),
     card: None,
@@ -1016,8 +1172,14 @@ async fn talk(
           }
           // Text of any other kind says nothing the sound does not.
           Some(Ok(Message::Text(said))) => {
-            if let Ok(before) = serde_json::from_str::<SaidBefore>(&said) {
-              talk.lines = Arc::new(before.lines);
+            if let Ok(word) = serde_json::from_str::<Word>(&said) {
+              if let Some(lines) = word.lines {
+                talk.lines = Arc::new(lines);
+              }
+
+              if let Some(person) = word.person {
+                talk.restore(person);
+              }
             }
           }
           Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
@@ -1028,9 +1190,9 @@ async fn talk(
       }
       Some((sound, heard)) = talk.diarizing.next() => {
         match heard {
-          Ok((heard, cost)) => {
+          Ok((heard, devices, cost)) => {
             talk.tell_behind(sound.len(), cost);
-            talk.hear(&sound, &heard);
+            talk.hear(&sound, &heard, devices);
 
             None
           }
@@ -1043,8 +1205,8 @@ async fn talk(
           }
         }
       }
-      Some((from, to, heard, speaker)) = talk.hearings.next() => {
-        if from != talk.parts.from() {
+      Some((part, from, to, heard, speaker)) = talk.hearings.next() => {
+        if part != talk.part || from != talk.parts.from() {
           None
         } else {
           talk.said.running = talk.said.running.saturating_sub(1);
@@ -1090,6 +1252,10 @@ async fn talk(
         None
       }
       Some(_) = talk.cards.next() => None,
+      Some((cut, person)) = talk.sorting.next() => {
+        talk.sorted(cut, person);
+        None
+      }
       Some(settled) = talk.settling.next() => {
         match settled.words.clone() {
           Err(why) => {

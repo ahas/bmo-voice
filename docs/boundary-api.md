@@ -745,6 +745,8 @@ a written line as it is made. A fourth times the words of a kept sound.
   sound again without them. A talk heard by a `service` sends it no name.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
   holds at most 1 MiB.
+- **A voice the caller holds to be a person's** comes in as a text message `{"person": <number>}`; that number of the
+  talk is a person's from then on, however it is heard (「The policy」).
 - **The lines said before** come in as a text message `{"lines": [<line>, …]}`, what was said to the speaker just
   before, oldest first, at most 3 of at most 200 characters each; the latest such message stands, and an empty list
   leaves none. Any other text is passed over. A caller may put first the line the speaker was last heard saying in an
@@ -763,6 +765,18 @@ a written line as it is made. A fourth times the words of a kept sound.
   A voice that speaks 0.3 s opens a part, from 300 ms before its first word, and the part is its own; while no part is
   open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
   last part, once every opened part was told or dropped and nobody speaks.
+- **A device's voice** (「The policy」) holds no part. It counts for none of `speaking`, the words so far, `rested`
+  and the lines said before, and a part's sound is silent where devices alone speak, 150 ms round people's speech
+  kept. A part open as its voice is found to be a device's ends there, its sound handled as the device's speech in
+  stretches of at most `sound_most_ms`, and the words said over it open a part of their own. A device's stretch open
+  as its voice becomes a person's is heard and told as a part.
+- **A device's speech** falls into stretches as parts do, each cut where it holds `sound_most_ms`, and is heard by no
+  transcriber. It is told as `{"type":"sound","id","from","to","beganMs","quietMs","sounds":[{"name":"Background
+  speech","code":"speech","score":1}],"voice"}`, `voice` the voice's number. A stretch whose own sound clears the
+  registration rule against a registered person is heard and told as a part instead, and that voice is a person's
+  from then on.
+- **Whether a device is being heard** is told as `{"type":"background","on"}`: true as a device's voice speaks, false
+  once none has for `gone_ms`.
 - **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","speaksOn",
   "afterMs","beganMs","quietMs","languageSure","timings","speaker","pauses"}`, in the order said.
 - **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
@@ -821,7 +835,7 @@ a written line as it is made. A fourth times the words of a kept sound.
   voice stopped and nobody speaks, `{"type":"rested","part"}` names it, once. A part told after it stands in its place,
   and one that could not be heard ends the wait.
 - **While nobody speaks,** `{"type":"quiet","to"}` is told every five seconds of sound: no part holds any sound before
-  the sample `to`, and no sound still to be told begins before it.
+  the sample `to`, and no sound still to be told begins before it, a device's speech included.
 - **What could not be done** is told as `{"type":"failed","code","reason"}`: a part that could not be heard, which is
   dropped; `turn-unjudged`, told once, where the turn model is not installed or does not run, parts then ending at
   `patienceMs`; or who speaks not being heard, `failed`, after which the socket closes.
@@ -1397,7 +1411,13 @@ again for, `hear_pause_ms`, the silence at which they are heard ahead of a pause
 `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
 held after the last voice, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one,
-and `rest_ms`, the silence after which a part with more to come is told rested.
+and `rest_ms`, the silence after which a part with more to come is told rested; and `background`, how a device's voice
+is told from a person's: `join_ms`, the longest break an utterance goes on over, `utterance_ms`, the shortest counted,
+`near_ms`, how long before an utterance a voice is still heard around, `latest`, the utterances a voice is held
+against, `covered_percent` and `mostly_percent`, the shares of an utterance from which a voice spoke over it and mostly
+so, `covered_least` and `mostly_least`, how many of the latest spoken over so make it a device's, `released_most`, at
+most how many of a full count make it a person's again, `same_voice_percent`, the share of a voice's speech along with
+the speaker from which an utterance says nothing of it, `sound_most_ms` and `gone_ms` (「Spoken talk」).
 And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `step_most_ms`, the longest slice
 its answer is walked in, `catch_up_ms`, the most one hearing takes, `behind_ms`, the waiting sound past which the log
 is told, `memory_seconds`, the latest speech heard again, `voice_memory_seconds`, a voice's latest speech heard again whatever its age,
@@ -1406,6 +1426,10 @@ is told, `memory_seconds`, the latest speech heard again, `voice_memory_seconds`
 The same table holds how a talk's other sounds are told (「Spoken talk」): `sound_every_ms`, `sound_window_ms`,
 `sound_least_ms`, `sound_starts`, `sound_ends`, `sound_ends_after_ms`, `sound_told_after_ms`,
 `sound_again_after_seconds` and `sounds_most`.
+A voice of a live talk is a device's where it goes on speaking while a known person does: every voice's utterances
+are held against every other voice heard around them, and only those of a voice an utterance of which cleared the
+registration rule in the talk are counted. Such a person, and a voice the caller holds to be a person's, is never a
+device's, and in a talk where nobody is known none is.
 No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 

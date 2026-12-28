@@ -175,6 +175,11 @@ fn clear<'a>(scores: &[(f32, &'a str)], threshold: f32, margin: f32) -> Option<&
   })
 }
 
+/// Whether the unit embedding `print` clears the registration rule against one of `enrolled`.
+pub fn registered(enrolled: &[Enrolled], print: &[f32], rules: Rules) -> bool {
+  clear(&ranked(enrolled, print), rules.threshold, rules.margin).is_some()
+}
+
 // The embedding added to a voice's running sum, weighted.
 fn add(sum: &mut Vec<f32>, embedding: &[f32], weight: f32) {
   sum.resize(sum.len().max(embedding.len()), 0.0);
