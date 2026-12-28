@@ -7,6 +7,7 @@ pub mod dropped;
 pub mod figures;
 pub mod laughter;
 pub mod numbers;
+mod parting;
 pub mod reading;
 pub mod sentences;
 pub mod spoken;

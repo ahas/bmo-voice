@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::figures::{Settled, is_figure_mark, said_word, spelled_out};
 use super::laughter::{Noises, Removed};
 use super::numbers::said_in_english;
+use super::parting::Parted;
 use super::reading::{Found, Language, VoiceName, attached_number, item_name, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted, unreadable_parts};
@@ -121,7 +122,7 @@ fn readings(names: &[VoiceName], language: Language) -> BTreeMap<String, Reading
   agreed
 }
 
-// Where a word of the line stands, in characters: what lies between two spaces, and every pair of them a spelling of
+// Where a word of the line stands, in characters: what `parting` takes for one, and every run of them a spelling of
 // the table runs across, since a row is keyed to a spelling that may itself hold a space. An item number written
 // onto a name is a word of its own.
 struct Word {
@@ -129,28 +130,16 @@ struct Word {
   end: usize,
 }
 
-fn words(characters: &[char], found: &[Found]) -> Vec<Word> {
+fn words(characters: &[char], parted: &Parted, found: &[Found]) -> Vec<Word> {
   let mut words: Vec<Word> = vec![];
-  let mut at = 0;
 
-  while at < characters.len() {
-    if characters[at].is_whitespace() {
-      at += 1;
-      continue;
-    }
-
-    let start = at;
-
-    while at < characters.len() && !characters[at].is_whitespace() {
-      at += 1;
-    }
-
-    match attached_number(&characters[start..at]) {
+  for stretch in parted.words() {
+    match attached_number(&characters[stretch.clone()]) {
       Some(number) => {
-        add_word(&mut words, found, start, start + number);
-        add_word(&mut words, found, start + number, at);
+        add_word(&mut words, found, stretch.start, stretch.start + number);
+        add_word(&mut words, found, stretch.start + number, stretch.end);
       }
-      None => add_word(&mut words, found, start, at),
+      None => add_word(&mut words, found, stretch.start, stretch.end),
     }
   }
 
@@ -297,6 +286,12 @@ pub fn convert(
   let characters = js::chars(line);
   let found = places(line, agreed.keys().map(String::as_str));
 
+  let spans = found.iter().map(|found| found.at..found.at + found.len).collect::<Vec<_>>();
+  let parted = Parted::of(&characters, &spans);
+  let between = |out: &mut String, from: usize, to: usize| {
+    out.extend((from..to).filter(|&at| !parted.unsaid(at)).map(|at| characters[at]));
+  };
+
   let mut out = String::new();
   let mut changed = vec![];
   let mut left = vec![];
@@ -304,22 +299,48 @@ pub fn convert(
   let mut previous = String::new();
   // Whether the word before names what an item number standing here is a number of.
   let mut names_number = false;
+  // How many changes stood before the word before this one was said.
+  let mut before_last = 0;
 
-  for word in words(&characters, &found) {
-    out.extend(characters[at..word.start].iter());
+  for word in words(&characters, &parted, &found) {
+    let gap = at..word.start;
+    let read_before = changed.len() > before_last;
+
+    between(&mut out, gap.start, gap.end);
     at = word.end;
+
+    // A mark that parts two words parts what reads them together too.
+    if parted.reach(gap.start) < gap.end {
+      previous.clear();
+    }
 
     while let Some(noise) = removed.next_if(|noise| noise.at <= word.start) {
       changed.push(unsaid_noise(noise));
     }
 
+    before_last = changed.len();
+
     let written = js::text(&characters[word.start..word.end]);
+
+    // A particle left alone behind a closing mark follows what was read before the mark.
+    if language == Language::Ko
+      && read_before
+      && closes(&characters[gap])
+      && standing_particle(&written) == Some(written.as_str())
+    {
+      let fitted = fitted_onto(&out, &written, &mut changed);
+
+      out.push_str(&fitted);
+      previous = written;
+      continue;
+    }
+
     let held: Vec<&Found> = found
       .iter()
       .filter(|found| found.at >= word.start && found.at + found.len <= word.end)
       .collect();
 
-    let attached = characters.get(word.end).is_some_and(|next| !next.is_whitespace());
+    let attached = characters.get(word.end) == Some(&'#');
     let item = item_name(&characters[word.start..word.end], &characters[word.end..]);
     let named = std::mem::replace(&mut names_number, attached || item.is_some());
 
@@ -343,7 +364,8 @@ pub fn convert(
     // Where the table has no row for a word, the figure rules say it: a Korean line's, since an English line's
     // figures are read in English by the review.
     if held.is_empty() && language == Language::Ko {
-      let said = said_word(&written, &previous, &js::text(&characters[word.end..]))?;
+      let after = js::text(&characters[word.end..parted.reach(word.end)]);
+      let said = said_word(&written, &previous, &after)?;
 
       match said {
         Settled::Said(said) => {
@@ -413,7 +435,7 @@ pub fn convert(
     }
   }
 
-  out.extend(characters[at..].iter());
+  between(&mut out, at, characters.len());
   changed.extend(removed.map(unsaid_noise));
 
   Ok(Converted {
@@ -439,9 +461,17 @@ fn as_written(line: &str) -> Converted {
   }
 }
 
+// Whether what parts two words is closing marks alone, with no space among them.
+fn closes(gap: &[char]) -> bool {
+  const CLOSING: &[char] =
+    &[')', '\u{FF09}', ']', '\'', '"', '\u{2019}', '\u{201D}', '\u{300D}', '\u{300F}'];
+
+  !gap.is_empty() && gap.iter().all(|character| CLOSING.contains(character))
+}
+
 // An item number read apart from the name it was written onto is said apart from it.
 fn part_from_name(characters: &[char], word: &Word, out: &mut String) {
-  if characters[..word.start].last().is_some_and(|before| !before.is_whitespace()) {
+  if characters[..word.start].last().is_some_and(|before| before.is_alphabetic()) {
     out.push(' ');
   }
 }

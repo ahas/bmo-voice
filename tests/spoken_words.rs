@@ -244,6 +244,11 @@ fn a_lines_language_is_the_one_more_of_its_words_are_written_in() {
   assert_eq!(Language::of_line("Job#5650 is live."), Some(Language::En));
   assert_eq!(Language::of_line("Job#5650"), None, "an item number alone says no language");
   assert_eq!(Language::of_line("   "), None);
+  assert_eq!(Language::of_line("배포했어(API·CI)."), Some(Language::Ko), "a chunk is one word");
+  assert_eq!(Language::of_line("API(GPT·Claude·Qwen)를 봤어"), Some(Language::Ko));
+  assert_ne!(Language::of_line("会議(API,CI)は終わった。"), Some(Language::En));
+  assert_eq!(Language::of_line("(Job#12·Job#34)"), None);
+  assert_eq!(Language::of_line("We don't ship (yet)."), Some(Language::En));
 
   let data = other_languages::lines();
   let undetermined = |text: &Value| {

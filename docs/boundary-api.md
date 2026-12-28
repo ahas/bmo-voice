@@ -502,7 +502,8 @@ any other way.
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
   `chatId`, `messageId` (the line, null while it awaits one), `kind`, `title` (null where none was given),
-  `voiceName`, `text` (what was spoken), `emotion`, `synthesisId`, `state`, `durationMs` (null until done),
+  `voiceName`, `text` (the written words), `spoken` (the words the voice says, its synthesis's own, null until they
+  stand), `emotion`, `synthesisId`, `state`, `durationMs` (null until done),
   `plays`, `awaitsLine`, `talkAccount`, `voiceMessageId`, `startedAt` and `finishedAt` (null until it ends).
   A read of one briefing whose sound is being made adds `soundBytes`, the bytes of it that stand so far, by whose
   growth a caller that waits for the sound tells that the line still goes on.

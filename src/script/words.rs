@@ -66,6 +66,7 @@ pub struct FigureWords {
   pub hour: String,
   pub ordinal: String,
   pub machines: String,
+  pub day: String,
   pub month: String,
   pub months_counted: String,
   pub item: String,

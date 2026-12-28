@@ -187,6 +187,8 @@ figures:
   ordinal: 번째
   # The counter of machines, native below ten and an age above it.
   machines: 대
+  # The day counter, whose figure is a day of a month or a count of days, said in Sino-Korean.
+  day: 일
   # The month counter, whose figure is a month.
   month: 월
   # The counter of months counted, said in Sino-Korean.

@@ -228,6 +228,8 @@ struct Counter {
   word: &'static str,
   reading: Reading,
   bounded: bool,
+  // Whether it is one only written straight onto its figure.
+  attached: bool,
 }
 
 // The counters that change how the figure before them is said; every other word takes the Sino-Korean
@@ -238,6 +240,7 @@ static COUNTERS: LazyLock<Vec<Counter>> = LazyLock::new(|| {
     word,
     reading: native,
     bounded: true,
+    attached: false,
   });
   let others = [
     (&figures.hour, hour as Reading, true),
@@ -250,8 +253,16 @@ static COUNTERS: LazyLock<Vec<Counter>> = LazyLock::new(|| {
     word,
     reading,
     bounded,
+    attached: false,
   });
-  let mut counters = natives.chain(others).collect::<Vec<_>>();
+  // A day is one only written onto its figure, since words apart from a figure open on the same syllable.
+  let day = Counter {
+    word: &figures.day,
+    reading: sino_korean,
+    bounded: true,
+    attached: true,
+  };
+  let mut counters = natives.chain(others).chain([day]).collect::<Vec<_>>();
 
   counters.sort_by_key(|counter| std::cmp::Reverse(counter.word.chars().count()));
   counters
@@ -268,10 +279,12 @@ fn ends_counter(rest: &str) -> bool {
 // The counter a figure stands before, directly or after one space, and how it asks the figure to be said;
 // none where the word after it is no counter.
 fn counter_reading(after: &str) -> Option<Reading> {
-  let word = after.strip_prefix(' ').unwrap_or(after);
+  let spaced = after.strip_prefix(' ');
+  let word = spaced.unwrap_or(after);
 
   COUNTERS
     .iter()
+    .filter(|counter| !counter.attached || spaced.is_none())
     .find(|counter| {
       word
         .strip_prefix(counter.word)

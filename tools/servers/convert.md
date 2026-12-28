@@ -3,15 +3,7 @@
 Shows what the engine's mechanical conversion makes of a line before it is spoken. It speaks nothing, asks no model
 and keeps nothing.
 
-**A line that is neither Korean nor English:** the engine has no reading rules for its language. Name the language
-in `language`, and where the line holds figures, an item number, code, a path or an address, write the whole line in
-`spoken` as a speaker of that language says it, in that language's own letters. A line without any of those is said as
-written.
-
-The engine converts every Korean and English line by code before it speaks, and no model reads it afterwards: a line sent with no
-`spoken` is said as the conversion made it, left words and all. A word no rule reads (an English word, a code, an
-address, a path) stays as written, and a Latin word left that way is read badly or not at all, so look here before you
-send a line that holds one. Hangul words are never touched: do not rewrite one.
+How words are written to be said aloud is in the manual of `bmo/speak` (`bmo use bmo/speak --describe`).
 
     bmo use voice/convert --json '{"text": "<the words as you would send them>"}'
 
@@ -21,9 +13,7 @@ send a line that holds one. Hangul words are never touched: do not rewrite one.
 - `language`: a language tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; default: the language the words are in. A
   line in another Latin-letter language with no `language` is read as English.
 
-The conversion puts in every row of the voice name table (`BMO` is read `비모`, `ahas` `하스`, and a capital-letter
-abbreviation the table has no row for, such as `PR`, by the names of its letters), says figures, dates and units, and
-leaves what no rule says whole and as written. The answer is plain text:
+The answer is plain text:
 
     language: ko
     converted: <the line as the conversion gave it>
@@ -33,18 +23,7 @@ leaves what no rule says whole and as written. The answer is plain text:
     spoken: <the words the voice would be handed>
 
 For a language other than Korean or English nothing is changed; what no voice can read is refused as
-`spoken-needed` unless you pass `spoken`. With your `spoken`, `left` lists what it had to write out: where the call is
-not refused, send that `spoken` as it is.
-
-In a Korean or English line, where `left` is nothing, send `text` alone. Where words are left, write only those words in Korean sounds (or the
-English the line is said in), leave every other word of `converted` as it stands, and send the whole line as
-`spoken`; call this entry again with `spoken` to see it pass the check before you send it.
-
-Where a name comes up again and again, set its reading once with `voice/reading_set`, so no later line needs a
-`spoken` for it.
-
-Where your voice is held to one language and the written words are in another, `spoken` is the whole line said in that
-language. It is not held against the written words and needs no look here.
+`spoken-needed` unless you pass `spoken`, and with your `spoken`, `left` lists what it had to write out.
 
 An answer with `isError: true` is a refusal and its text says why.
 

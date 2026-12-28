@@ -9,7 +9,7 @@ use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::spoken::holds_korean;
+use super::spoken::{holds_korean, is_syllable};
 use super::unconverted::is_mark;
 use super::words::VOICE_SCRIPT;
 
@@ -179,7 +179,7 @@ pub(super) fn item_name(word: &[char], after: &[char]) -> Option<(usize, &'stati
 }
 
 // A letter of the Latin alphabet, in its plain or its full-width form.
-fn is_latin_letter(character: char) -> bool {
+pub(super) fn is_latin_letter(character: char) -> bool {
   character.is_ascii_alphabetic()
     || ('\u{FF21}'..='\u{FF3A}').contains(&character)
     || ('\u{FF41}'..='\u{FF5A}').contains(&character)
@@ -250,8 +250,8 @@ pub struct Found<'a> {
 
 /// One walk of `text` answering every place any of `spellings` stands as a spelling of its own, in the order they
 /// stand in it (docs/voice-plan.md, 「How names are said」). A spelling is whole where nothing that is a letter or
-/// a figure stands before it and no roman letter or figure follows it, so a Korean particle may be written onto
-/// one, and a spelling holding a hyphen, a dot, a space or a figure is matched as it is keyed. Matches are made
+/// a figure stands before it, save a Korean syllable before a spelling that opens on a roman letter, and no roman
+/// letter or figure follows it, so a Korean particle may be written onto one, and a spelling holding a hyphen, a dot, a space or a figure is matched as it is keyed. Matches are made
 /// without regard to case, as the table is keyed, and where two spellings stand at one place the longer is taken,
 /// so a name that holds a shorter one inside it is taken whole.
 pub fn places<'a>(text: &str, spellings: impl IntoIterator<Item = &'a str>) -> Vec<Found<'a>> {
@@ -269,9 +269,12 @@ pub fn places<'a>(text: &str, spellings: impl IntoIterator<Item = &'a str>) -> V
 
   while at < characters.len() {
     let free = at == 0 || !letter_or_figure(characters[at - 1]);
-    let matched = free
-      .then(|| spellings.iter().find(|(_, spelling)| name_at(&characters, at, spelling)))
-      .flatten();
+    // Roman letters written straight onto a Korean word open a word of their own.
+    let after_korean = !free && is_syllable(characters[at - 1]);
+    let matched = spellings.iter().find(|(_, spelling)| {
+      (free || after_korean && spelling.first().is_some_and(char::is_ascii_alphabetic))
+        && name_at(&characters, at, spelling)
+    });
 
     let Some((spelling, spelling_characters)) = matched else {
       at += 1;

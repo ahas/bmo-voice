@@ -3755,7 +3755,15 @@
               "string",
               "null"
             ],
-            "description": "What was spoken; null on a briefing the engine did not speak."
+            "description": "The written words of the line it speaks; null on a briefing the engine did not speak."
+          },
+          "spoken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words the voice says (`docs/boundary-api.md`, 「The spoken words」), its synthesis's own; null until they\nstand and on a briefing the engine did not speak.",
+            "default": null
           },
           "emotion": {
             "type": [

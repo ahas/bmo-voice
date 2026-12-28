@@ -4,6 +4,7 @@
 //! around it may change, and only as the rules change them. It only finds; the spoken words are a model's to write.
 
 use super::numbers::CODE_MARKS;
+use super::parting::Parted;
 use super::reading::Language;
 use super::spoken::{CODE_CLOSE, CODE_OPEN, holds_korean, is_syllable, particle_forms, syllables};
 
@@ -190,6 +191,7 @@ impl KeptWords for Korean {
   fn kept(&self, written: &str, agreed: &[(String, String)]) -> Vec<Kept> {
     let characters = written.chars().collect::<Vec<_>>();
     let read = read_written(&characters, agreed);
+    let parted = Parted::of(&characters, &[]);
     let mut kept = vec![];
     let mut at = 0;
 
@@ -205,7 +207,12 @@ impl KeptWords for Korean {
         at += 1;
       }
 
-      if !is_code(&characters[start..at]) {
+      let said = (start..at)
+        .filter(|&at| !parted.unsaid(at))
+        .map(|at| characters[at])
+        .collect::<Vec<_>>();
+
+      if !is_code(&said) {
         let word = characters[start..at].iter().collect::<String>();
 
         kept.extend(runs(&read[start..at], &word));

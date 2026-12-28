@@ -159,9 +159,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   words」): the mechanical conversion puts a row into a line wherever the line's own words hold its spelling and the
   row says the whole word (`「The mechanical conversion」`), and what it leaves is read by the caller, who writes the
   words the voice says (`docs/boundary-api.md`, 「The spoken words」). A spelling is held where nothing
-  that is a letter or a figure stands before it and no roman letter or figure follows it, so a Korean particle may be
-  written onto one; matches are made without regard to case, as the table is keyed, and where two stand at one place
-  the longer is taken. A row the line holds no spelling of stands out of the line, and a row whose reading the check
+  that is a letter or a figure stands before it, save a Korean syllable before a spelling that opens on a roman
+  letter, and no roman letter or figure follows it, so a Korean particle may be written onto one; matches are made
+  without regard to case, as the table is keyed, and where two stand at one place the longer is taken. A row the line holds no spelling of stands out of the line, and a row whose reading the check
   refuses for its own spelling, a figure in it not said as written, is put into no line.
 - **A reading a caller sets for a word nothing held is a row,** for the spelling the word is written with, so the same
   name is read the same way next time, by the conversion and with no model asked. What a caller writes for one line's
@@ -200,7 +200,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   roman word too, and a point, comma or colon closing it is the sentence's.
 - **How each is said** is the reading table's (`data/ko/voice-script.yaml`): whole numbers in Sino-Korean grouped by
   ten-thousands; an item number with its counter; a count before a native counter in native Korean up to 99; a
-  month by its own words; a decimal as its whole part and its figures one by one, three parts or more as a version;
+  day (`일` written onto its figure) in Sino-Korean; a month by its own words; a decimal as its whole part and its figures one by one, three parts or more as a version;
   a fraction; a date year first; an hour native from 1 to 12 and Sino-Korean otherwise; a clock time; a ratio; a
   range; percent, degrees, currency and a leading minus. A counter is a word of its own, and the particle after a
   figure follows its reading.
@@ -252,8 +252,15 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   conversion made of its written words. The rows it
   reads are the whole table, read once for the line, and what it gave stands with the row
   (`docs/store.md`, `voice_syntheses`).
-- **A row is put in only where it says a whole word.** A word is what stands of the line between two spaces, and every
-  pair of them one spelling runs across, since a row is keyed to a spelling that may itself hold a space. The
+- **Where words part.** At white space; at round brackets, quotation marks and the middle dot; at a comma that is
+  not between figures; at a dot that is not between roman letters or figures and opens no decimal; and where a roman
+  letter or `#` is written straight onto a Korean syllable. A pair of square brackets parts words and is left out of
+  the converted line where nothing, a Korean word or a mark of the sentence stands outside it. What lies between two
+  spaces is never parted where it holds a slash, a backslash, a backtick, `_`, `=`, `@`, `<`, `>`, `{`, `}`, `|`, a
+  call's empty brackets or code the script marks. A figure and the counter after it, and a name's figures, are read
+  across none of these marks, and a particle left alone behind a closing mark follows the reading before it.
+- **A row is put in only where it says a whole word.** A word is what stands of the line between two such partings,
+  and every run of them one spelling runs across, since a row is keyed to a spelling that may itself hold a space. The
   spelling must fill the word, matched without regard to case as the table is keyed, the longer spelling winning where
   two stand at one place; the sentence's own punctuation at either end is not the word's to say, and the line's own
   letters written onto the word stand on as written, a particle among them. Where a row says only part of a word

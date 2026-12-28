@@ -11,7 +11,7 @@ situations = [
   "a name the voice reads wrongly",
 ]
 always = true
-text = "Your own voice is bmo/speak, another voice voice/generate, and a transcription bmo listen. Before saying words that hold a Latin-letter word, a code, a path or an address, look at them with voice/convert, rewrite only the words it left and pass the line as `spoken`; in a language other than Korean or English, name it in `language`, and where the words hold figures, an item number, code, a path or an address, write the whole line in `spoken` as it sounds in that language; set the reading of a name that comes up again and again with voice/reading_set; record a word you misheard with voice/hearing_learn, after you answered."
+text = "Your own voice is bmo/speak, another voice voice/generate, and a transcription bmo listen. How words are written to be said aloud is in the manual of bmo/speak; voice/convert shows what a line converts to before you send it; set the reading of a name that comes up again and again with voice/reading_set; record a word you misheard with voice/hearing_learn, after you answered."
 
 [[memory]]
 key = "voice.video-narration"

@@ -32,7 +32,7 @@ use super::synthesis_clocks::{HandClock, long_on};
 const KEY: &str = "a-speech-key";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Answers {
+pub(crate) enum Answers {
   Sound,
   Refusal,
   Nothing,
@@ -42,9 +42,9 @@ enum Answers {
 }
 
 /// A stand-in speech API: what it was asked, and whether the one call it never answers was let go.
-struct Api {
+pub(crate) struct Api {
   answers: Answers,
-  asked: Mutex<Vec<(Option<String>, Value)>>,
+  pub(crate) asked: Mutex<Vec<(Option<String>, Value)>>,
   let_go: AtomicBool,
   release: tokio::sync::Notify,
 }
@@ -116,7 +116,7 @@ async fn speech(State(api): State<Arc<Api>>, headers: HeaderMap, Json(body): Jso
   }
 }
 
-async fn speech_api(answers: Answers) -> (Arc<Api>, SocketAddr) {
+pub(crate) async fn speech_api(answers: Answers) -> (Arc<Api>, SocketAddr) {
   let api = Arc::new(Api {
     answers,
     asked: Default::default(),

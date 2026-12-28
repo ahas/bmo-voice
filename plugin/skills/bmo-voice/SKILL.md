@@ -8,16 +8,8 @@ description: How the hosted voice tools make your own voice, another voice and a
 The voice engine keeps trained voices and speaks text in them on the voice nodes' servers. A synthesis is
 answered at once; its sound follows, and the synthesis says when it is done.
 
-**A line that is neither Korean nor English** has no reading rules: name its language in `language`, and where the
-line holds figures, an item number, code, a path or an address, write the whole line in `spoken` as it sounds in that
-language. The rest of this section is about Korean and English lines.
-
-Write the line as you would write it for the eye. The engine first converts it mechanically, with no model: its
-name table says the names it holds a reading for (`BMO` as 비모, `ahas` as 하스), its rules say every number, date,
-unit and capital-letter abbreviation that has one settled reading, and the converted words are what the voice says.
-What the conversion cannot say it leaves as written, so you review the reading once before you send: run
-`voice/convert` on the line, read what it `left`, and send the words as the ear says them in `spoken`. A name worth
-keeping is set once with `voice/reading_set`, and the next line says it with no help.
+How the words of a line are written for a voice, in any language, is in the manual of `bmo/speak`
+(`bmo use bmo/speak --describe`).
 
 ## Hosted tools
 

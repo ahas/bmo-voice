@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::figures;
+use super::parting::pieces;
 use super::reading::Language;
 use super::spoken::{carried, syllables};
 use super::words::{FigureWords, Unfilled, VOICE_SCRIPT};
@@ -51,7 +52,6 @@ impl Language {
 // A whole number with or without thousands commas, the parts after each point, and a percent sign after them.
 static NUMBER: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)*%?").expect("a number"));
-static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\S+").expect("a word"));
 
 // The marks code is written with; a word holding one is code, said in a few words or left out.
 pub(super) const CODE_MARKS: &[char] =
@@ -91,8 +91,8 @@ fn by_figure(figures: &str) -> bool {
 fn numbers(text: &str) -> Vec<Number<'_>> {
   let mut found = vec![];
 
-  for word in WORD.find_iter(text).filter(|word| !names_or_code(word.as_str())) {
-    for number in NUMBER.find_iter(word.as_str()) {
+  for piece in pieces(text).into_iter().filter(|piece| !names_or_code(piece.word)) {
+    for number in NUMBER.find_iter(piece.word) {
       let written = number.as_str();
       let figures = written.trim_end_matches('%');
 
@@ -100,7 +100,7 @@ fn numbers(text: &str) -> Vec<Number<'_>> {
         written,
         parts: figures.split('.').map(|part| part.replace(',', "")).collect(),
         percent: figures.len() < written.len(),
-        after: &text[word.start() + number.end()..],
+        after: &text[piece.start + number.end()..piece.reach],
       });
     }
   }

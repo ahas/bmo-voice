@@ -834,8 +834,12 @@ pub struct Briefing {
   pub title: Option<String>,
   /// The voice it is spoken in; null on a briefing the engine did not speak.
   pub voice_name: Option<String>,
-  /// What was spoken; null on a briefing the engine did not speak.
+  /// The written words of the line it speaks; null on a briefing the engine did not speak.
   pub text: Option<String>,
+  /// The words the voice says (`docs/boundary-api.md`, 「The spoken words」), its synthesis's own; null until they
+  /// stand and on a briefing the engine did not speak.
+  #[serde(default)]
+  pub spoken: Option<String>,
   pub emotion: Option<String>,
   /// The synthesis that speaks it; null on a briefing the engine did not speak.
   pub synthesis_id: Option<i64>,

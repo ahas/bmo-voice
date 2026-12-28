@@ -25,7 +25,7 @@ use tower::ServiceExt;
 
 use super::scratch::{Scratch, address_of};
 use super::speech_api::{body_of, posted, speech_server};
-use super::speech_road::{NAMED, voice};
+use super::speech_road::{Answers, NAMED, speech_api, voice};
 
 pub(crate) const TOKEN: &str = "a-test-token";
 const ROOM: i64 = -500;
@@ -1294,4 +1294,54 @@ async fn a_line_of_laughter_alone_is_laughed_only_by_a_voice_that_laughs() {
       "{refused}: {answer}"
     );
   }
+}
+
+#[tokio::test]
+async fn one_sentence_is_handed_to_the_voice_in_the_same_words_on_every_road() {
+  let written = "커밋(API)이 29일(화)에 [Job#1234] 'Job#12'를 우리BMO가 닫았어.";
+  let said = "커밋(에이피아이)가 이십구일(화)에 작업 천이백 삼십사번 '작업 십이번'을 우리비모가 닫았어.";
+  let scratch = Scratch::new().await;
+  let (api, at) = speech_api(Answers::Sound).await;
+  let served = served(&scratch).await;
+
+  voice(&served.context, "reader", &super::speech_road::declaration(at, NAMED)).await;
+
+  store::voices::seed_names(&served.context.db, &store::voices::seeds(), 0)
+    .await
+    .expect("the seeds are given");
+
+  let engine = router(served);
+  let handed = || {
+    let asked = std::mem::take(&mut *api.asked.lock().unwrap());
+
+    asked
+      .iter()
+      .map(|(_, body)| body["input"].as_str().expect("an input"))
+      .collect::<Vec<_>>()
+      .join(" ")
+  };
+
+  for (kind, line) in [("summary", None), ("full", Some(7)), ("speech", None)] {
+    let asked =
+      json!({ "voiceName": "reader", "text": written, "chatId": ROOM, "messageId": line, "kind": kind });
+    let (status, briefing) = call(&engine, "POST", "/briefings", Some(asked)).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{kind}: {briefing}");
+
+    let over = ended(&engine, briefing["id"].as_i64().expect("an id")).await;
+
+    assert_eq!((&over["text"], &over["spoken"]), (&json!(written), &json!(said)), "{kind}");
+    assert_eq!(handed(), said, "{kind}");
+  }
+
+  let (_, converted) = call(&engine, "POST", "/spoken-conversions", Some(json!({ "text": written }))).await;
+
+  assert_eq!(converted["spoken"], json!(said), "{converted}");
+
+  let streamed = json!({ "voiceName": "reader", "text": written }).to_string().into_bytes();
+  let answer = posted(&engine, "/speech-streams", "application/json", streamed).await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+  body_of(answer).await;
+  assert_eq!(handed(), said, "a speech stream");
 }

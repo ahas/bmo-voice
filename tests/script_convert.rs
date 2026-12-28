@@ -644,3 +644,67 @@ fn written_laughter_is_a_change_that_says_nothing_in_a_language_with_rules_and_w
   assert_eq!(changed(&other), vec!["hahaha→:laughter"]);
   assert_eq!(left(&other), Vec::<String>::new());
 }
+
+/// Converts a Korean line and expects every word of it said as `expected`, with nothing the check finds.
+fn said_and_held(written: &str, expected: &str) {
+  said_whole(written, expected);
+  assert_eq!(
+    found(written, expected, Language::Ko).expect("the figure templates fill"),
+    None,
+    "{written}"
+  );
+}
+
+#[test]
+fn a_word_parts_at_brackets_quotation_marks_and_the_dots_of_a_sentence() {
+  said_and_held("고쳤어(Job#1234).", "고쳤어(작업 천이백 삼십사번).");
+  said_and_held("[Job#1234] 고쳤어", "작업 천이백 삼십사번 고쳤어");
+  said_and_held("[Job #1234].", "작업 천이백 삼십사번.");
+  said_and_held("개(Job#12·Job#34)를", "개(작업 십이번·작업 삼십사번)을");
+  said_and_held("봤어,Job#12", "봤어,작업 십이번");
+  said_and_held("커밋(API)이", "커밋(에이피아이)가");
+  said_and_held("API(문서)를", "에이피아이(문서)를");
+  said_and_held("“API”를", "“에이피아이”를");
+  said_and_held("하스(ahas)가", "하스(하스)가");
+  said_and_held("BMO(비모)는", "비모(비모)는");
+  said_and_held("29일(화)에", "이십구일(화)에");
+  said_and_held("'Job#1234'를", "'작업 천이백 삼십사번'을");
+}
+
+#[test]
+fn a_day_is_read_only_written_onto_its_figure() {
+  said_and_held("29일에", "이십구일에");
+
+  let spaced = convert::convert("3 일정", Language::Ko, &voices::seeds(), &Noises::default())
+    .expect("the figure templates fill");
+
+  assert_eq!(spaced.line, "3 일정");
+  assert_eq!(left(&spaced), vec!["3:several"]);
+}
+
+#[test]
+fn latin_letters_written_onto_a_korean_word_open_a_word() {
+  said_and_held("새API를", "새에이피아이를");
+  said_and_held("작업Job#12를", "작업작업 십이번을");
+  said_and_held("작업#12", "작업 십이번");
+  said_and_held("우리BMO가", "우리비모가");
+}
+
+#[test]
+fn code_an_address_and_a_dotted_name_are_never_parted() {
+  for written in [
+    "example.com",
+    "foo()를",
+    "arr[0]",
+    "docs/a(b)",
+    "(https://example.com/a)",
+    "1.1.0-0.nightly.20261202",
+  ] {
+    let conversion = convert::convert(written, Language::Ko, &voices::seeds(), &Noises::default())
+      .expect("the figure templates fill");
+
+    assert_eq!(conversion.line, written);
+    assert_eq!(conversion.left.len(), 1, "{written}");
+    assert_eq!(conversion.left[0].written, written);
+  }
+}
