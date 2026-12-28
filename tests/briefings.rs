@@ -24,7 +24,7 @@ use sqlx::{Connection, Executor};
 use tower::ServiceExt;
 
 use super::scratch::{Scratch, address_of};
-use super::speech_api::{body_of, posted, speech_server};
+use super::speech_api::{body_of, posted, speech_server, until};
 use super::speech_road::{Answers, NAMED, speech_api, voice};
 
 pub(crate) const TOKEN: &str = "a-test-token";
@@ -911,14 +911,16 @@ async fn a_stop_of_summaries_leaves_a_waiting_full_reading_going_and_tells_its_k
 
   assert_eq!((status, ids), (StatusCode::OK, vec![&json!(summary_id)]), "{stopped}");
 
-  // The full reading goes on: it is still asked of its speech API after the stop.
+  // The full reading goes on: it is still asked of its speech API after the stop. Its state is stored after its wait
+  // is, so the stored one is waited for.
+  until("the full reading is stored as speaking", async || {
+    call(&engine, "GET", &format!("/briefings/{full_id}"), None).await.1["state"] == "speaking"
+  })
+  .await;
+
   let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", full["synthesisId"]), None).await;
 
   assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("speaking"), &json!("speech")), "{read}");
-
-  let (_, kept) = call(&engine, "GET", &format!("/briefings/{full_id}"), None).await;
-
-  assert_eq!(kept["state"], "speaking", "{kept}");
 
   let (_, page) = call(&engine, "GET", "/events?kinds=briefing.ended,briefings.stopped", None).await;
   let told: Vec<(&str, &Value)> = page["items"]
