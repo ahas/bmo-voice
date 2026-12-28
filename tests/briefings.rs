@@ -707,6 +707,17 @@ async fn a_stop_ends_a_rooms_waiting_briefings_and_tells_it() {
 
   assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("speaking"), &json!("speech")), "{read}");
 
+  // A briefing reads its state from the store, which is written a moment after its speaking begins.
+  let other_speaks = async {
+    while call(&engine, "GET", &format!("/briefings/{there_id}"), None).await.1["state"] != "speaking" {
+      tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+  };
+
+  tokio::time::timeout(Duration::from_secs(10), other_speaks)
+    .await
+    .expect("the other room's line speaks");
+
   let (status, stopped) = call(&engine, "POST", "/briefings/stop", Some(json!({ "chatId": ROOM }))).await;
 
   assert_eq!(status, StatusCode::OK, "{stopped}");
