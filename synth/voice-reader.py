@@ -725,7 +725,7 @@ class Mouth:
 
             outcome, take = stray.settled(flag.kind, place.ratios, ahead, place.given_up)
             place.given_up = outcome != "again"
-            high = f" at {flag.ratio:.1f} times the voice's pitch" if flag.kind == "jump" else ""
+            high = f" at {flag.ratio:.1f} times the voice's pitch" if np.isfinite(flag.ratio) else ""
             journal(f"a stray {flag.kind}{high}, reading {len(place.ratios)} of its place: "
                     f"{outcome}{'' if take is None else f' reading {take + 1}'}")
 

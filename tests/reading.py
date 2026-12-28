@@ -325,7 +325,7 @@ class StrayTest(unittest.TestCase):
     def test_a_place_is_not_read_again_where_the_sound_still_to_play_would_run_out(self) -> None:
         self.assertEqual(stray.settled("breath", [np.inf], 0.1, False), ("mute", None))
         self.assertEqual(stray.settled("breath", [np.inf], 2.0, False), ("again", None))
-        self.assertEqual(stray.settled("jump", [3.0], 0.1, False), ("again", None))
+        self.assertEqual(stray.settled("jump", [3.0], 0.1, False), ("pass", 0))
         self.assertEqual(stray.settled("jump", [2.6, 3.0], 0.1, False), ("pass", 0))
 
 

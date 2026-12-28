@@ -109,8 +109,8 @@ class Reference:
 
 @dataclass(frozen=True)
 class Flag:
-    """A stray sound: `breath`, `long`, `loud` or `jump`, the frame to read again from, and how many times the reference
-    pitch a jump stands."""
+    """A stray sound: `breath`, `long`, `loud` or `jump`, the frame to read again from, and how many times the pitch it
+    is held against a breath or a jump stands, infinite for an unvoiced one."""
 
     kind: str
     frame: int
@@ -238,9 +238,11 @@ class Judge:
         kind = None
 
         # A breath is held against the voice's usual pitch too, since lively speech before it raises the recent one.
+        breath_pitch = min(reference.pitch, reference.usual)
+
         if (voiced and state.after_pause and loudness < reference.level - BREATH_UNDER_DB
-                and pitch >= BREATH_PITCH * min(reference.pitch, reference.usual)):
-            kind = "breath"
+                and pitch >= BREATH_PITCH * breath_pitch):
+            kind, ratio = "breath", pitch / breath_pitch
         elif voiced and ratio >= JUMP_PITCH and loudness >= reference.level - JUMP_UNDER_DB:
             kind = "jump"
 
@@ -367,9 +369,8 @@ class Place:
 def settled(kind: str, ratios: list, ahead: float | None, given_up: bool) -> tuple[str, int | None]:
     """What is done with a place whose readings so far were all stray, `ratios` one a reading: read it `again`, `mute`
     its breath, or let the jump `pass` in the reading the answer names. It is read again `TRIES` times, but not where the
-    `ahead` seconds of sound still to play (None before the line's first) would run out meanwhile, a jump's first time
-    excepted; giving up, the jump's lowest reading passes, and afterwards the one at hand."""
-    hurried = ahead is not None and ahead < READING_S and (kind != "jump" or len(ratios) > 1)
+    `ahead` seconds of sound still to play (None before the line's first) would run out meanwhile; giving up, the jump's lowest reading passes, and afterwards the one at hand."""
+    hurried = ahead is not None and ahead < READING_S
 
     if not (given_up or hurried or len(ratios) > TRIES):
         return "again", None
