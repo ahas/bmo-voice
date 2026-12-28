@@ -297,14 +297,15 @@ describe("a briefing's sound under an audio session", () => {
     ["the page hides", () => shownPage("hidden")],
     ["it is paused", (sound: BriefingSound) => sound.pause()],
     ["the device mutes it", (sound: BriefingSound) => void (sound.muted = true)],
-    ["it is let go", (sound: BriefingSound) => sound.release()]
+    ["it is let go", (sound: BriefingSound) => sound.release()],
+    ["it ends", (_: BriefingSound, element: HTMLAudioElement) => void element.dispatchEvent(new Event("ended"))]
   ])("mixes with other sound as it plays, and no longer once %s", async (_, end) => {
-    const { sound, set } = session();
+    const { sound, element, set } = session();
 
     await sound.play();
     expect(set.type).toBe("transient");
 
-    end(sound);
+    end(sound, element);
     expect(set.type).toBe("auto");
     sound.release();
   });
