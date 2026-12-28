@@ -824,6 +824,62 @@ describe("a live talk's line", () => {
     expect(held.desk.queued()).toEqual(["briefing:8"]);
   });
 
+  test("of a room talked in here never sounds, though the account is said to hold no talk", async () => {
+    const held = talkLineDesk({ talkHeld: async () => false, talkHere: (chatId) => chatId === 42 });
+
+    await held.desk.hear(line(7));
+
+    expect(held.sounds).toEqual([]);
+  });
+
+  test("playing or waiting goes as a talk begins in its room here, and a summary and another room's line play", async () => {
+    const held = talkLineDesk({ talkHeld: async () => false });
+
+    await held.desk.hear(line(7));
+    await held.desk.hear(line(8));
+    await held.desk.hear(of(9, 42));
+    await held.desk.hear({ ...line(10), chatId: 43 });
+
+    held.desk.talkBeginsHere(42);
+    await settled();
+
+    expect(held.sounds[0]?.paused).toBe(true);
+    expect(held.desk.playing()).toBe("briefing:9");
+    expect(held.desk.queued()).toEqual(["briefing:10"]);
+  });
+
+  test("that gave the turn up goes as a talk begins in its room here, and one the browser refused stays", async () => {
+    const away = talkLineDesk({ talkHeld: async () => false });
+    const refused = talkLineDesk({ talkHeld: async () => false }, (src, on) => new RefusingSound(src, on));
+
+    await away.desk.hear(line(7));
+    away.sounds[0]!.paused = true;
+    away.sounds[0]!.on.gaveWay();
+    await refused.desk.hear(line(7));
+    await settled();
+
+    away.desk.talkBeginsHere(42);
+    refused.desk.talkBeginsHere(42);
+
+    expect(away.desk.playing()).toBeNull();
+    expect(refused.shown()?.phase).toBe("blocked");
+  });
+
+  test("cut off before a talk began here stays for a press as its end is told", async () => {
+    let talked = false;
+    const held = talkLineDesk({ talkHeld: async () => false, talkHere: () => talked });
+
+    await held.desk.hear({ ...line(7), sounding: true });
+    held.sounds[0]!.on.failed();
+    talked = true;
+    held.desk.talkBeginsHere(42);
+    held.desk.ended({ id: 7, state: "done" });
+    await settled();
+
+    expect(held.sounds.map((one) => one.played)).toEqual([1]);
+    expect(held.shown()?.phase).toBe("paused");
+  });
+
   test("never plays where the room's briefings were stopped while the answer was awaited", async () => {
     let answer: (on: boolean) => void = () => undefined;
     const held = talkLineDesk({ talkHeld: () => new Promise((resolve) => (answer = resolve)) });

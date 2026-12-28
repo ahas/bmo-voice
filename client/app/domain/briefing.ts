@@ -4,6 +4,7 @@ import { playAlone } from "bmo-ui/app/domain/player";
 
 import { followBriefingMute, useBriefingMute } from "./briefing-mute";
 import { consoleAddress, followEngine, soundAddress } from "./engine";
+import { talksHere } from "./live-talk-here";
 import { oneVoice } from "./one-voice";
 import { followPageSound, pagePlayers, pageSoundPlaying } from "./page-sound";
 import { briefingWay, quietRoute } from "./quiet-sound";
@@ -384,6 +385,8 @@ export interface DeskDeps {
   muted: () => boolean;
   // Whether a live talk is on in this tab, during which one that comes by itself plays without a sound.
   talking?: () => boolean;
+  // Whether a page of this browser holds a live talk in the room, which alone sounds that room's lines.
+  talkHere?: (chatId: number) => boolean;
   // Whether the account holds the room's live talk, on any of its devices; it answers false rather than failing.
   talkHeld: (chatId: number) => Promise<boolean>;
   // How a talk's line stands on this device, told to the account's other tabs, with the second it is heard at as it
@@ -441,6 +444,8 @@ interface Current {
   stopped: boolean;
   // Whether what waited behind it as it stopped has been offered to the other tabs.
   offered: boolean;
+  // Whether it gave the browser's turn up and asks for it again by itself; a talk's line is told by `awayAt`.
+  returns: boolean;
   // Whether it has stopped once, after which its room is no longer this tab's for its sake: the room's next ones may
   // stand in another tab by then.
   roomLeft: boolean;
@@ -610,7 +615,7 @@ export class BriefingDesk {
 
     // The tab may have closed, or the briefing been stopped, while the talk was asked about. The tab that talks plays
     // its talk's lines itself; one taken here is not played again after the talk.
-    if (this.closed || this.stopped(heard) || (talkLine && this.inTalk())) return null;
+    if (this.closed || this.stopped(heard) || this.talkedHere(heard) || (talkLine && this.inTalk())) return null;
 
     return {
       key,
@@ -704,7 +709,7 @@ export class BriefingDesk {
     // Pressed meanwhile, it plays as its turn comes.
     if (heard === null || !this.shelved.has(key)) return;
 
-    if (!goesOn || this.inTalk() || isOld(heard, this.deps.now())) {
+    if (!goesOn || this.inTalk() || this.talkedHere(heard) || isOld(heard, this.deps.now())) {
       this.owed.add(key);
 
       return;
@@ -733,6 +738,10 @@ export class BriefingDesk {
     const asked = this.deps.talkHeld(chatId);
 
     return (this.heldAnswered = this.heldAnswered.then(() => asked));
+  }
+
+  private talkedHere(heard: HeardBriefing): boolean {
+    return heard.speech && this.deps.talkHere?.(heard.chatId) === true;
   }
 
   // Whether a stop of its room or of every room came at or after its `at`.
@@ -842,8 +851,8 @@ export class BriefingDesk {
 
     const name = others.offer(left, stays);
     const won = (await Promise.all(left.map((heard) => this.win(heard, name, false)))).filter(
-      // A stop may have come after it was won, while the others were not decided yet.
-      (playable) => playable !== null && playable.heard !== null && !this.stopped(playable.heard)
+      // A stop or a talk may have come after it was won, while the others were not decided yet.
+      (playable) => playable !== null && playable.heard !== null && !this.stopped(playable.heard) && !this.talkedHere(playable.heard)
     );
 
     this.offering = this.offering.filter((heard) => !left.includes(heard));
@@ -906,6 +915,18 @@ export class BriefingDesk {
     this.putAway(current);
     this.queue([{ playable, byItself }, ...this.waiting]);
     void this.next();
+  }
+
+  // A live talk of the room began in a page of this browser. The room's lines waiting here go, and so does the one
+  // standing, unless it waits for a press.
+  talkBeginsHere(chatId: number): void {
+    const goes = ({ key, heard }: Playable): boolean => heard?.speech === true && heard.chatId === chatId && !this.shelved.has(key);
+
+    this.queue(this.waiting.filter((one) => !goes(one.playable)));
+
+    const { current } = this;
+
+    if (current !== null && goes(current.playable) && (!current.stopped || current.returns)) this.finish(current.playable.key);
   }
 
   // What this tab has was kept from playing by another tab's voice.
@@ -1171,7 +1192,16 @@ export class BriefingDesk {
         void this.dropAllLate();
       },
       delayed: () => this.delayed(),
-      gaveWay: () => (playable.talkLine === null ? this.paused(current) : void this.awaitReturn(current)),
+      gaveWay: () => {
+        if (playable.talkLine !== null) {
+          void this.awaitReturn(current);
+
+          return;
+        }
+
+        current.returns = true;
+        this.paused(current);
+      },
       // A talk's line has no player to stay in, so it goes at once.
       ended: () => {
         current.played = true;
@@ -1184,7 +1214,7 @@ export class BriefingDesk {
     });
 
     sound.muted = silent;
-    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, roomLeft: false, byItself, pressed: false, awayAt: null, told: null, starved: false, placeDue: false };
+    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, returns: false, roomLeft: false, byItself, pressed: false, awayAt: null, told: null, starved: false, placeDue: false };
     this.current = current;
 
     if (playable.talkLine === null) this.show(current, held || shelved ? "paused" : "loading");
@@ -1275,6 +1305,7 @@ export class BriefingDesk {
   // It plays or waits its turn, so it is no longer away, nor a shelved one nobody has pressed.
   private asked(current: Current): void {
     current.awayAt = null;
+    current.returns = false;
     this.shelved.delete(current.playable.key);
     this.goOn(current);
   }
@@ -1738,6 +1769,7 @@ export function useBriefings(t: Translate): void {
   const { muted: mute } = useBriefingMute();
   const stopFollowingMute = followBriefingMute(mute);
   const route = quietRoute();
+  const talks = talksHere((chatId) => desk.talkBeginsHere(chatId));
   // Made as the layout stands, so it hears what a closing tab hands over.
   const { desk, close } = oneVoice(
     (deps) => new BriefingDesk(deps),
@@ -1751,6 +1783,7 @@ export function useBriefings(t: Translate): void {
       pagePlaying: pageSoundPlaying,
       muted: () => mute.value,
       talking: () => talking.value,
+      talkHere: talks.has,
       talkHeld: askTalkHeld,
       sounds: talkVoiceSender(),
       channel: browserChannel,
@@ -1819,6 +1852,7 @@ export function useBriefings(t: Translate): void {
     stopFollowingEngine();
     stopFollowingPageSound();
     stopFollowingMute();
+    talks.close();
 
     close();
   });

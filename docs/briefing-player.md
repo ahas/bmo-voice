@@ -80,6 +80,13 @@ The console takes the player off its page and puts it back where it finds a new 
   paused until it is pressed.
 - **What a line of the talk sounds here** is told to the account's other tabs as it changes; while it plays, with the
   second it stands at and the console server's time for that second.
+- **A room talked in on this browser** has its spoken lines sounded by the talking page alone, a page that frames
+  another among them: no tab's player starts one, and as the talk begins, those waiting go and so does the one
+  standing, unless it waits for a press. One cut off stays for a press. Its summaries, and other rooms' briefings, come
+  as ever.
+- **A talking page holds a Web Lock of its room** until the talk is off and says the lock's name over a channel, so a
+  talk is over once that name is free, also where its page went without a word. Without Web Locks no room is known as
+  talked in.
 - **A line of the talk itself** heard in another tab has no player. It is dropped after three seconds of waiting for
   another tab's voice, or where its sound stays away for fifteen, and an engine starting again ends it.
 
@@ -153,4 +160,6 @@ Every release of the bundle uses these names alike, since tabs of different rele
 |---|---|
 | `bmo-one-voice` | the Web Lock that is the turn, and the channel the offers go over |
 | `bmo-briefing` | the channel the tabs claim a briefing over |
+| `bmo-live-talk:<chatId>:<random id>` | the Web Lock a talking page holds, exclusive, while its talk in the room is on |
+| `bmo-live-talk` | the channel over which the holder says `{ lock }`, the lock's name, once it has it |
 | `bmo-briefings-heard` | the browser's record of what was played, in its local storage |
