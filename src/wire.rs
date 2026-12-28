@@ -354,6 +354,15 @@ pub struct HeardSound {
   pub score: f32,
 }
 
+/// A pause within a part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HeardPause {
+  /// Where it began, a sample number of the sound sent.
+  pub from: u64,
+  /// Where in the part's `text` it stands, in UTF-16 code units.
+  pub at: u64,
+}
+
 /// What a hearing stream (`GET /hearing-streams`) tells.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -380,6 +389,12 @@ pub enum HearingEvent {
     quiet_ms: u64,
     /// What it sounds like, the likeliest first.
     sounds: Vec<HeardSound>,
+    /// Where the longest stretch nobody spoke in began when it was first heard, a sample number as `from` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
+    /// How long before this event `at` was, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at_ms: Option<u64>,
   },
   /// No part holds any sound before the sample `to`; told while nobody speaks.
   Quiet { to: u64 },
@@ -406,6 +421,9 @@ pub enum HearingEvent {
     timings: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     speaker: Option<Speaker>,
+    /// The pauses its speaker went on after, in the order made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pauses: Vec<HeardPause>,
   },
   /// Nobody has spoken since the part `part`, told with more to come, for the policy's `rest_ms`; told once.
   Rested { part: i64 },

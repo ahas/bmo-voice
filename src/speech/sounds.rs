@@ -56,6 +56,8 @@ pub struct Window {
 #[derive(Debug)]
 pub struct Told {
   pub from: u64,
+  /// Where the longest stretch nobody speaks in began, in the window the earliest of them was first heard in.
+  pub at: u64,
   pub to: u64,
   pub sounds: Vec<HeardSound>,
 }
@@ -65,6 +67,7 @@ pub struct Told {
 #[derive(Clone, Copy, Debug)]
 struct Span {
   from: u64,
+  at: u64,
   began: u64,
   last: u64,
   score: f32,
@@ -78,8 +81,8 @@ pub struct Sounds {
   frames: VecDeque<([i16; FRAME_SAMPLES], bool)>,
   end: u64,
   asked_at: u64,
-  /// Where the window now asked about begins and ends.
-  asked: Option<(u64, u64)>,
+  /// Where the window now asked about begins and ends, and where its longest stretch nobody speaks in begins.
+  asked: Option<(u64, u64, u64)>,
   spans: BTreeMap<usize, Span>,
 }
 
@@ -140,14 +143,25 @@ impl Sounds {
 
     let start = self.end - (self.frames.len() * FRAME_SAMPLES) as u64;
 
-    self.asked = Some((start + (first * FRAME_SAMPLES) as u64, self.end));
+    let place = |frame: usize| start + (frame * FRAME_SAMPLES) as u64;
+    let (mut run, mut longest, mut stretch) = (0, 0, first);
+
+    for (at, (_, voiced)) in self.frames.iter().enumerate() {
+      run = if *voiced { 0 } else { run + 1 };
+
+      if run > longest {
+        (longest, stretch) = (run, at + 1 - run);
+      }
+    }
+
+    self.asked = Some((place(first), self.end, place(stretch)));
 
     Some(Window { samples })
   }
 
   /// The tagger's probability of each class in the window asked about.
   pub fn answered(&mut self, probabilities: &[f32]) {
-    let Some((from, to)) = self.asked.take() else {
+    let Some((from, to, at)) = self.asked.take() else {
       return;
     };
 
@@ -165,6 +179,7 @@ impl Sounds {
         None if score >= self.policy.sound_starts => {
           let span = Span {
             from,
+            at,
             began: to,
             last: to,
             score,
@@ -205,8 +220,11 @@ impl Sounds {
       waiting.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
       self.spans.values_mut().for_each(|span| span.told = true);
 
+      let (from, at) = waiting.iter().map(|(_, span)| (span.from, span.at)).min().unwrap_or((end, end));
+
       Told {
-        from: waiting.iter().map(|(_, span)| span.from).min().unwrap_or(end),
+        from,
+        at,
         to: waiting.iter().map(|(_, span)| span.last).max().unwrap_or(end),
         sounds: waiting
           .iter()
@@ -228,7 +246,7 @@ impl Sounds {
   pub fn needed_from(&self) -> u64 {
     let window = self.end.saturating_sub(self.policy.sound_window_ms * PER_MS);
     let waiting = self.spans.values().filter(|span| !span.told).map(|span| span.from);
-    let asked = self.asked.map(|(from, _)| from);
+    let asked = self.asked.map(|(from, ..)| from);
 
     waiting.chain(asked).fold(window, u64::min)
   }

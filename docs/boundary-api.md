@@ -731,7 +731,7 @@ a written line as it is made.
   open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
   last part, once every opened part was told or dropped and nobody speaks.
 - **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","speaksOn",
-  "afterMs","beganMs","quietMs","timings","speaker"}`, in the order said.
+  "afterMs","beganMs","quietMs","timings","speaker","pauses"}`, in the order said.
 - **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
   speech no number is given to included; a later hearing does not take that last word back. Where another number in it
   spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
@@ -752,6 +752,11 @@ a written line as it is made.
   back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
   `behindMs`, the sound received that the talk had not yet taken in at the cut.
+- **A part's `pauses`** are `[{"from","at"}]`, the lulls its speaker went on after, absent where none is told: `from`
+  the sample the lull began at, `at` the place in `text` it stands, in UTF-16 code units. The place is after as many
+  letters and figures as the hearing made at that lull held, at the start of the next word. A lull whose hearing had
+  not answered when the part was told, or that stands at the text's start or end, is left out; telling a part waits
+  for none.
 - **A part's `speaker`** is who its voice is, judged from the frames that voice itself speaks in, where they run
   `part_min_seconds`; only a part that is told is written down. It has a hearing's fields and `number`, the voice's
   number in the talk, which stays once it is named. A voice is a registered person where this part clears the
@@ -770,11 +775,13 @@ a written line as it is made.
   `sound_window_ms` nobody speaks in, where they run `sound_least_ms`. A class of `policy/sounds.toml` is heard from
   the probability `sound_starts`, and has ended once under `sound_ends` for `sound_ends_after_ms`. Once a class ends or
   has been heard `sound_told_after_ms`, `{"type":"sound","id","from","to","beganMs","quietMs","sounds":[{"name","code",
-  "score"}]}` is told,
+  "score"}],"at","atMs"}` is told,
   the `sounds_most` likeliest of the classes not yet told; a class is told again only after it has been gone
   `sound_again_after_seconds`. `name` is the class's AudioSet name and `code` what a screen words it by; speech,
   silence, sound effects and the feel of a place have no code and are never told. `from` and `to` are sample numbers
-  of the sound sent, `beganMs` and `quietMs` the time since each, and `from` may stand before the `to` of a part already told. A tagger that does not run is logged
+  of the sound sent, `beganMs` and `quietMs` the time since each, and `from` may stand before the `to` of a part already told. `at`,
+  a sample number too, is where the longest stretch nobody spoke in began when the sound was first heard, the earliest
+  sound's where several are told at once, and `atMs` the time since it. A tagger that does not run is logged
   and the talk goes on without sounds.
 - **A part left unfinished** is told rested: after a part with `more`, once the sound stands `rest_ms` past where its
   voice stopped and nobody speaks, `{"type":"rested","part"}` names it, once. A part told after it stands in its place,

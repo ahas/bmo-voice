@@ -28,12 +28,13 @@ use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
+use crate::speech::pauses;
 use crate::speech::sounds::Sounds;
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked};
 use crate::speech::tracker::{Cost, Heard as Voices, Rules};
 use crate::speech::turn;
 use crate::store::voices;
-use crate::wire::{HearingEvent, Speaker, SpeechKind};
+use crate::wire::{HeardPause, HearingEvent, Speaker, SpeechKind};
 
 /// The longest silence a talk may wait out before a part ends.
 const MOST_PATIENCE_MS: u64 = 60_000;
@@ -218,7 +219,7 @@ enum Ear<'a> {
 }
 
 // What a part that was cut comes to.
-struct Settled {
+struct Settled<'a> {
   from: u64,
   to: u64,
   unfinished: bool,
@@ -237,6 +238,8 @@ struct Settled {
   owner: u32,
   /// How many parts its voice had opened when it was cut.
   opening: u64,
+  /// Where each lull its voice went on after began, and the hearing made at it.
+  pauses: Vec<(u64, Hearing<'a>)>,
 }
 
 // What the part being said has had heard of it.
@@ -252,6 +255,8 @@ struct Said<'a> {
   running: u32,
   /// The hearing of the lull standing.
   last: Option<Hearing<'a>>,
+  /// Where each lull of the part began, and the hearing made at it.
+  pauses: Vec<(u64, Hearing<'a>)>,
   /// Who the part's voice was last judged to be.
   speaker: Option<Speaker>,
 }
@@ -305,7 +310,7 @@ struct Talk<'a> {
   hearings: FuturesUnordered<Heard<'a>>,
   judgings: FuturesUnordered<Judging<'a>>,
   cards: FuturesUnordered<Card<'a>>,
-  settling: FuturesOrdered<BoxFuture<'a, Settled>>,
+  settling: FuturesOrdered<BoxFuture<'a, Settled<'a>>>,
 }
 
 impl<'a> Talk<'a> {
@@ -701,10 +706,12 @@ impl<'a> Talk<'a> {
       self.heard_lull = lull;
       self.said.last = None;
 
-      if lull.is_some() {
+      if let Some(began) = lull {
         let onward = self.onward();
+        let hearing = self.listen(onward);
 
-        self.said.last = Some(self.listen(onward));
+        self.said.pauses.push((began, hearing.clone()));
+        self.said.last = Some(hearing);
       }
     }
 
@@ -726,6 +733,11 @@ impl<'a> Talk<'a> {
     let cut_at = Instant::now();
     let behind_ms = self.received.saturating_sub(self.parts.end()) / PER_MS;
     let context = &self.served.context;
+    let mut pauses = std::mem::take(&mut self.said.pauses);
+
+    // The lull that ended the part is none within it.
+    pauses.retain(|&(began, _)| began > cut.from && began < cut.ended);
+
     let Cut {
       from,
       to,
@@ -770,6 +782,7 @@ impl<'a> Talk<'a> {
           behind_ms,
           owner,
           opening,
+          pauses,
         }
       }
       .boxed(),
@@ -792,6 +805,8 @@ impl<'a> Talk<'a> {
         began_ms: self.ago(told.from),
         quiet_ms: self.ago(told.to),
         sounds: told.sounds,
+        at: Some(told.at),
+        at_ms: Some(self.ago(told.at)),
       });
     }
 
@@ -827,6 +842,26 @@ impl<'a> Talk<'a> {
   }
 }
 
+// The pauses placed in a part's `text`, those whose hearing has not answered left out rather than waited for.
+fn placed(text: &str, pauses: &[(u64, Hearing<'_>)]) -> Vec<HeardPause> {
+  let mut placed: Vec<HeardPause> = Vec::new();
+
+  for (from, hearing) in pauses {
+    let Some(Ok(words)) = hearing.peek() else {
+      continue;
+    };
+    let Some(at) = pauses::place(text, &words.text) else {
+      continue;
+    };
+
+    if placed.last().is_none_or(|last| last.at != at) {
+      placed.push(HeardPause { from: *from, at });
+    }
+  }
+
+  placed
+}
+
 fn seconds_of(sound: &[i16]) -> f64 {
   sound.len() as f64 / f64::from(turn::SAMPLE_RATE)
 }
@@ -850,7 +885,7 @@ async fn named(
   served: &Served,
   talk: &str,
   expected: &[String],
-  settled: &Settled,
+  settled: &Settled<'_>,
 ) -> Result<Speaker, String> {
   let context = &served.context;
   let print = settled.print.as_ref().map_err(Clone::clone)?;
@@ -1055,6 +1090,7 @@ async fn talk(
               let id = talk.number();
               let speaks_on = talk.parts.openings(settled.owner) > settled.opening;
               let more = settled.unfinished || speaks_on;
+              let pauses = placed(&text, &settled.pauses);
 
               talk.resting = more.then_some((id, settled.ended));
               talk.last_line = Some(text.chars().take(MOST_LINE).collect());
@@ -1071,6 +1107,7 @@ async fn talk(
                 quiet_ms: talk.ago(settled.ended),
                 timings: words.timings,
                 speaker,
+                pauses,
               })
             }
           },

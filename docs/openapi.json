@@ -4517,6 +4517,24 @@
                   "$ref": "#/components/schemas/HeardSound"
                 },
                 "description": "What it sounds like, the likeliest first."
+              },
+              "at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Where the longest stretch nobody spoke in began when it was first heard, a sample number as `from` is."
+              },
+              "atMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0,
+                "description": "How long before this event `at` was, in milliseconds."
               }
             },
             "required": [
@@ -4615,6 +4633,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "pauses": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/HeardPause"
+                },
+                "description": "The pauses its speaker went on after, in the order made."
               }
             },
             "required": [
@@ -4697,6 +4722,28 @@
           "score"
         ],
         "description": "One class a sound is heard as."
+      },
+      "HeardPause": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Where it began, a sample number of the sound sent."
+          },
+          "at": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Where in the part's `text` it stands, in UTF-16 code units."
+          }
+        },
+        "required": [
+          "from",
+          "at"
+        ],
+        "description": "A pause within a part."
       },
       "NewLearning": {
         "type": "object",

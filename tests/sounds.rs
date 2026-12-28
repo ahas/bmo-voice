@@ -72,6 +72,19 @@ fn a_short_sound_is_told_once_it_has_ended_even_under_speech_and_holds_what_it_b
 }
 
 #[test]
+fn a_sound_is_placed_where_the_longest_stretch_nobody_speaks_in_began() {
+  let mut sounds = Sounds::new(POLICY.live);
+
+  assert!(hear(&mut sounds, 1, false, &[(DOG, 0.8)]).is_empty());
+  assert!(hear(&mut sounds, 1, true, &[(DOG, 0.8)]).is_empty());
+
+  let told = hear(&mut sounds, 20, false, &[(DOG, 0.8)]);
+
+  assert_eq!(told.len(), 1, "{told:?}");
+  assert_eq!((told[0].from, told[0].at), (0, 2 * STEP as u64));
+}
+
+#[test]
 fn a_class_under_the_start_or_with_no_code_is_never_told() {
   let mut sounds = Sounds::new(POLICY.live);
 

@@ -14,6 +14,7 @@ use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::Context;
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
+use bmo_voice::speech::pauses;
 use bmo_voice::speech::turn::{Judge, Turns};
 use bmo_voice::store::voices;
 use futures_util::future::BoxFuture;
@@ -686,6 +687,7 @@ async fn a_sound_nobody_speaks_is_told_once_and_nothing_is_quiet_past_where_it_b
 
   // The barking begins at 128000, and what is asked about reaches three seconds back from it.
   assert!((80_000..=128_000).contains(&from), "{events:?}");
+  assert!(told[0]["at"].as_u64() >= Some(from) && told[0]["atMs"].as_u64().is_some(), "{events:?}");
   assert!(events[..at].iter().all(|event| event["to"].as_u64() <= Some(from)), "{events:?}");
   assert!(heard(&stand.server).is_empty());
 }
@@ -999,4 +1001,47 @@ async fn an_unfinished_part_another_voice_follows_is_not_told_rested() {
 
   assert_ne!(first["id"], second["id"]);
   assert_eq!(rested, [&second["id"]], "{events:?}");
+}
+
+#[tokio::test]
+async fn a_part_tells_where_in_its_words_its_speaker_paused() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  stand.server.says.lock().unwrap().extend([
+    (0, "One"),
+    (28_000, "One two"),
+    (40_000, "One two. Three four."),
+  ]);
+
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 800, FIRST).await;
+  sound(&mut socket, 200, NOBODY).await;
+
+  while next(&mut socket, "partial").await["text"] != "One two" {}
+
+  sound(&mut socket, 800, FIRST).await;
+  sound(&mut socket, 400, NOBODY).await;
+
+  let part = next(&mut socket, "part").await;
+
+  assert_eq!(part["text"], "One two. Three four.");
+  // The second sentence's first letter; the lull that ended the part is no pause in it.
+  assert_eq!(part["pauses"], json!([{ "from": 12_800, "at": 9 }]), "{part}");
+}
+
+#[test]
+fn a_pause_stands_between_words_however_the_part_was_put_right() {
+  assert_eq!(pauses::place("One two. \"Three.\"", "one two"), Some(9));
+  assert_eq!(pauses::place("\u{1f600} go. Now", "go"), Some(7));
+  assert_eq!(pauses::place("the kitten sat down", "the cat sat"), Some(11));
+  assert_eq!(pauses::place("the kittens sat", "the cats"), Some(12));
+  assert_eq!(pauses::place("color is red", "colour is"), Some(9));
+  assert_eq!(pauses::place("One two. Three four.", "one tw"), Some(9));
+  assert_eq!(pauses::place("\u{96e8}\u{3002}\u{98a8}", "\u{96e8}"), Some(2));
+  // Nothing said before it, or nothing after it.
+  assert_eq!(pauses::place("One two.", "..."), None);
+  assert_eq!(pauses::place("One two.", "one two"), None);
+  assert_eq!(pauses::place("One", "one two"), None);
 }
