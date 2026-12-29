@@ -7,7 +7,8 @@ the end of a reading is carried on from at a pause near where its words are coun
 carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
 its blocks small until 0.5 s of it has gone out; a bundle that
 made no sound is read again, its end barred until something is heard. How the reader (`synth/voice-reader.py`), on a
-stood-in mouth, changes voice between lines a step at a time. What `synth/stray.py` judges of the sound, on made tones and noise: a
+stood-in mouth, changes voice between lines a step at a time, copies voices' weights while nothing waits and says when a
+line waits for weights to be made; and which of those copies are held. What `synth/stray.py` judges of the sound, on made tones and noise: a
 breath that rings high, a long breath and a syllable far above the voice are found, a plain breath, a rising voice and a
 soft ending go out as they came, and a place read three times over is muted or goes out in its lowest reading.
 
