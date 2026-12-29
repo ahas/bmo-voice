@@ -523,14 +523,10 @@ class Mouth:
             self.clips = {key: clip for key, clip in self.clips.items() if key in keys}
 
     def turning(self, voice: dict) -> bool:
-        """A change to `voice` noted and the copies looked over; whether its weights are to be made from the
-        checkpoint."""
+        """A change to `voice` noted; whether its weights are to be made from the checkpoint."""
         adapter = self.adapter_of(voice)
         self.used = [adapter, *(one for one in self.used if one != adapter)]
         self.making, self.short, self.told_fewer = None, False, False
-
-        if self.model is not None:
-            self.review()
 
         return self.model is None or self.folded != adapter and adapter not in self.copies
 
@@ -671,6 +667,10 @@ class Mouth:
         # A captured graph reads the weights where they stand, so one that stands holds for every voice.
         if self.step.graph is None:
             self.warm(voice)
+
+        # Memory is read at each change once the voice stands: a parked card takes the most of it, and a copy let go
+        # before the change is one it cannot be written from.
+        self.review()
 
     def change(self, voice: dict) -> Iterator[None]:
         """Another voice put into the standing model."""
