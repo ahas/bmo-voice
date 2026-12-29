@@ -76,10 +76,7 @@ async fn raw(State(repository): State<Repository>, Path(path): Path<String>) -> 
       (StatusCode::FOUND, [("location", "/owner/name/elsewhere/reference.wav")]).into_response()
     }
     Some(Answer::Busy(left, bytes)) => {
-      if left
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
-        .is_ok()
-      {
+      if left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok() {
         StatusCode::SERVICE_UNAVAILABLE.into_response()
       } else {
         bytes.into_response()
@@ -117,7 +114,7 @@ impl Lay for Layer {
 
       if laid
         .failing
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
         .is_ok()
       {
         return Err("a node did not answer".to_owned());
