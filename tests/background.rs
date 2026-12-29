@@ -100,7 +100,11 @@ fn a_voice_that_has_come_to_take_turns_is_a_persons_again() {
 
   said.extend((0..2).map(|turn| f64::from(turn) * 10.0 + 7.0).map(|at| (OTHER, at, at + 2.0)));
   hear(&mut tally, 20.0, &said);
-  assert_eq!(background(&tally), BTreeSet::from([OTHER]), "three of the latest five were still covered");
+  assert_eq!(
+    background(&tally),
+    BTreeSet::from([OTHER]),
+    "three of the latest five were still covered"
+  );
 
   hear(&mut tally, 10.0, &[(PERSON, 2.0, 5.0), (OTHER, 7.0, 9.0)]);
   assert!(background(&tally).is_empty());
