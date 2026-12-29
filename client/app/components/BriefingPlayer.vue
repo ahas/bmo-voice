@@ -1,7 +1,7 @@
 <template>
   <!-- The voice briefing playing, as a small player floating over the page area like a picture-in-picture window,
        first at the bottom right on the content's gutter above whatever bar stands at the screen's foot, and dragged
-       from there (docs/web.md, 「Messages」, the briefing's player). Its press pauses the sound or plays one waiting,
+       from there to any edge of the page area (docs/web.md, 「Messages」, the briefing's player). Its press pauses the sound or plays one waiting,
        its title leads to the line it speaks over how far it has played, with a word before it while it waits its turn
        behind another tab, its mute keeps this device's briefings silent, and its close mark stops the listening. Its
        surface swells with the sound, and its words, marks and the library's buttons take the dark theme the frame
@@ -89,8 +89,8 @@ import { useI18n } from "vue-i18n";
 
 import { barsOf, BRIEFING_BARS, BRIEFING_FFT, briefingState, liveTalkingState, swayingBars, swellOf } from "../domain/briefing";
 import { useBriefingMute } from "../domain/briefing-mute";
-import { footClearance, SCREEN_FOOT, useBriefingPosition } from "../domain/briefing-position";
-import { settledSide, useFloatingDrag } from "bmo-ui/app/domain/floating-drag";
+import { footClearance, headClearance, SCREEN_FOOT, SCREEN_HEAD, settledPosition, useBriefingPosition } from "../domain/briefing-position";
+import { useFloatingDrag } from "bmo-ui/app/domain/floating-drag";
 import { useNarrow } from "bmo-ui/app/domain/screen";
 
 import type { DragBounds } from "bmo-ui/app/domain/floating-drag";
@@ -222,58 +222,74 @@ async function go(): Promise<void> {
   if (now !== null) await navigateTo(now.to);
 }
 
-// Where it stands. At rest it is held to its side's gutter and to the height it was left at — where it first stands,
-// as low as it may — which the stylesheet pulls inside the page area between the title row and the bar at the
-// screen's foot, so a page area that shrinks shows it as low as it allows without losing the height kept for a
-// taller one.
+// Where it stands. At rest it is held to the edge it was left on. On the left or right it keeps the gutter and the
+// height it was left at — where it first stands, as low as it may — which the stylesheet pulls inside the page area
+// between the bars at its top and foot, so a page area that shrinks shows it as low as it allows without losing the
+// height kept for a taller one. On the top or bottom it keeps its share of the way along the edge, which the
+// stylesheet works out again whenever the page area's width changes.
 const { position, keep } = useBriefingPosition();
 const pip = ref<ComponentPublicInstance | null>(null);
 const player = computed<HTMLElement | null>(() => (pip.value?.$el instanceof HTMLElement ? pip.value.$el : null));
 const dragAt = ref<{ left: number; top: number } | null>(null);
 const height = ref(0);
-// How far up from the page area's foot it keeps, over the bar standing there.
+// How far up from the page area's foot and down from its top it keeps, clear of the bars standing there.
 const foot = ref(0);
+const head = ref(0);
 
 watch(player, (element) => {
   if (element !== null) {
     height.value = element.offsetHeight;
-    measureFoot();
+    measureBars();
   }
 });
 
-function measureFoot(): void {
+function measureBars(): void {
   const area = props.area;
 
   if (area === null || player.value === null) return;
 
-  foot.value = Math.round(footClearance(area.getBoundingClientRect(), [...area.querySelectorAll(SCREEN_FOOT)].map((one) => one.getBoundingClientRect())));
+  const box = area.getBoundingClientRect();
+  const rects = (mark: string) => [...area.querySelectorAll(mark)].map((one) => one.getBoundingClientRect());
+
+  foot.value = Math.round(footClearance(box, rects(SCREEN_FOOT)));
+  head.value = Math.round(headClearance(box, rects(SCREEN_HEAD)));
 }
 
-// The bar at a screen's foot comes with the screen and grows with what is typed into it, so while the player stands
-// it reads the bar again every half second.
-const FOOT_READ_MS = 500;
-let footTimer: ReturnType<typeof setInterval> | null = null;
+// The bars at a screen's head and foot come with the screen, and the foot's grows with what is typed into it, so while
+// the player stands it reads them again every half second.
+const BARS_READ_MS = 500;
+let barsTimer: ReturnType<typeof setInterval> | null = null;
 
 if (import.meta.client) {
   watch(
     () => shown.value !== null,
     (standing) => {
-      if (footTimer !== null) clearInterval(footTimer);
+      if (barsTimer !== null) clearInterval(barsTimer);
 
-      footTimer = standing ? setInterval(measureFoot, FOOT_READ_MS) : null;
+      barsTimer = standing ? setInterval(measureBars, BARS_READ_MS) : null;
     },
     { immediate: true }
   );
 
   onScopeDispose(() => {
-    if (footTimer !== null) clearInterval(footTimer);
+    if (barsTimer !== null) clearInterval(barsTimer);
   });
 }
+
+const highest = computed(() => `calc(max(var(--ui-header-height), ${head.value}px) + 0.5rem)`);
 
 function restingTop(top: number | null): string {
   const lowest = `calc(100% - ${height.value}px - var(--bmo-gutter) - ${foot.value}px)`;
 
-  return top === null ? `max(calc(var(--ui-header-height) + 0.5rem), ${lowest})` : `clamp(calc(var(--ui-header-height) + 0.5rem), ${top}px, ${lowest})`;
+  return top === null ? `max(${highest.value}, ${lowest})` : `clamp(${highest.value}, ${top}px, ${lowest})`;
+}
+
+// The left of a player `along` the way of the top or bottom edge, between the two gutters; its width is that of the
+// frame's `w-72` under its `max-w`.
+function restingLeft(along: number): string {
+  const width = "min(18rem, 100% - 2 * var(--bmo-gutter))";
+
+  return `calc(var(--bmo-gutter) + ${along} * (100% - 2 * var(--bmo-gutter) - ${width}))`;
 }
 
 const placed = computed(() => {
@@ -281,18 +297,26 @@ const placed = computed(() => {
     return { left: `${dragAt.value.left}px`, top: `${dragAt.value.top}px` };
   }
 
-  const { side, top } = position.value;
+  const at = position.value;
 
-  return { [side]: "var(--bmo-gutter)", top: restingTop(top) };
+  if (at.side === "left" || at.side === "right") {
+    return { [at.side]: "var(--bmo-gutter)", top: restingTop(at.top) };
+  }
+
+  return { left: restingLeft(at.along), top: at.side === "top" ? highest.value : restingTop(null) };
 });
 
 // The edges it may be dragged between, read off the panel it stands in as the drag begins: the
-// gutter its side keeps, and the highest and lowest its resting rule lets it stand.
+// gutter, and the highest and lowest its resting rule lets it stand.
 function boundsOf(element: HTMLElement): DragBounds {
   const panel = element.offsetParent as HTMLElement;
   const width = element.offsetWidth;
-  const gutter = position.value.side === "left" ? element.offsetLeft : panel.clientWidth - element.offsetLeft - width;
-  const resting = element.style.top;
+  const { left, top } = element.style;
+
+  element.style.left = "var(--bmo-gutter)";
+  const gutter = element.offsetLeft;
+
+  element.style.left = left;
 
   element.style.top = restingTop(0);
   const minTop = element.offsetTop;
@@ -300,14 +324,14 @@ function boundsOf(element: HTMLElement): DragBounds {
   element.style.top = restingTop(panel.clientHeight);
   const maxTop = element.offsetTop;
 
-  element.style.top = resting;
+  element.style.top = top;
 
   return { minLeft: gutter, maxLeft: panel.clientWidth - width - gutter, minTop, maxTop };
 }
 
 // It is dragged like a picture-in-picture window through the shared layer's floating-drag module: a press until it
-// has travelled past the slop, a drag from then on, and let go it settles on the nearer side at the height it was
-// let go at, glides there and is kept; the press it began as is not passed on to what it started on.
+// has travelled past the slop, a drag from then on, and let go it settles on the edge nearest to where it was let go,
+// glides there and is kept; the press it began as is not passed on to what it started on.
 const drag = useFloatingDrag({
   element: () => player.value,
   begin: () => {
@@ -322,8 +346,8 @@ const drag = useFloatingDrag({
   move: (at) => {
     dragAt.value = at;
   },
-  settle: (at, bounds, speed) => {
-    keep({ side: settledSide(at.left, player.value?.offsetWidth ?? 0, bounds, speed), top: Math.round(at.top) });
+  settle: (at, bounds) => {
+    keep(settledPosition(at, bounds));
     dragAt.value = null;
   }
 });
