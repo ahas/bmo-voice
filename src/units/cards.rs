@@ -52,7 +52,8 @@ struct Page {
 }
 
 /// What a demand asks: the service, how many cards, the key of the work it continues, a reference the master only
-/// shows, and how long the master may hold its answer for a grant, so a card free now is answered granted.
+/// shows, how long the master may hold its answer for a grant, so a card free now is answered granted, and its rank,
+/// the lower first, where it is not the master's default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
@@ -64,6 +65,8 @@ pub struct Ask {
   pub reference: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub wait_ms: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub rank: Option<u32>,
 }
 
 /// One card a demand was granted, by its node.

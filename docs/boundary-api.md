@@ -657,8 +657,9 @@ API's own, and its failures are this engine's (`code` and `error`).
   any other failure of it is 500 `failed`, the sentence naming the node and the address.
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
   demand with the work key `voice:speech:<random>` and a reference naming the voice, asked with a `waitMs` of one
-  second so a card free now is granted in the answer, waits for its grant, and speaks the line on the speech server
-  of the granted node. Where another line of the same process holds a card, the line uses that card too and the
+  second so a card free now is granted in the answer, at the rank `card_rank` where the line carries a `live` and
+  naming no rank otherwise (「The voice servers and the card」), waits for its grant, and speaks the line on the
+  speech server of the granted node. Where another line of the same process holds a card, the line uses that card too and the
   master is asked nothing; a line whose demand was already asked, and is not granted at once as another line comes to
   hold a card, gives its demand back and uses that one. A card the last line using it has ended on is held
   `card_linger_seconds` longer (「The policy」), so a line that follows uses it with no demand of its own, and its demand
@@ -705,7 +706,8 @@ a written line as it is made. A fourth times the words of a kept sound.
   node, its corrections and speaker as any other's. `seconds` is measured from the WAV, a sound that is none being
   400 `bad-request`, and `timings` carries `hearMs`, `service` and `provider`, the form's key.
 - **A hearing that names no service** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
-  one (「The speech API」), and lets go of it as the hearing ends or its caller goes. `language` is a two or
+  one (「The speech API」), the demand at the rank `card_rank` where `talk` is given, and lets go of it as the hearing
+  ends or its caller goes. `language` is a two or
   three letter code, detected where absent; where the speech server names the language it heard, the answer's `language` is its English name, and `languageSure` whether that name can be relied on, absent counting as true. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear, a sound of up to 3 s with no words in it among them (`docs/voice-plan.md`, 「The speech server」). `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
@@ -842,7 +844,7 @@ a written line as it is made. A fourth times the words of a kept sound.
 - **The turn model** is run by the service itself, on the last eight seconds of the part; where it is not installed
   (`install.toml`, `turn-model`) no pause is judged.
 - **The card** is held from the talk's first sound until `card_hold_seconds` after its last voice, so no hearing of
-  the talk waits for one; a talk that names a service asks none.
+  the talk waits for one, asked at the rank `card_rank`; a talk that names a service asks none.
 - **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
   The words are made as below, in `language`, else the one they are written in, else that of the voice
   `voiceName` names where one is given; where none of these says it, the script is handed on unconverted but for its laughter and crying. An
@@ -1097,6 +1099,9 @@ its `GET /v1/voices` through its node's shell with no card.
   reference naming the voice. The line is spoken on the node of the card granted, reached as
   the machines service's answer for that node says, and the card is let go of as the line ends, spoken or
   failed (「The speech API」). A synthesis asks no card of its own.
+- **A live talk takes the card at once.** The demand of a line with a `live`, of a hearing with a `talk` and of a
+  talk heard over `/hearing-streams` names the rank `card_rank` (「The policy」), so the master grants it a card held
+  at a worse rank. Every other line's demand names no rank.
 - **One read of the master serves every waiting line.** No waiting line holds a request of its own open: while any
   line waits, the engine reads every demand the master holds once a second, and each waiting line takes its
   demand's state from that read. However many lines wait, the master is read through one request at a time.
@@ -1192,7 +1197,8 @@ A refusal of the machines service is read as its own answer, `answered` false an
 
 - **A granted card** is the first of `cards` on a demand `granted` with nothing `taken`; its `nodeName` is the
   node that speaks the line. A demand asks `serviceName` `voice`, `count` 1, `workKey` and `ref`; `422` `no-place`
-  says `voice` is placed on no node. Every demand is read once a second while any line waits, read for a line's
+  says `voice` is placed on no node. A live talk's demand names `rank` too (「The voice servers and the card」).
+  Every demand is read once a second while any line waits, read for a line's
   work key where its ask was not answered, and read once as the service starts for the demands of `voice:speech:`
   work keys an earlier process left.
 - **The card master not reached,** an answer of 502 or 503 and an answer that does not arrive are all asked again
@@ -1409,7 +1415,8 @@ reach against a voice of its talk to join it, `min_seconds`, the shortest sound 
 keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
 again for, `hear_pause_ms`, the silence at which they are heard ahead of a pause,
 `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
-held after the last voice, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
+held after the last voice, `card_rank`, the rank a live talk's card is asked at, the lower first,
+and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one,
 and `rest_ms`, the silence after which a part with more to come is told rested; and `background`, how a device's voice
 is told from a person's: `join_ms`, the longest break an utterance goes on over, `utterance_ms`, the shortest counted,

@@ -43,6 +43,8 @@ pub struct TalkPolicy {
   pub judge_again_ms: u64,
   /// How long the card stays held after a talk's last voice.
   pub card_hold_seconds: u64,
+  /// The rank a live talk's card is asked at, the lower first.
+  pub card_rank: u32,
   /// The pause, in milliseconds, below which a part ends at `early_probability` alone.
   pub early_pause_ms: u64,
   /// The probability that ends a part in a pause shorter than `early_pause_ms`.

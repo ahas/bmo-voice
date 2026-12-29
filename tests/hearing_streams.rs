@@ -6,9 +6,10 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::Context;
@@ -29,7 +30,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use super::briefings::TOKEN;
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
-use super::speech_api::{Server, served_on_nodes, speech_server, until};
+use super::speech_api::{Server, asked_for, say, served_on_nodes, speech_server, until};
 use super::speech_services::engine;
 use super::support::lay_onnx_runtime;
 use super::voiceprints::{KEY, keyed, learn, send};
@@ -1253,4 +1254,57 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   let length = |part: &&Value| part["to"].as_u64().unwrap() - part["from"].as_u64().unwrap();
 
   assert!(parts.iter().map(length).sum::<u64>() >= 56_000, "{events:?}");
+}
+
+// How long the drawing of the test below holds the card.
+const DRAWING: Duration = Duration::from_secs(2);
+
+// A stand whose one card a drawing holds from now on.
+async fn drawing_stand(scratch: &Scratch) -> Stand {
+  let stand = stand(scratch, stub(0.95, true)).await;
+
+  stand.master.draws_for(DRAWING);
+
+  stand
+}
+
+// How long a line asked during a drawing waits for its sound.
+async fn said_after(body: Value) -> Duration {
+  let scratch = Scratch::new().await;
+  let stand = drawing_stand(&scratch).await;
+  let asked = Instant::now();
+  let (status, _, bytes) = say(&stand.router, Some(TOKEN), body).await;
+
+  assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+
+  asked.elapsed()
+}
+
+async fn heard_first_after() -> Duration {
+  let scratch = Scratch::new().await;
+  let stand = drawing_stand(&scratch).await;
+  let asked = Instant::now();
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 400, FIRST).await;
+  next(&mut socket, "partial").await;
+
+  asked.elapsed()
+}
+
+#[tokio::test]
+async fn a_live_talk_takes_the_card_of_a_drawing_at_once_and_a_reading_waits_for_it() {
+  let mut live = asked_for("model-b", "tester");
+
+  live["live"] = json!({ "talk": "talk-1", "line": "1", "ahead_of": [] });
+
+  let (heard, spoken, read) =
+    tokio::join!(heard_first_after(), said_after(live), said_after(asked_for("model-b", "tester")));
+
+  println!(
+    "waited during a drawing of {DRAWING:?}: first hearing {heard:?}, live line {spoken:?}, reading {read:?}"
+  );
+  assert!(heard < DRAWING, "the talk's hearing waited for the drawing: {heard:?}");
+  assert!(spoken < DRAWING, "the talk's line waited for the drawing: {spoken:?}");
+  assert!(read >= DRAWING, "a reading took the drawing's card: {read:?}");
 }

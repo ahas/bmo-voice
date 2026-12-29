@@ -152,7 +152,9 @@ pub(super) async fn hearings(
   };
   let hearing = async {
     match &ear {
-      Ear::Node(address) => heard_on_a_node(context, address, &sound, language.as_deref()).await,
+      Ear::Node(address) => {
+        heard_on_a_node(context, address, &sound, language.as_deref(), talk.is_some()).await
+      }
       Ear::Service {
         id,
         reached,
@@ -208,8 +210,9 @@ async fn heard_on_a_node(
   address: &str,
   sound: &[u8],
   language: Option<&str>,
+  live: bool,
 ) -> Result<Hearing, Refused> {
-  let granted = speech_api::granted(context, "voice hearing".to_owned()).await?;
+  let granted = speech_api::granted(context, "voice hearing".to_owned(), live).await?;
   let called = std::time::Instant::now();
   let heard = api::hear(
     &context.clocks,

@@ -358,7 +358,7 @@ impl<'a> Talk<'a> {
 
     let context = &self.served.context;
     let card = async move {
-      speech_api::granted(context, "voice hearing".to_owned())
+      speech_api::granted(context, "voice hearing".to_owned(), true)
         .await
         .map(Arc::new)
         .map_err(Unheard::from)

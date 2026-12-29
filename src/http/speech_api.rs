@@ -18,6 +18,7 @@ use super::syntheses::{within_bounds, within_passage};
 use super::words::named_language;
 use super::{Refused, Served, body_of};
 use crate::context::Context;
+use crate::policy::POLICY;
 use crate::script::reading::Language;
 use crate::speech::card::Left;
 use crate::speech::node::{self, NodeShell, Piece};
@@ -217,7 +218,7 @@ async fn forwarded(
     node,
     shell,
     card_wait_ms,
-  } = granted(context, format!("voice speech in {}", asked.voice)).await?;
+  } = granted(context, format!("voice speech in {}", asked.voice), asked.live.is_some()).await?;
 
   context.away.waits_on(away::NO_READER);
 
@@ -261,7 +262,11 @@ pub(super) struct Granted {
   pub card_wait_ms: u64,
 }
 
-pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result<Granted, Refused> {
+pub(super) async fn granted(
+  context: &Arc<Context>,
+  reference: String,
+  live: bool,
+) -> Result<Granted, Refused> {
   let work_key = format!("{}{:016x}", node::WORK, rand::random::<u64>());
   let ask = Ask {
     service_name: node::SERVICE.to_owned(),
@@ -269,6 +274,7 @@ pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result
     work_key: Some(work_key.clone()),
     reference: Some(reference),
     wait_ms: Some(GRANT_WAIT_MS),
+    rank: live.then_some(POLICY.talk.card_rank),
   };
   let mut demanded = Demanded {
     context: Arc::clone(context),

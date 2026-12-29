@@ -5,11 +5,11 @@
 //! answered; given back where the master refuses to read it; kept in the ledger while it is held; and given back as
 //! the line ends, and at the next start where a process left it, in the ledger or only on the master.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -69,9 +69,45 @@ pub(crate) struct Stand {
   holds_give_back: AtomicBool,
   // Each ask is refused, as a service placed on no node is.
   turns_down: bool,
+  // When the drawing holding the card at rank 1 ends.
+  drawing: Mutex<Option<Instant>>,
+  // When each demand asked during a drawing is granted.
+  ready: Mutex<HashMap<i64, Instant>>,
 }
 
+// How long a voice takes to come up on a card taken from a drawing.
+const BOOT: Duration = Duration::from_millis(200);
+
 impl Stand {
+  /// Another service's drawing holds the one card from now on: a demand of a better rank takes it at once, any
+  /// other waits for the drawing's end.
+  pub(crate) fn draws_for(&self, long: Duration) {
+    *self.drawing.lock().unwrap() = Some(Instant::now() + long);
+  }
+
+  // A demand asked during a drawing: its answer is held for the grant as long as `waitMs` asks.
+  async fn ranked_ask(&self, id: i64, body: &Value) -> Option<Answer> {
+    let drawn = (*self.drawing.lock().unwrap())?;
+    let now = Instant::now();
+    let better = body["rank"].as_u64().unwrap_or(1) < 1;
+    let ready = if better { now + BOOT } else { drawn.max(now) };
+
+    self.ready.lock().unwrap().insert(id, ready);
+
+    let held = Duration::from_millis(body["waitMs"].as_u64().unwrap_or(0));
+
+    tokio::time::sleep(held.min(ready - now)).await;
+
+    self.ranked(id)
+  }
+
+  // How a demand asked during a drawing stands now.
+  fn ranked(&self, id: i64) -> Option<Answer> {
+    let ready = *self.ready.lock().unwrap().get(&id)?;
+
+    Some(if ready <= Instant::now() { Answer::Granted } else { Answer::Waiting })
+  }
+
   // The next answer a read takes.
   fn next(&self) -> Answer {
     let mut reads = self.reads.lock().unwrap();
@@ -111,7 +147,7 @@ fn not_found() -> Response {
 async fn ask(State(stand): State<Arc<Stand>>, Json(body): Json<Value>) -> Response {
   let key = body["workKey"].as_str().map(str::to_owned);
 
-  stand.asked.lock().unwrap().push(body);
+  stand.asked.lock().unwrap().push(body.clone());
 
   if stand.turns_down {
     return (
@@ -143,8 +179,14 @@ async fn ask(State(stand): State<Arc<Stand>>, Json(body): Json<Value>) -> Respon
     }
   }
 
-  let then = stand.then.lock().unwrap().pop_front();
-  let first = then.unwrap_or_else(|| stand.first.lock().unwrap().clone().unwrap_or(Answer::Granted));
+  let first = match stand.ranked_ask(id, &body).await {
+    Some(ranked) => ranked,
+    None => {
+      let then = stand.then.lock().unwrap().pop_front();
+
+      then.unwrap_or_else(|| stand.first.lock().unwrap().clone().unwrap_or(Answer::Granted))
+    }
+  };
   let status = match first {
     Answer::Granted => StatusCode::CREATED,
     _ => StatusCode::ACCEPTED,
@@ -159,7 +201,7 @@ async fn read(State(stand): State<Arc<Stand>>, Path(id): Path<i64>) -> Response 
     return not_found();
   }
 
-  let answer = stand.next();
+  let answer = stand.ranked(id).unwrap_or_else(|| stand.next());
 
   // A read is held open a moment, as the master holds a waiting one.
   tokio::time::sleep(Duration::from_millis(20)).await;
@@ -211,7 +253,10 @@ async fn list(State(stand): State<Arc<Stand>>) -> Response {
     return Json(json!({ "items": [], "more": false })).into_response();
   }
 
-  let items: Vec<Value> = live.iter().map(|(id, key)| demand(*id, key.as_deref(), &answer)).collect();
+  let items: Vec<Value> = live
+    .iter()
+    .map(|(id, key)| demand(*id, key.as_deref(), &stand.ranked(*id).unwrap_or_else(|| answer.clone())))
+    .collect();
 
   Json(json!({ "items": items, "more": false })).into_response()
 }
@@ -300,6 +345,7 @@ fn asking() -> Ask {
     work_key: Some("voice:speech:07".to_owned()),
     reference: Some("voice speech in tester".to_owned()),
     wait_ms: None,
+    rank: None,
   }
 }
 
