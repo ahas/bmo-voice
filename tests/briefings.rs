@@ -147,6 +147,7 @@ pub(crate) async fn served_with(
     // A test of the linger sets its own.
     clocks: Clocks {
       card_linger: Duration::ZERO,
+      talk_linger: Duration::ZERO,
       ..clocks
     },
     stops: Default::default(),

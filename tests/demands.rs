@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 
 use super::briefings::{TOKEN, served_with};
 use super::scratch::Scratch;
-use super::speech_api::{Server, asked_for, code, name_server, say, served_on_nodes, speech_server, until};
+use super::speech_api::{
+  Server, ShellNode, asked_for, code, name_server, say, served_on_nodes, speech_server, until,
+};
 use super::support::{Accounts, DataRoot, SettingsText, accounts};
 use super::synthesis_clocks::HandClock;
 
@@ -609,8 +611,15 @@ async fn a_line_that_comes_while_a_card_is_held_asks_nothing_and_the_last_to_end
   assert_eq!(stand.asked.lock().unwrap().len(), 1, "the second line asked the master nothing");
   assert_eq!(ledger(&settings), ["101"]);
 
-  assert_eq!(shared.leave(first.demand), Left::Used, "the card is still used by the other line");
-  assert_eq!(shared.leave(second.demand), Left::Idle(1), "the last line to end leaves the card idle");
+  assert_eq!(shared.leave(first.demand, None), Left::Used, "the card is still used by the other line");
+  assert_eq!(
+    shared.leave(second.demand, None),
+    Left::Idle {
+      idled: 1,
+      until: None
+    },
+    "the last line to end leaves the card idle"
+  );
 }
 
 // Lets a line that has just been started ask its demand, so the next ask is answered after it.
@@ -640,8 +649,15 @@ async fn a_line_waiting_as_another_is_granted_gives_its_demand_back_and_uses_tha
   assert_eq!(*stand.given.lock().unwrap(), [101], "the waiting line's own demand is given back");
   assert_eq!(ledger(&settings), ["102"]);
 
-  assert_eq!(shared.leave(first.demand), Left::Used, "the card is still used by the other line");
-  assert_eq!(shared.leave(second.demand), Left::Idle(1), "the last line to end leaves the card idle");
+  assert_eq!(shared.leave(first.demand, None), Left::Used, "the card is still used by the other line");
+  assert_eq!(
+    shared.leave(second.demand, None),
+    Left::Idle {
+      idled: 1,
+      until: None
+    },
+    "the last line to end leaves the card idle"
+  );
 }
 
 #[tokio::test]
@@ -678,8 +694,11 @@ async fn a_line_dropped_while_its_own_demand_is_given_back_leaves_the_shared_car
   stand.holds_give_back.store(false, Ordering::SeqCst);
 
   assert_eq!(
-    shared.leave(other.demand),
-    Left::Idle(1),
+    shared.leave(other.demand, None),
+    Left::Idle {
+      idled: 1,
+      until: None
+    },
     "the dropped line is no longer counted among those using the card"
   );
 }
@@ -700,25 +719,39 @@ async fn lines_that_ask_together_and_are_granted_at_once_each_keep_their_own_car
 
   assert_ne!(second.demand, first.demand);
   assert_eq!(
-    shared.leave(second.demand),
+    shared.leave(second.demand, None),
     Left::Own,
     "a card of its own is given back as its line ends"
   );
-  assert_eq!(shared.leave(first.demand), Left::Idle(1));
+  assert_eq!(
+    shared.leave(first.demand, None),
+    Left::Idle {
+      idled: 1,
+      until: None
+    }
+  );
 }
 
-#[tokio::test]
-async fn a_card_is_held_past_its_last_line_for_the_linger_and_given_back_once() {
-  let scratch = Scratch::new().await;
+// The engine of a test of the linger, its clock moved by hand: 10 s after a line, 120 s after a live talk's.
+struct Lingering {
+  engine: Router,
+  hand: Arc<HandClock>,
+  server: Arc<Server>,
+  stand: Arc<Stand>,
+  _node: Arc<ShellNode>,
+}
+
+async fn lingering(scratch: &Scratch) -> Lingering {
   let server = Arc::new(Server::default());
   let at = speech_server(Arc::clone(&server)).await;
   let (stand, master) = master(Answer::Granted, vec![]).await;
-  let (served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let (served, node) = served_on_nodes(scratch, at, Some(master), &[]).await;
   let hand = HandClock::new();
   let mut context = (*served.context).clone();
 
   context.clocks = Clocks {
     card_linger: Duration::from_secs(10),
+    talk_linger: Duration::from_secs(120),
     clock: Arc::clone(&hand) as Arc<dyn Clock>,
     ..Clocks::default()
   };
@@ -727,6 +760,90 @@ async fn a_card_is_held_past_its_last_line_for_the_linger_and_given_back_once() 
     context: Arc::new(context),
     ..served
   });
+
+  Lingering {
+    engine,
+    hand,
+    server,
+    stand,
+    _node: node,
+  }
+}
+
+fn live_line() -> Value {
+  let mut line = asked_for("model-b", "tester");
+
+  line["live"] = json!({ "talk": "talk-1", "line": "1", "ahead_of": [] });
+
+  line
+}
+
+// The card is still held 119 s on, given back at 120 s, and only once.
+async fn given_back_in_120_s(stand: &Stand, hand: &HandClock, already: Duration) {
+  hand.advance(Duration::from_secs(119) - already);
+  tokio::time::sleep(Duration::from_millis(50)).await;
+  assert!(stand.given.lock().unwrap().is_empty(), "the talk's card went early");
+
+  hand.advance(Duration::from_secs(1));
+  until("the talk's card was kept", async || *stand.given.lock().unwrap() == [101]).await;
+
+  hand.advance(Duration::from_secs(200));
+  tokio::time::sleep(Duration::from_millis(50)).await;
+  assert_eq!(*stand.given.lock().unwrap(), [101], "a card is given back once");
+}
+
+#[tokio::test]
+async fn a_live_talks_card_is_held_for_its_linger_whatever_reading_comes_between() {
+  let scratch = Scratch::new().await;
+  let Lingering {
+    engine,
+    hand,
+    stand,
+    ..
+  } = lingering(&scratch).await;
+
+  assert_eq!(say(&engine, Some(TOKEN), live_line()).await.0, StatusCode::OK);
+  hand.advance(Duration::from_secs(60));
+  assert_eq!(say(&engine, Some(TOKEN), asked_for("model-b", "tester")).await.0, StatusCode::OK);
+  assert_eq!(stand.asked.lock().unwrap().len(), 1, "the reading used the talk's card");
+
+  given_back_in_120_s(&stand, &hand, Duration::from_secs(60)).await;
+}
+
+#[tokio::test]
+async fn a_live_line_that_ends_while_a_reading_is_spoken_still_holds_the_card() {
+  let scratch = Scratch::new().await;
+  let Lingering {
+    engine,
+    hand,
+    server,
+    stand,
+    ..
+  } = lingering(&scratch).await;
+  let held = engine.clone();
+  let slow = tokio::spawn(async move { say(&held, Some(TOKEN), asked_for("model-b", "slow")).await });
+
+  until("the reading was never spoken", async || server.asked.lock().unwrap().len() == 1).await;
+  assert_eq!(say(&engine, Some(TOKEN), live_line()).await.0, StatusCode::OK);
+
+  slow.abort();
+  assert!(slow.await.is_err_and(|why| why.is_cancelled()));
+  // The dropped call's own task lets its card go.
+  tokio::time::sleep(Duration::from_millis(50)).await;
+
+  given_back_in_120_s(&stand, &hand, Duration::ZERO).await;
+}
+
+#[tokio::test]
+async fn a_card_is_held_past_its_last_line_for_the_linger_and_given_back_once() {
+  let scratch = Scratch::new().await;
+  let Lingering {
+    engine,
+    hand,
+    server,
+    stand,
+    ..
+  } = lingering(&scratch).await;
   let line = async |engine: &Router| say(engine, Some(TOKEN), asked_for("model-b", "tester")).await.0;
 
   assert_eq!(line(&engine).await, StatusCode::OK);

@@ -31,6 +31,9 @@ line_wait_seconds = 20
 server_restart_seconds = 30
 # A card the speech API's last line has ended on is held this much longer, so a line that follows finds it.
 card_linger_seconds = 10
+# A card a live talk's hearing or line used is held at least this long after the last of them ended, so no drawing
+# takes it in the pauses between words.
+talk_linger_seconds = 120
 # A speech API asked for a line answers its first sound within this, and each piece after it, or the line fails: it did not
 # answer.
 speech_answer_seconds = 600

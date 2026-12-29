@@ -113,6 +113,8 @@ pub(super) struct Demanded {
   demand: Option<i64>,
   // Set once the granted node is reached: a card on a node out of reach is not held for the next line.
   reached: bool,
+  // A line of a live talk, whose card is held on across the pauses between words.
+  live: bool,
 }
 
 impl Drop for Demanded {
@@ -124,25 +126,32 @@ impl Drop for Demanded {
     let work_key = std::mem::take(&mut self.work_key);
     let demand = self.demand;
 
-    let linger = if self.reached { context.clocks.card_linger } else { Duration::ZERO };
-    let due = context.clocks.now() + linger;
-    let idle = match demand.map(|demand| (demand, context.cards.leave(demand))) {
+    let now = context.clocks.now();
+    let linger = if self.live {
+      context.clocks.card_linger.max(context.clocks.talk_linger)
+    } else {
+      context.clocks.card_linger
+    };
+    let until = self.reached.then(|| now + linger);
+    let idle = match demand.map(|demand| (demand, context.cards.leave(demand, until))) {
       Some((_, Left::Used)) => return,
-      // With no linger the card goes before another line can take it up.
-      Some((demand, Left::Idle(idled))) if linger.is_zero() => {
-        if !context.cards.lapse(demand, idled) {
-          return;
-        }
+      Some((demand, Left::Idle { idled, until })) => match until.filter(|&until| until > now) {
+        Some(until) => Some((demand, idled, until)),
+        // With nothing to hold it for, the card goes before another line can take it up.
+        None => {
+          if !context.cards.lapse(demand, idled) {
+            return;
+          }
 
-        None
-      }
-      Some((demand, Left::Idle(idled))) => Some((demand, idled)),
+          None
+        }
+      },
       Some((_, Left::Own)) | None => None,
     };
 
     runtime.spawn(async move {
-      if let Some((demand, idled)) = idle {
-        context.clocks.until(due).await;
+      if let Some((demand, idled, until)) = idle {
+        context.clocks.until(until).await;
 
         if !context.cards.lapse(demand, idled) {
           return;
@@ -281,6 +290,7 @@ pub(super) async fn granted(
     work_key,
     demand: None,
     reached: false,
+    live,
   };
   let ledger = context.settings.demands_folder();
   let waited = Instant::now();

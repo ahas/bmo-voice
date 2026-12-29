@@ -188,6 +188,8 @@ pub struct ClockSpans {
   pub server_restart_seconds: u64,
   /// How long the card stays held after the last line on it.
   pub card_linger_seconds: u64,
+  /// How long the card stays held after the last line of a live talk on it.
+  pub talk_linger_seconds: u64,
   /// How long a speech API may take to answer a line's first sound, and each piece after it.
   pub speech_answer_seconds: u64,
   /// How long a registered speech service may take to answer a call, and each piece of its sound after it.

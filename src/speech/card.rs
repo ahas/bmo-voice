@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use crate::units::UnitError;
 use crate::units::cards::{Ask, Cards, Demand};
 
@@ -31,8 +33,8 @@ pub struct Held {
 
 /// The card this process's lines share: the first line to be granted one registers it, a later line uses it too with
 /// no demand of its own, one whose demand was already asked giving that back where it is not granted at once, and the
-/// card is given back once no line has used it for a while after the last of them ended, so a long reading never stands
-/// between a line of conversation and the card it already holds, and the next line finds it.
+/// card is given back once no line uses it and the latest time any line left it to be held until has come, so a long
+/// reading never stands between a line of conversation and the card it already holds, and the next line finds it.
 #[derive(Clone, Debug, Default)]
 pub struct Shared(Arc<Mutex<Option<Lent>>>);
 
@@ -43,6 +45,8 @@ struct Lent {
   users: usize,
   // How often it has stood with no line.
   idled: u64,
+  // The latest time a line that left it asked it held until.
+  until: Option<Instant>,
 }
 
 /// What a line's end leaves of its card.
@@ -52,8 +56,9 @@ pub enum Left {
   Used,
   /// A card of the line's own, to be given back.
   Own,
-  /// The shared card with no line on it, to be given back where `lapse` still finds it so.
-  Idle(u64),
+  /// The shared card with no line on it, to be given back at `until`, at once where there is none, where `lapse`
+  /// still finds it idle as `idled` counts.
+  Idle { idled: u64, until: Option<Instant> },
 }
 
 impl Shared {
@@ -83,15 +88,18 @@ impl Shared {
         node: held.node.clone(),
         users: 1,
         idled: 0,
+        until: None,
       });
     }
   }
 
-  /// A line's end of its card.
-  pub fn leave(&self, demand: i64) -> Left {
+  /// A line's end of its card, asking the shared one held until `until`; a line that asks none and is the last
+  /// lets it go at once.
+  pub fn leave(&self, demand: i64, until: Option<Instant>) -> Left {
     match self.lent().as_mut() {
       Some(shared) if shared.demand == demand => {
         shared.users -= 1;
+        shared.until = shared.until.max(until);
 
         if shared.users > 0 {
           return Left::Used;
@@ -99,7 +107,10 @@ impl Shared {
 
         shared.idled += 1;
 
-        Left::Idle(shared.idled)
+        Left::Idle {
+          idled: shared.idled,
+          until: until.and(shared.until),
+        }
       }
       _ => Left::Own,
     }
@@ -241,10 +252,10 @@ impl Drop for Joining {
     };
 
     // This line never used the card, so nothing lingers on its account.
-    match self.shared.leave(demand) {
+    match self.shared.leave(demand, None) {
       Left::Used => return,
       Left::Own => {}
-      Left::Idle(idled) => {
+      Left::Idle { idled, .. } => {
         if !self.shared.lapse(demand, idled) {
           return;
         }

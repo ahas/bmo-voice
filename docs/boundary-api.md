@@ -659,11 +659,12 @@ API's own, and its failures are this engine's (`code` and `error`).
   demand with the work key `voice:speech:<random>` and a reference naming the voice, asked with a `waitMs` of one
   second so a card free now is granted in the answer, at the rank `card_rank` where the line carries a `live` and
   naming no rank otherwise (「The voice servers and the card」), waits for its grant, and speaks the line on the
-  speech server of the granted node. Where another line of the same process holds a card, the line uses that card too and the
-  master is asked nothing; a line whose demand was already asked, and is not granted at once as another line comes to
+  speech server of the granted node. Where another line of the same process holds a card, the line uses that card too
+  and the master is asked nothing; a line whose demand was already asked, and is not granted at once as another line comes to
   hold a card, gives its demand back and uses that one. A card the last line using it has ended on is held
-  `card_linger_seconds` longer (「The policy」), so a line that follows uses it with no demand of its own, and its demand
-  is given back once that passes with no line. A line's end is its sound handed on to its end, or its caller gone; a
+  until the later of `card_linger_seconds` after its last line and `talk_linger_seconds` after its last live talk's line
+  or hearing (「The policy」), so a line that follows uses it with no demand of its own, and its demand is given back once
+  that passes with no line. A line's end is its sound handed on to its end, or its caller gone; a
   demand whose caller goes while the card is waited for is given back at once, and so is a card whose node is not
   reached. A refusal of the master's is 500
   `failed`.
@@ -844,7 +845,8 @@ a written line as it is made. A fourth times the words of a kept sound.
 - **The turn model** is run by the service itself, on the last eight seconds of the part; where it is not installed
   (`install.toml`, `turn-model`) no pause is judged.
 - **The card** is held from the talk's first sound until `card_hold_seconds` after its last voice, so no hearing of
-  the talk waits for one, asked at the rank `card_rank`; a talk that names a service asks none.
+  the talk waits for one, asked at the rank `card_rank`; it is then held `talk_linger_seconds` longer (「The speech
+  API」). A talk that names a service asks none.
 - **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
   The words are made as below, in `language`, else the one they are written in, else that of the voice
   `voiceName` names where one is given; where none of these says it, the script is handed on unconverted but for its laughter and crying. An
@@ -1401,7 +1403,7 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
-`line_wait_seconds`, `server_restart_seconds`, `card_linger_seconds`, how long a card is held after the last line on it (「The speech API」),
+`line_wait_seconds`, `server_restart_seconds`, `card_linger_seconds`, how long a card is held after the last line on it, `talk_linger_seconds`, how long one a live talk used is held after the talk's last line or hearing on it (「The speech API」),
 `speech_answer_seconds`, `service_answer_seconds`, the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`, and an account voice's file's `fetch_first_wait_seconds`, `fetch_longest_wait_seconds` and
 `fetch_answer_seconds` (「Account voices」); `reading`, what an account's voice is read with where it leaves a number out

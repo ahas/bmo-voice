@@ -193,6 +193,8 @@ pub struct Clocks {
   pub server_restart: Duration,
   /// How long the card stays held after the last line on it.
   pub card_linger: Duration,
+  /// How long the card stays held after the last line of a live talk on it.
+  pub talk_linger: Duration,
   /// How long a registered speech service may take to answer a call.
   pub service_answer: Duration,
   /// How a line whose voice name table does not answer is asked again, and how many tries fail before the line does.
@@ -269,6 +271,7 @@ impl Default for Clocks {
       line_wait: Duration::from_secs(spans.line_wait_seconds),
       server_restart: Duration::from_secs(spans.server_restart_seconds),
       card_linger: Duration::from_secs(spans.card_linger_seconds),
+      talk_linger: Duration::from_secs(spans.talk_linger_seconds),
       service_answer: Duration::from_secs(spans.service_answer_seconds),
       names: Retries {
         first_wait: Duration::from_secs(spans.names_first_wait_seconds),
