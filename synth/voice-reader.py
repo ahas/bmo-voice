@@ -621,9 +621,6 @@ class Mouth:
                 yield
 
             self.copies[adapter] = copy
-            size = sum(leaf.nbytes for held in copy.values() for leaf in held)
-            journal(f"copied a voice's weights: {size} bytes in {time.monotonic() - started:.1f} s, "
-                    f"the longest step {longest:.2f} s")
         except torch.cuda.OutOfMemoryError as failure:
             self.short = True
             journal(f"no card memory to make a copy of a voice's weights: {failure}")
@@ -641,6 +638,11 @@ class Mouth:
             # What quantizing took is given back.
             gc.collect()
             torch.cuda.empty_cache()
+
+        if adapter in self.copies:
+            size = sum(leaf.nbytes for held in copy.values() for leaf in held)
+            journal(f"copied a voice's weights: {size} bytes in {time.monotonic() - started:.1f} s, "
+                    f"the longest step {longest:.2f} s")
 
     def standing(self, voice: dict) -> Iterator[None]:
         """The voice on the card, ready to read, in steps: parked weights put back, another adapter's written into the
