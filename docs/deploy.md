@@ -39,7 +39,8 @@ How a commit of this repository goes live. The testbed deploys it from the repos
 - **After health:** `scripts/voice-speech.ts sync` brings the speech server on every voice node up to date, building
   its environment where a node has none, pushing only where a node's stamp differs and waiting until each server's
   reader can speak, and does nothing where the
-  settings name no `[speech_server]` (`docs/voice-plan.md`, 「The speech server」); a failure is a warning, never a
+  settings name no `[speech_server]` (`docs/voice-plan.md`, 「The speech server」). It passes `--urgent`, as the
+  deployment has already waited for a live talk or was marked urgent; a failure is a warning, never a
   rollback. Each voice is put there with `install`.
 - **The card declaration:** the service's attachment names the deploy tree under `agency/card-declarations`
   (bmo-app-sdk's `docs/slots.md`), the unit's `BMO_VOICE_CARD_DECLARATIONS`, so whoever grants cards reads

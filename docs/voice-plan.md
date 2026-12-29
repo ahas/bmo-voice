@@ -522,6 +522,11 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   - `push` copies the server's files (`voice-speech.py`, the `card_turn.py`, `level.py` and `intonation.py` it
     imports and the reader's), the voices and the token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
+  - `restart` restarts the unit and waits as `push` does; `stop` stops it.
+  - The unit refuses a bare `systemctl restart` or `stop`; the script lifts that for its one command. Before it
+    restarts or stops a running server (`restart`, `stop`, `push`, `sync`, `lay`, `install`, `adapter uninstall`) it
+    asks the receiver whether a live talk stands, and refuses where one does or where that cannot be told. All but
+    `adapter` take `--urgent '<why>'`, which goes ahead without asking and writes why into the node's journal.
   - `lay` builds each environment the node lacks, left half built or holds under another digest, then compares the
     stamp the node holds with what a push would leave, which counts the server's share and the voices apart: where the
     voices alone differ it replaces the node's voices folder and restarts nothing, and where anything of the server's

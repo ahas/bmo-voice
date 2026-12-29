@@ -276,7 +276,8 @@ flowchart TD
 Three clocks end a synthesis that nothing else would end, a fourth a call of a registered speech service, and a fifth
 the wait of a room or a talk for a first sound. Their spans are the policy's (「The policy」), as is
 `node_answer_seconds`, 60, within which each call made to reach a voice node answers: the machines service's target for
-it, and each command on the node's shell (「The speech API」, 「Voice servers」).
+it, and each command on the node's shell (「The speech API」, 「Voice servers」). The node scripts give the receiver
+10 s to say whether a live talk stands.
 
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
@@ -1217,6 +1218,7 @@ A refusal of the machines service is read as its own answer, `answered` false an
 |---|---|
 | `GET /accounts/{account}/rooms`, `GET /accounts/{account}/linked-rooms` | the rooms a screen's person reaches |
 | `GET /rooms/{roomId}` | whether a room the person is a member of is sealed or another account's private room |
+| `GET /live-talks` | whether a live talk stands, asked by `scripts/voice-speech.ts` before it restarts or stops a running speech server (`docs/voice-plan.md`, 「The speech server」) |
 
 ### bmo-web
 
@@ -1480,7 +1482,7 @@ tool」).
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `voice_source` | optional, where an account's voice's files are fetched from in place of `https://raw.githubusercontent.com`; a test's own |
 | `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」), `lines_at_once?`, how many lines each of its engines makes at once, 1 where none is named; `voices_ready?`, how many voices' weights its reader keeps ready, 2 where none is named; `default_voice?`, the voice its reader stands on with no line in hand; and `default_voice_after_seconds?`, how long after another voice's last line it returns to it, 20 where none is named (`docs/voice-plan.md`, 「The reader」); a number below 1 is refused |
-| `[units.receiver]` | optional, `address` of the receiver a screen's rooms are asked of |
+| `[units.receiver]` | optional, `address` of the receiver a screen's rooms and the node scripts' live talks are asked of |
 | `print_key_file` | optional, the file under the data root's `env/` whose token the voice prints are sealed under (「Voice prints」); where none is named, no print is kept |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[studio]` | optional, the script studio's deployment values (`docs/script-studio.md`, 「Access and service」) |

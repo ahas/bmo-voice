@@ -40,7 +40,7 @@ const chunk = (bytes: ArrayBuffer): object => ({ chunk: { base64: Buffer.from(by
 async function exec(request: Request, node: string): Promise<Response> {
   const { command, env } = (await request.json()) as { command: string; env: Record<string, string> };
   const ran = Bun.spawn(["bash", "-c", command], {
-    env: { ...env, HOME: home(node), PATH: `${join(home(node), "bin")}:${process.env.PATH}` },
+    env: { ...env, HOME: home(node), XDG_RUNTIME_DIR: join(home(node), "run"), PATH: `${join(home(node), "bin")}:${process.env.PATH}` },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -50,6 +50,20 @@ async function exec(request: Request, node: string): Promise<Response> {
 }
 
 const voicesOn = (node: string): string[] => readdirSync(join(home(node), "bmo-voice/speech-voices")).filter((name) => !name.startsWith(".")).sort();
+
+// What the receiver's `GET /live-talks` says, an answer a question, the last one kept; no talk where a case names
+// none. A number is the rooms a talk stands in, a response the answer itself.
+const talks: (number | Response)[] = [];
+
+function liveTalks(request: Request): Response {
+  if (request.headers.get("authorization") !== "Bearer key-voice") {
+    return new Response("", { status: 401 });
+  }
+
+  const said = (talks.length > 1 ? talks.shift() : talks[0]) ?? 0;
+
+  return typeof said === "number" ? Response.json({ rooms: said }) : said.clone();
+}
 
 // A node's speech server, which knows the token as the node's own copy holds it and keeps its card policy in
 // `banned`: the card routes read and set it, and a ban is answered as the emptying the server makes before it.
@@ -90,12 +104,36 @@ function machinesFilledBy(address: string | null): void {
   write(join(scratch, "home/.local/share/bmo-app/deploy/bin/bmo-app-declare"), `#!/bin/sh\n${answer}\n`, 0o755);
 }
 
+function settingsNaming(receiver: string | null): void {
+  write(join(scratch, "settings.toml"), [
+    `database = "sqlite://${join(scratch, "voice.db")}"`,
+    `data_root = "${join(scratch, "data")}"`,
+    "[speech_server]",
+    `address = "http://${address}"`,
+    ...(receiver === null ? [] : ["[units.receiver]", `address = "${receiver}"`]),
+    "",
+  ].join("\n"));
+}
+
 // A node's home with the stand-ins for what its commands run, its environment built where `built`.
 function makeNode(node: string, built: boolean): void {
   const at = home(node);
 
   write(join(at, "bin/curl"), `#!/bin/bash\nexec ${Bun.which("curl")} "\${@/${address}/127.0.0.1:${hub.port}/at/${node}}"\n`, 0o755);
-  write(join(at, "bin/systemctl"), `#!/bin/sh\necho "$*" >> "$HOME/systemctl.log"\n`, 0o755);
+  write(join(at, "bin/systemctl"), [
+    "#!/bin/sh",
+    'echo "$*" >> "$HOME/systemctl.log"',
+    'case "$*" in',
+    '  *daemon-reload*) if [ -f "$XDG_RUNTIME_DIR/systemd/user/bmo-voice-speech.service.d/allow-stop.conf" ]; then touch "$HOME/stop-allowed"; else rm -f "$HOME/stop-allowed"; fi;;',
+    '  *ActiveState*--value*) cat "$HOME/unit-state" 2>/dev/null || echo inactive;;',
+    '  "--user restart bmo-voice-speech.service") [ -f "$HOME/stop-allowed" ] || exit 4; echo active > "$HOME/unit-state";;',
+    '  "--user stop bmo-voice-speech.service") [ -f "$HOME/stop-allowed" ] || exit 4; echo inactive > "$HOME/unit-state";;',
+    '  *"--now bmo-voice-speech.service") case "$*" in *disable*) exit 4;; *) echo active > "$HOME/unit-state";; esac;;',
+    '  "--user start bmo-voice-speech.service") echo active > "$HOME/unit-state";;',
+    "esac",
+    "",
+  ].join("\n"), 0o755);
+  write(join(at, "bin/systemd-cat"), `#!/bin/sh\ncat >> "$HOME/journal.log"\n`, 0o755);
   write(join(at, "bin/git"), `#!/bin/sh\n[ "$1" = clone ] && mkdir -p "$4/.git"\nexit 0\n`, 0o755);
   write(join(at, ".local/bin/uv"), `#!/bin/sh\necho "$*" >> "$HOME/uv.log"\n[ "$1" = pip ] && echo "$UV_HTTP_TIMEOUT $UV_HTTP_RETRIES" > "$HOME/uv-pip.env"\n{ [ "$1" = venv ] || [ "$1" = sync ]; } && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
 
@@ -146,6 +184,7 @@ beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), "voice-speech-node-"));
   banned.clear();
   reader.length = 0;
+  talks.length = 0;
   hub = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -158,6 +197,7 @@ beforeEach(() => {
       if (target !== undefined && nodes.includes(target)) {
         return Response.json({ kind: "hub", hubAddress: hub.url.origin, hubTokenFile: join(scratch, "hub.env"), agentName: target, role: "voice" });
       }
+      if (url.pathname === "/live-talks") return liveTalks(request);
       if (url.pathname === "/exec") return await exec(request, node);
       if (url.pathname === "/download") {
         return events(["chunk", chunk(await Bun.file(url.searchParams.get("path") as string).arrayBuffer())], ["completed", {}]);
@@ -175,13 +215,7 @@ beforeEach(() => {
   write(join(scratch, "data/env/identity/voice.token"), "key-voice\n", 0o600);
   machinesFilledBy(hub.url.origin);
   write(join(scratch, "hub.env"), "JAKE_CONTROL_TOKEN=hub-token\n");
-  write(join(scratch, "settings.toml"), [
-    `database = "sqlite://${join(scratch, "voice.db")}"`,
-    `data_root = "${join(scratch, "data")}"`,
-    "[speech_server]",
-    `address = "http://${address}"`,
-    "",
-  ].join("\n"));
+  settingsNaming(hub.url.origin);
   voiceAt(join(scratch, "data/voice/speech-voices/kept"));
   listed(nodes);
 });
@@ -533,7 +567,8 @@ test("the adapter starts a node placed again, answers its health and takes it of
   expect(read(join(home("n1"), "systemctl.log"))).toContain("enable --quiet --now bmo-voice-speech.service");
   expect(await answered("health", "--node", "n1")).toMatchObject({ ok: true, state: "running", detail: '{"models":["supertonic-rvc"],"voices":["kept"]}' });
   expect(await answered("uninstall", "--node", "n1", "--placed", "")).toMatchObject({ ok: true, state: "stopped" });
-  expect(read(join(home("n1"), "systemctl.log"))).toContain("disable --now bmo-voice-speech.service");
+  expect(read(join(home("n1"), "systemctl.log"))).toContain("--user stop bmo-voice-speech.service\n");
+  expect(read(join(home("n1"), "systemctl.log"))).toContain("--user disable bmo-voice-speech.service");
   expect(await answered("placed")).toMatchObject({ ok: true, nodes: [] });
   expect(await answered("health", "--node", "n1")).toMatchObject({ ok: true, state: "absent" });
 });
@@ -578,4 +613,113 @@ test("a lay told not to wait ends without asking where the reader stands", async
 
   expect(laid.stderr).toBe("");
   expect(laid.code).toBe(0);
+});
+
+const cuts = (node: string): string[] => read(join(home(node), "systemctl.log")).split("\n").filter((line) => /^--user (restart|stop|disable) /.test(line));
+
+const allowanceLeft = (node: string): boolean[] => [
+  existsSync(join(home(node), "run/systemd/user/bmo-voice-speech.service.d/allow-stop.conf")),
+  existsSync(join(home(node), "stop-allowed")),
+];
+
+// One node whose server runs, pushed while no talk stood; answers the unit commands it had taken by then.
+async function serving(): Promise<string[]> {
+  makeNode("n1", true);
+  listed(["n1"]);
+  expect((await run("push")).code).toBe(0);
+
+  return cuts("n1");
+}
+
+test("a live talk refuses every way the scripts stop a running server, the node list left as it stood", async () => {
+  const before = await serving();
+  talks.push(1);
+
+  for (const verb of ["restart", "stop", "push"]) {
+    const refused = await run(verb);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("a live talk stands");
+    expect(refused.stderr).toContain("--urgent '<why>'");
+  }
+
+  expect(await answered("uninstall", "--node", "n1", "--placed", "")).toMatchObject({ ok: false, detail: expect.stringContaining("a live talk stands") });
+  expect(await answered("placed")).toMatchObject({ nodes: ["n1"] });
+  expect(cuts("n1")).toEqual(before);
+});
+
+test("a restart is refused, with why, where whether a talk stands cannot be told", async () => {
+  const before = await serving();
+  const refusal = async (): Promise<string> => (await run("restart")).stderr;
+
+  talks.push(new Response("", { status: 503 }));
+  expect(await refusal()).toContain("the receiver answered 503");
+  talks[0] = Response.json({});
+  expect(await refusal()).toContain("holds no count of rooms");
+  settingsNaming(`http://${address}`);
+  expect(await refusal()).toContain("the receiver did not answer");
+  settingsNaming(null);
+  expect(await refusal()).toContain("the settings name no [units.receiver]");
+  expect(cuts("n1")).toEqual(before);
+});
+
+test("a talk that opens while a push copies stops the restart, and the next lay pushes", async () => {
+  const before = await serving();
+  const stamp = join(home("n1"), "bmo-voice/speech-pushed");
+  write(stamp, "older\n");
+  talks.push(0, 1);
+
+  expect((await run("push")).stderr).toContain("a live talk stands");
+  expect(cuts("n1")).toEqual(before);
+  expect(read(stamp)).toBe("older\n");
+
+  talks.length = 0;
+  expect((await run("lay")).stdout).toContain("n1: pushed and restarted");
+});
+
+test("an urgent restart goes ahead over a talk and writes why into the node's journal, and needs a why", async () => {
+  const before = await serving();
+  talks.push(1);
+
+  for (const why of [[], [""], ["--node"]]) {
+    const refused = await run("restart", "--urgent", ...why);
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("--urgent takes why");
+  }
+
+  expect(cuts("n1")).toEqual(before);
+
+  const urgent = await run("restart", "--urgent", "the card is stuck");
+
+  expect(urgent.stderr).toBe("");
+  expect(urgent.stdout).toContain("the card is stuck");
+  expect(read(join(home("n1"), "journal.log"))).toContain("the card is stuck");
+  expect(cuts("n1")).toEqual([...before, "--user restart bmo-voice-speech.service"]);
+});
+
+test("with no talk a restart and a stop go through, and the unit refuses again afterwards", async () => {
+  const before = await serving();
+
+  for (const verb of ["restart", "stop"]) {
+    const done = await run(verb);
+
+    expect(done.stderr).toBe("");
+    expect(done.code).toBe(0);
+    expect(allowanceLeft("n1")).toEqual([false, false]);
+  }
+
+  expect(cuts("n1")).toEqual([...before, "--user restart bmo-voice-speech.service", "--user stop bmo-voice-speech.service"]);
+  expect(read(join(home("n1"), ".config/systemd/user/bmo-voice-speech.service"))).toContain("RefuseManualStop=yes");
+});
+
+test("a server that is not running is pushed with nobody to ask", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  settingsNaming(null);
+
+  const pushed = await run("push");
+
+  expect(pushed.stderr).toBe("");
+  expect(pushed.code).toBe(0);
 });

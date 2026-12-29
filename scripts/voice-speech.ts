@@ -7,10 +7,15 @@
 //   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models, and where a
 //       voice has a `[reading]` table the reader's environment and weights
 //   bun scripts/voice-speech.ts push   [--node <name>]   the server, the voices, the token and the unit; restarts it
+//   bun scripts/voice-speech.ts restart|stop [--node <name>]   the server's unit restarted, or stopped
 //   bun scripts/voice-speech.ts sync   [--node <name>]   stop a retired server's unit, then `lay`
 //   bun scripts/voice-speech.ts lay    [--node <name>]   set up what the node lacks or holds another of, then bring what
 //                                                        differs from the last stamp: the voices alone with no restart,
 //                                                        anything else by a push
+//
+// A running server is restarted or stopped only while no live talk stands; `restart`, `stop`, `push`, `sync`, `lay` and
+// `install` go ahead without asking under `--urgent '<why>'`.
+//
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
@@ -29,6 +34,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { refuseDuringTalk } from "./lib/live-talk";
 import { machinesAddress } from "./lib/node";
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
@@ -39,7 +45,7 @@ import { anyNodeShell, keptNodeToken, pushDue, VOICE_PLACE, VOICE_SERVICE, voice
 import type { NodeShell } from "./lib/node-shell";
 import type { VoiceFile } from "./lib/voice-node";
 
-const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|lay|health|voices [--node <name>] [--no-wait] | install <name> --from <folder> [--node <name>] | export <name> --to <folder> [--node <name>]";
+const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|health|voices [--node <name>] | push|sync|lay|restart [--node <name>] [--no-wait] [--urgent '<why>'] | stop [--node <name>] [--urgent '<why>'] | install <name> --from <folder> [--node <name>] [--urgent '<why>'] | export <name> --to <folder> [--node <name>]";
 const args = process.argv.slice(2);
 const verb = args[0] ?? "";
 const argValue = (name: string): string | null => {
@@ -63,6 +69,10 @@ const readingNames = ["narrator.py", "voice-reader.py", "reading.py", "effect.py
 const alignerNames = ["aligner.py", "voice-aligner.py"];
 const synthFiles = (names: string[]): Uint8Array[] => names.map((name) => readFileSync(join(releaseRoot, "synth", name)));
 const unit = "bmo-voice-speech.service";
+// The runtime drop-in that lets the unit be restarted or stopped for as long as one command does it.
+const unitDropIns = `"\${XDG_RUNTIME_DIR:?}/systemd/user/${unit}.d"`;
+const stopAllowance = `${unitDropIns}/allow-stop.conf`;
+const urgentVerbs = ["restart", "stop", "push", "sync", "lay", "install"];
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
 // The engines a voice's `voice.toml` names for this server, the converter's and the reader alone, and the files a
@@ -106,6 +116,52 @@ interface Node {
 }
 
 const say = (node: Node, what: string): void => console.log(`voice-speech: ${node.name}: ${what}`);
+
+// Why the server is restarted or stopped without asking about live talks, null where it is asked.
+function urgentReason(): string | null {
+  if (!args.includes("--urgent")) {
+    return null;
+  }
+
+  if (!urgentVerbs.includes(verb)) {
+    fail(`${verb} takes no --urgent`);
+  }
+
+  const why = argValue("--urgent")?.trim() ?? "";
+
+  if (why === "" || why.startsWith("--")) {
+    fail("--urgent takes why this cannot wait for the live talk to end");
+  }
+
+  return why;
+}
+
+const urgent = urgentReason();
+
+// A unit that is not running carries no talk.
+async function isRunning(node: Node): Promise<boolean> {
+  const state = (await mustRun(node.shell, `systemctl --user show -p ActiveState --value ${unit}`)).trim();
+
+  return state !== "inactive" && state !== "failed";
+}
+
+async function askBeforeCut(node: Node): Promise<void> {
+  if (urgent === null && (await isRunning(node))) {
+    await refuseDuringTalk();
+  }
+}
+
+// The one way the scripts restart or stop the unit, which refuses it by itself (`RefuseManualStop`).
+async function cutServer(node: Node, act: "restart" | "stop"): Promise<void> {
+  await askBeforeCut(node);
+
+  if (urgent !== null && (await isRunning(node))) {
+    say(node, `${act} without asking about live talks: ${urgent}`);
+    await mustRun(node.shell, "systemd-cat -t voice-speech", `${act} of ${unit} without asking about live talks: ${urgent}\n`);
+  }
+
+  await mustRun(node.shell, `( set -e; trap 'rm -f ${stopAllowance}; systemctl --user daemon-reload' EXIT; mkdir -p ${unitDropIns}; printf '[Unit]\\nRefuseManualStop=no\\n' > ${stopAllowance}; systemctl --user daemon-reload; systemctl --user ${act} ${unit} )`);
+}
 
 // The verb done on every node side by side, or on the one `--node` names. A node that could not be reached or refused
 // is said and the others finish; the verb then fails, naming the ones that did.
@@ -274,9 +330,11 @@ function unitText(): string {
 
   return [
     "[Unit]",
-    "Description=Speech server (docs/voice-plan.md in the voice repository)",
+    "Description=Speech server; restart or stop it with scripts/voice-speech.ts restart or stop (docs/voice-plan.md in the voice repository)",
     "After=network-online.target",
     "Wants=network-online.target",
+    // A bare `systemctl restart` or `stop` would cut a live talk without asking whether one stands.
+    "RefuseManualStop=yes",
     "",
     "[Service]",
     `WorkingDirectory=%h/${VOICE_PLACE}`,
@@ -421,6 +479,8 @@ async function push(node: Node): Promise<void> {
   const home = await nodeHome(node.shell);
 
   await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python || { echo "the speech server's environment is not on this node; run setup" >&2; exit 1; }`);
+  // Asked before a file is carried, and again at the restart, as a talk can open meanwhile.
+  await askBeforeCut(node);
   await mustRun(node.shell, `mkdir -p ~/${VOICE_PLACE} ~/.config/${VOICE_PLACE} ~/.config/systemd/user`);
   await node.shell.put(`${home}/${VOICE_PLACE}/voice-speech.py`, readFileSync(serverFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/card_turn.py`, readFileSync(turnFile));
@@ -434,7 +494,8 @@ async function push(node: Node): Promise<void> {
   await layVoices(node, home, voices.tar);
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);
   await mustRun(node.shell, `cat > ~/.config/systemd/user/${unit}`, text);
-  await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit} && systemctl --user restart ${unit}`);
+  await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit}`);
+  await cutServer(node, "restart");
   say(node, `pushed and restarted ${unit} under ${home}`);
 
   const standing = await untilAnswers(node.shell, unit, () => installedVoices(node));
@@ -442,6 +503,19 @@ async function push(node: Node): Promise<void> {
   say(node, `the server answers with ${standing.length === 0 ? "no voice installed" : `the voices ${standing.join(", ")}`}`);
   // Only a server that answered is stamped, so a push that fell over short of it is still due.
   await leaveStamp(node, stamp);
+}
+
+async function restart(node: Node): Promise<void> {
+  // Said before anything is restarted: without the server's address its answer could not be waited for.
+  address();
+  await cutServer(node, "restart");
+  say(node, `restarted ${unit}`);
+  await untilAnswers(node.shell, unit, () => installedVoices(node));
+}
+
+async function stop(node: Node): Promise<void> {
+  await cutServer(node, "stop");
+  say(node, `stopped ${unit}`);
 }
 
 async function sync(node: Node): Promise<void> {
@@ -685,8 +759,13 @@ async function adapterAnswer(asked: string, node: string | null, placed: readonl
       return { ok: true, node, state: "running", detail: `the server answers with the model ${models.join(", ")}` };
     }
     case "uninstall": {
+      const at: Node = { name: node, shell: await anyNodeShell(node) };
+
+      // Asked ahead of the list, so a refusal leaves it as it stood.
+      await askBeforeCut(at);
       await listAs(placed.filter((one) => one !== node));
-      await mustRun(await anyNodeShell(node), `systemctl --user disable --now ${unit}`);
+      await cutServer(at, "stop");
+      await mustRun(at.shell, `systemctl --user disable ${unit}`);
       console.log(`voice-speech: ${node}: off the list, ${unit} stopped and kept from starting; its files stay`);
 
       return { ok: true, node, state: "stopped", detail: "" };
@@ -760,6 +839,12 @@ try {
       break;
     case "push":
       await everyNode(untilReady(push));
+      break;
+    case "restart":
+      await everyNode(untilReady(restart));
+      break;
+    case "stop":
+      await everyNode(stop);
       break;
     case "sync":
     case "lay":

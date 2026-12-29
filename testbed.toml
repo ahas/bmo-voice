@@ -161,7 +161,7 @@ phase = "after-health"
 command = '''
 lock="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/voice/lay.lock"
 mkdir -p "${lock%/*}"
-flock "$lock" bun scripts/voice-speech.ts sync || echo "speech-server: a voice node was not brought up to date or is not yet ready to speak; the next deployment tries it again"
+flock "$lock" bun scripts/voice-speech.ts sync --urgent 'this deployment has already waited for a live talk or was marked urgent' || echo "speech-server: a voice node was not brought up to date or is not yet ready to speak; the next deployment tries it again"
 '''
 
 # This service's standing line in every agent's brain, declared once the service is up (the brain's
