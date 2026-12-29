@@ -474,6 +474,8 @@ class Mouth:
         self.copies: dict = {}
         self.unreadable: set = set()
         self.short = False
+        # Whether fewer held than asked was journalled since the voice last changed.
+        self.told_fewer = False
         # The copy being made, a layer to a step.
         self.making: Iterator[None] | None = None
         self.copy_bytes = 0
@@ -514,7 +516,7 @@ class Mouth:
     def hold(self, voices: list) -> None:
         """The voices there are now: what is kept of any other goes."""
         self.voices = voices
-        self.making = None
+        self.making, self.told_fewer = None, False
 
         if voices:
             keys = {self.key_of(voice) for voice in voices}
@@ -525,7 +527,7 @@ class Mouth:
         checkpoint."""
         adapter = self.adapter_of(voice)
         self.used = [adapter, *(one for one in self.used if one != adapter)]
-        self.making, self.short = None, False
+        self.making, self.short, self.told_fewer = None, False, False
 
         if self.model is not None:
             self.review()
@@ -548,10 +550,18 @@ class Mouth:
         latest = [one for one in self.used if one in listed and one not in default]
         order = list(dict.fromkeys([*default, *latest, *listed]))
 
+        wanted = min(self.voices_ready, len(order)) if len(order) > 1 and self.voices_ready > 1 else 0
+
         while True:
-            let_go, make = reading.copies(order, self.copies, self.voices_ready, self.copy_bytes, available_memory())
+            available = available_memory()
+            let_go, make = reading.copies(order, self.copies, self.voices_ready, self.copy_bytes, available)
 
             if not let_go:
+                if not make and len(self.copies) < wanted and not self.told_fewer:
+                    self.told_fewer = True
+                    journal(f"{len(self.copies)} of {wanted} copies of voices' weights held: "
+                            f"{available >> 20} MiB of memory free")
+
                 return [] if self.short else [(adapter, listed[adapter]) for adapter in make]
 
             for adapter in let_go:
