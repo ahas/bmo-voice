@@ -288,7 +288,8 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
 - **A speech server on a node that is starting or getting ready** is waited for. A line whose connection it refuses is
-  asked of it again every second for `server_restart_seconds`, 30. One with no first sound for 5 s has the node's
+  asked of it again every second for `server_restart_seconds`, 30. So is a hearing, and one whose connection ends
+  before the server answered it is asked again with its whole sound. A line with no first sound for 5 s has the node's
   `GET /v1/card` asked every 5 s, and each answer that the reader is `preparing`, getting ready or making the weights
   of a line's voice, starts the line clock again, within the speech answer's clock.
 - **A line that does not sound on the line clock,** or that its speech API answers 503, fails with one English

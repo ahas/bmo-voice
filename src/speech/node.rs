@@ -329,27 +329,29 @@ fn call_folder() -> String {
 // its files is written, and the asker holds it from before this returns until it has written its exit, so the moment
 // it lets go is the moment its answer is there. The node's own token is handed to curl on its standard input, the
 // call's `.in` sent where the call has a `body`, the answer's headers into `.head` and its body into `.out`, which
-// grows as the speech server speaks. A refused connection (curl's exit 7) is tried again each second for `restart`.
+// grows as the speech server speaks. A call that ends with one of the curl exits `again_on` before the server answered
+// it with a status is made again each second for `restart`.
 fn start_command(
   id: &str,
   method: &str,
   url: &str,
   body: Option<&str>,
   staged: bool,
-  silent: Duration,
-  restart: Duration,
+  clocks: &Clocks,
+  again_on: &[u8],
 ) -> String {
   let send = body
     .map(|kind| format!(r#" -H "Content-Type: {kind}" --data-binary @"$1/$2.in""#))
     .unwrap_or_default();
   // curl counts its stall in whole seconds, and reads none as no bound.
-  let still = silent.as_secs_f64().ceil().max(1.0);
-  let again = restart.as_secs_f64().ceil();
+  let still = clocks.speech_answer.as_secs_f64().ceil().max(1.0);
+  let again = clocks.server_restart.as_secs_f64().ceil();
+  let codes = again_on.iter().map(u8::to_string).collect::<Vec<_>>().join(" ");
   let curl = format!(
     r#"printf "header = \"Authorization: Bearer %s\"\n" "$t" | curl -sSN -K - -X {method}{send} --connect-timeout {still} --speed-limit 1 --speed-time {still} -D "$1/$2.head" -o "$1/$2.out" "$3""#,
   );
   let asker = format!(
-    r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && end=$(( $(date +%s) + {again} )) && while :; do {curl}; e=$?; [ $e = 7 ] && [ "$(date +%s)" -lt "$end" ] || break; sleep 1; done && (exit $e); }} 2> "$1/$2.err""#,
+    r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && end=$(( $(date +%s) + {again} )) && while :; do {curl}; e=$?; case " {codes} " in *" $e "*) ;; *) break ;; esac; grep -q "^HTTP/[0-9.]* [2-9]" "$1/$2.head" 2>/dev/null && break; [ "$(date +%s)" -lt "$end" ] || break; sleep 1; done && (exit $e); }} 2> "$1/$2.err""#,
   );
   let words = format!(" {} {}", shell_word(id), shell_word(url));
 
@@ -543,25 +545,23 @@ impl Sent {
 
 /// One call of the speech server on its node, made there by curl under the node's own copy of the token, and its
 /// answer read as the server writes it, however long, failing once it says nothing for the speech answer's clock.
-/// The call is ended on the node as its pieces are let go of, however far it had come. One that `awaits_restart` asks a
-/// server that refuses the connection again until the restart's clock runs out.
+/// The call is ended on the node as its pieces are let go of, however far it had come. One that ends with a curl exit of
+/// `again_on` before any answer is asked again until the restart's clock runs out.
 pub fn speech_stream(
   shell: &NodeShell,
   method: &str,
   url: &str,
   body: Option<Sent>,
-  awaits_restart: bool,
+  again_on: &'static [u8],
 ) -> Pieces {
   let (sender, pieces) = mpsc::unbounded_channel();
   let shell = shell.clone();
   let method = method.to_owned();
   let url = url.to_owned();
-  let restart = if awaits_restart { shell.clocks.server_restart } else { Duration::ZERO };
-
   tokio::spawn(async move {
     let bound = shell.clocks.speech_answer;
     let heard = Mutex::new(shell.clocks.now());
-    let relayed = relay(&shell, &method, &url, body.as_ref(), restart, &sender, &heard);
+    let relayed = relay(&shell, &method, &url, body.as_ref(), again_on, &sender, &heard);
     let since = || *heard.lock().unwrap_or_else(PoisonError::into_inner);
     let failure = match unless_silent(&shell.clocks, bound, since, relayed).await {
       Some(Ok(())) => return,
@@ -603,7 +603,7 @@ async fn relay(
   method: &str,
   url: &str,
   body: Option<&Sent>,
-  restart: Duration,
+  again_on: &[u8],
   sender: &mpsc::UnboundedSender<Result<Piece, String>>,
   heard: &Mutex<Instant>,
 ) -> Result<(), String> {
@@ -619,7 +619,7 @@ async fn relay(
 
   let kind = body.map(|body| body.kind);
   let mut command =
-    start_command(&call.id, method, url, kind, large.is_some(), shell.clocks.speech_answer, restart);
+    start_command(&call.id, method, url, kind, large.is_some(), &shell.clocks, again_on);
   let mut input = body.filter(|_| large.is_none()).map(|body| body.bytes.as_slice());
   let mut offset = 0_u64;
   let mut timed = false;
@@ -685,8 +685,9 @@ pub async fn speech_on_node(
   method: &str,
   url: &str,
   body: Option<Sent>,
+  again_on: &'static [u8],
 ) -> Result<(u16, Vec<u8>), String> {
-  let mut pieces = speech_stream(shell, method, url, body, false);
+  let mut pieces = speech_stream(shell, method, url, body, again_on);
   let mut sound = Vec::new();
 
   while let Some(piece) = pieces.recv().await {

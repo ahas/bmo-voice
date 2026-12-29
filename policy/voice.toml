@@ -27,7 +27,7 @@ node_answer_seconds = 60
 # a briefing with alerts does, or the line fails.
 line_wait_seconds = 20
 # A line asked of a voice node's speech server that refuses the connection, as one starting again does, is asked again
-# every second for this long.
+# every second for this long. So is a hearing, one cut before the server answered it included.
 server_restart_seconds = 30
 # A card the speech API's last line has ended on is held this much longer, so a line that follows finds it.
 card_linger_seconds = 10

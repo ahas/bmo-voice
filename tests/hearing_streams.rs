@@ -12,7 +12,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use bmo_voice::context::Context;
+use bmo_voice::context::{Clocks, Context};
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::pauses;
@@ -21,6 +21,7 @@ use bmo_voice::store::voices;
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -30,7 +31,10 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use super::briefings::TOKEN;
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
-use super::speech_api::{Server, asked_for, say, served_on_nodes, speech_server, until};
+use super::speech_api::{
+  Server, asked_for, nobody_at, say, served_on_nodes, served_on_nodes_with, speech_routes, speech_server,
+  until,
+};
 use super::speech_services::engine;
 use super::support::lay_onnx_runtime;
 use super::voiceprints::{KEY, keyed, learn, send};
@@ -263,7 +267,7 @@ struct Stand {
   master: Arc<demands::Stand>,
   engine: SocketAddr,
   router: Router,
-  _node: Arc<super::speech_api::ShellNode>,
+  node: Arc<super::speech_api::ShellNode>,
 }
 
 /// The stand-in ears behind a gate, keeping the frames of each hearing asked and counting the taggings.
@@ -305,8 +309,21 @@ async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
 async fn stand_hearing(scratch: &Scratch, judge: Arc<Stub>, ears: Arc<dyn Ears>) -> Stand {
   let server = Arc::new(Server::default());
   let at = speech_server(Arc::clone(&server)).await;
+
+  stand_at(scratch, judge, ears, server, at, Clocks::default()).await
+}
+
+// The same engine with the speech server at `at`, which `server` answers for where it listens.
+async fn stand_at(
+  scratch: &Scratch,
+  judge: Arc<Stub>,
+  ears: Arc<dyn Ears>,
+  server: Arc<Server>,
+  at: SocketAddr,
+  clocks: Clocks,
+) -> Stand {
   let (master, road) = demands::master(Answer::Granted, vec![]).await;
-  let (served, node) = served_on_nodes(scratch, at, Some(road), &[]).await;
+  let (served, node) = served_on_nodes_with(scratch, at, Some(road), &[], clocks).await;
   // Voices are named only where their prints can be read.
   let mut served = keyed(served, Some(KEY), false);
   let context = Arc::get_mut(&mut served.context).expect("nothing else holds it yet");
@@ -325,7 +342,7 @@ async fn stand_hearing(scratch: &Scratch, judge: Arc<Stub>, ears: Arc<dyn Ears>)
     master,
     engine: serve(router.clone()).await,
     router,
-    _node: node,
+    node,
   }
 }
 
@@ -1372,4 +1389,111 @@ async fn a_live_talk_takes_the_card_of_a_drawing_at_once_and_a_reading_waits_for
   assert!(heard < DRAWING, "the talk's hearing waited for the drawing: {heard:?}");
   assert!(spoken < DRAWING, "the talk's line waited for the drawing: {spoken:?}");
   assert!(read >= DRAWING, "a reading took the drawing's card: {read:?}");
+}
+
+// Words begun on a new socket and heard so far, which a failed hearing never tells; then ended, every event of the
+// whole kept. `meanwhile` is done before the words so far are waited for.
+async fn said_through(socket: &mut Socket, meanwhile: impl Future<Output = ()>) -> Vec<Value> {
+  sound(socket, 400, FIRST).await;
+  meanwhile.await;
+
+  let mut events = Vec::new();
+
+  while events.last().is_none_or(|event: &Value| event["type"] != "partial") {
+    events.push(event(socket).await);
+  }
+
+  sound(socket, 1_200, NOBODY).await;
+  events.extend(until_silent(socket).await);
+  events
+}
+
+fn assert_heard(events: &[Value]) {
+  assert_eq!(of(events, "partial")[0]["text"], "heard", "{events:?}");
+  assert_eq!(of(events, "part")[0]["text"], "heard", "{events:?}");
+  assert!(of(events, "failed").is_empty(), "{events:?}");
+}
+
+#[tokio::test]
+async fn words_said_while_the_speech_server_restarts_are_heard_once_it_listens() {
+  let scratch = Scratch::new().await;
+  let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+
+  socket.bind("127.0.0.1:0".parse().expect("an address")).expect("a port");
+
+  let at = socket.local_addr().expect("its address");
+  let server = Arc::new(Server::default());
+  let ears = Arc::new(Amplitudes);
+  let stand = stand_at(&scratch, stub(0.95, true), ears, Arc::clone(&server), at, Clocks::default()).await;
+  let calls = stand.node.home.join("bmo-voice/spoken");
+  let mut talk = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  let restarted = async {
+    until("the connection was never refused", async || {
+      std::fs::read_dir(&calls).is_ok_and(|files| {
+        files.flatten().any(|file| {
+          file.path().extension().is_some_and(|kind| kind == "err")
+            && file.metadata().is_ok_and(|found| found.len() > 0)
+        })
+      })
+    })
+    .await;
+
+    let listener = socket.listen(16).expect("it listens");
+    let routes = speech_routes(server);
+
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+  };
+
+  assert_heard(&said_through(&mut talk, restarted).await);
+}
+
+#[tokio::test]
+async fn a_hearing_cut_before_its_answer_is_asked_again() {
+  let scratch = Scratch::new().await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let at = listener.local_addr().expect("its address");
+  let server = Arc::new(Server::default());
+  let routes = speech_routes(Arc::clone(&server));
+  let cut = tokio::spawn(async move {
+    let (mut first, _) = listener.accept().await.expect("a call");
+    let mut start = [0; 64];
+
+    first.read_exact(&mut start).await.expect("its request line");
+    drop(first);
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+
+    String::from_utf8_lossy(&start).into_owned()
+  });
+  let ears = Arc::new(Amplitudes);
+  let stand = stand_at(&scratch, stub(0.95, true), ears, server, at, Clocks::default()).await;
+  let mut talk = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  assert_heard(&said_through(&mut talk, async {}).await);
+
+  let asked = cut.await.expect("the first call was cut");
+
+  assert!(asked.starts_with("POST /v1/audio/transcriptions"), "{asked}");
+}
+
+#[tokio::test]
+async fn a_talk_is_told_why_its_words_were_not_heard_once_the_server_stays_away() {
+  let scratch = Scratch::new().await;
+  let clocks = Clocks {
+    server_restart: Duration::from_secs(1),
+    ..Clocks::default()
+  };
+  let ears = Arc::new(Amplitudes);
+  let at = nobody_at().await;
+  let stand = stand_at(&scratch, stub(0.95, true), ears, Arc::default(), at, clocks).await;
+  let mut talk = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut talk, 400, FIRST).await;
+  sound(&mut talk, 1_200, NOBODY).await;
+
+  let failed = next(&mut talk, "failed").await;
+
+  assert!(
+    failed["reason"].as_str().is_some_and(|why| why.contains("curl on the node ended 7")),
+    "{failed}"
+  );
 }

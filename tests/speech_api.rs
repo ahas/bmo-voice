@@ -277,7 +277,7 @@ async fn card(State(server): State<Arc<Server>>) -> Json<Value> {
   Json(json!({ "use": true, "reader": *server.reader.lock().unwrap() }))
 }
 
-fn speech_routes(server: Arc<Server>) -> Router {
+pub(crate) fn speech_routes(server: Arc<Server>) -> Router {
   Router::new()
     .route("/v1/audio/speech", post(speech))
     .route("/v1/audio/transcriptions", post(hearing).layer(DefaultBodyLimit::disable()))
@@ -292,7 +292,7 @@ pub(crate) async fn speech_server(server: Arc<Server>) -> SocketAddr {
 }
 
 /// A port held bound with nobody listening, so a call to it is refused for as long as the tests run.
-async fn nobody_at() -> SocketAddr {
+pub(crate) async fn nobody_at() -> SocketAddr {
   let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
 
   socket.bind("127.0.0.1:0".parse().expect("an address")).expect("a port");
@@ -403,7 +403,7 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
 /// A stand-in hub whose nodes run every command in a real shell, their home a folder of the test's own, keeping each
 /// command, the node it was for and what was handed to it. The node `node-down` is not attached to it.
 pub(crate) struct ShellNode {
-  home: PathBuf,
+  pub(crate) home: PathBuf,
   commands: Mutex<Vec<(String, String)>>,
   inputs: Mutex<Vec<Vec<u8>>>,
   /// The paths written through the hub's upload.
@@ -500,7 +500,7 @@ pub(crate) async fn served_on_nodes(
   served_on_nodes_with(scratch, at, master, nodes, Clocks::default()).await
 }
 
-async fn served_on_nodes_with(
+pub(crate) async fn served_on_nodes_with(
   scratch: &Scratch,
   at: SocketAddr,
   master: Option<SocketAddr>,

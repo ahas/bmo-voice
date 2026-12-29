@@ -49,6 +49,12 @@ const NO_SAMPLES: [&str; 11] = [
   "audio/flac",
 ];
 
+// The curl exits a call is made again on while the speech server starts again. A line is asked again where the
+// connection was refused (7); a hearing also where it ended before any answer (52, 55, 56), since its sound can be
+// sent again whole.
+const SPEAKING_AGAIN: &[u8] = &[7];
+const HEARING_AGAIN: &[u8] = &[7, 52, 55, 56];
+
 /// The `[speech]` table of a voice folder's `voice.toml`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -386,7 +392,7 @@ pub async fn speak_stream(
 ) -> Result<Sound, Unspoken> {
   let body = line.body(format);
   let url = speech_url(address, "/v1/audio/speech");
-  let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)), true);
+  let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)), SPEAKING_AGAIN);
   let mut timing = None;
 
   let first = loop {
@@ -491,7 +497,7 @@ pub async fn hear(
     node::Sent::json(&json!({ "audio": BASE64.encode(sound), "lines": lines }))
   };
   let asked = async {
-    let (status, body) = node::speech_on_node(node, "POST", url.as_str(), Some(body))
+    let (status, body) = node::speech_on_node(node, "POST", url.as_str(), Some(body), HEARING_AGAIN)
       .await
       .map_err(|why| silent(address, why))?;
     let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
@@ -514,7 +520,7 @@ pub async fn align(
   let url = speech_url(address, "/v1/audio/alignments");
   let body = node::Sent::json(&json!({ "audio": BASE64.encode(sound), "units": units }));
   let asked = async {
-    let (status, body) = node::speech_on_node(node, "POST", &url, Some(body))
+    let (status, body) = node::speech_on_node(node, "POST", &url, Some(body), &[])
       .await
       .map_err(|why| silent(address, why))?;
     let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
@@ -571,7 +577,7 @@ async fn answered(
 ) -> Result<(StatusCode, Vec<u8>), Unspoken> {
   let url = speech_url(address, path);
   let asked = async {
-    let (status, body) = node::speech_on_node(node, "GET", &url, None)
+    let (status, body) = node::speech_on_node(node, "GET", &url, None, &[])
       .await
       .map_err(|why| silent(address, why))?;
     let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
