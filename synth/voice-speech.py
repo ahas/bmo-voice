@@ -33,7 +33,8 @@ The models stand up once when the server starts and stay: Supertonic on the proc
 processor copy, and the hearing model's processor copy beside its card copy in host memory. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
 card sessions stand on it: a piece is read and converted on the card where they stand ready and on the processor
 otherwise, a conversion alone waiting for a held card's weights to get there, and a step the card runs out of memory over is done on the processor for that
-piece alone. A card let go keeps the converter's and the hearing model's card copies in host memory. An utterance is heard on
+piece alone. The converter's and the hearing model's card copies each have one copy in host memory, made once and
+kept while they stand on the card; a card let go drops what is on the card alone. An utterance is heard on
 the card where the hearing model's copy stands there and on the processor otherwise. One piece is made at a time, the lines in
 hand taking turns (`reading.Turns`): a new line's first piece first, so a line's first sound waits on its own first piece.
 A line of a live talk says so in `live`, `{talk, line, ahead_of}`: the talk's name, the line's, and the names of the lines
@@ -461,6 +462,33 @@ def out_of_card_memory(failure: Exception) -> bool:
     return "out of memory" in said.lower() or "Failed to allocate memory" in said
 
 
+def put_on_card(model, device: str) -> None:
+    """The model's weights and buffers copied onto the card, each keeping the host copy it came from. These models are
+    only read there: what a step wrote into one would be lost as the host copy is laid back."""
+    import torch
+
+    for tensor in (*model.parameters(), *model.buffers()):
+        if tensor.device.type == "cpu":
+            tensor.host_copy = tensor.data
+            tensor.data = tensor.host_copy.to(device)
+
+    # A recurrent layer's weights must lie in one piece on the card, which torch's own move would see to.
+    for module in model.modules():
+        if isinstance(module, torch.nn.RNNBase):
+            module.flatten_parameters()
+
+
+def take_off_card(model) -> None:
+    """The model back in host memory by dropping its card copies. A host copy is made only for a tensor that has none,
+    one first read onto the card, and it is kept: a new one at every park would grow the process's memory."""
+    for tensor in (*model.parameters(), *model.buffers()):
+        if tensor.device.type != "cpu":
+            if not hasattr(tensor, "host_copy"):
+                tensor.host_copy = tensor.data.to("cpu")
+
+            tensor.data = tensor.host_copy
+
+
 def move_converter(converter, device: str) -> None:
     """Every model the converter holds, moved in place."""
     models = [converter.hubert_model, converter.net_g]
@@ -470,8 +498,13 @@ def move_converter(converter, device: str) -> None:
         models += [pitch.model.model, pitch.model.mel_extractor]
 
     for model in models:
-        if model is not None:
-            model.to(device)
+        if model is None:
+            continue
+
+        if device == "cpu":
+            take_off_card(model)
+        else:
+            put_on_card(model, device)
 
 
 def trimmed(audio):
@@ -560,8 +593,8 @@ def silent(sound) -> bool:
 
 
 class Hearer:
-    """Qwen3-ASR, resident in two copies as the converter is: one on the processor, and one for the card that waits in
-    host memory while the card is away."""
+    """Qwen3-ASR, resident in two copies as the converter is: one on the processor, and one for the card whose host memory
+    copy is kept, on the card and off it."""
 
     def __init__(self, card: CardTurn) -> None:
         self.card = card
@@ -612,7 +645,7 @@ class Hearer:
                 return
 
             try:
-                self.card_copy.to("cuda")
+                put_on_card(self.card_copy, "cuda")
                 second = np.zeros(HEAR_RATE, dtype=np.float32)
                 inputs = self._inputs(self.card_copy, second, [self.turn])
                 self._name_chances(self.card_copy, inputs)
@@ -620,7 +653,7 @@ class Hearer:
                 self.on_card = True
                 journal("the card hearer stands")
             except Exception as failure:
-                self.card_copy.to("cpu")
+                take_off_card(self.card_copy)
                 torch.cuda.empty_cache()
                 journal(f"the card hearer did not stand up, so sound is heard on the processor: "
                         f"{type(failure).__name__}: {failure}")
@@ -628,7 +661,7 @@ class Hearer:
     def park(self) -> None:
         with self.card_lock:
             if self.on_card:
-                self.card_copy.to("cpu")
+                take_off_card(self.card_copy)
                 self.on_card = False
 
     def hear(self, sound, language: str | None, prefix: str | None = None, names: list[str] | None = None,

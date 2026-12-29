@@ -484,14 +484,16 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
   the Applio converter's processor copy, both warmed onto the first installed voice that is converted, and the hearing
   model, Qwen3-ASR-1.7B, in two copies, the
-  processor's and the card's, the latter waiting in host memory. While the node's card turn is held
+  processor's and the card's, the latter with its copy in host memory. While the node's card turn is held
   the hearing model's card copy stands on the card, and beside it, where a voice is converted, a card copy of the
   converter and Supertonic's card sessions: an utterance is
   heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A piece is read and converted there
   where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
-  memory over is done on the processor for that piece alone. A card let go keeps the converter's and the hearing model's card copies in host
-  memory, so they come back without being read again. One piece is made at a time, the lines in hand taking turns as the reader's do
+  memory over is done on the processor for that piece alone. The converter's and the hearing model's
+  card copies each keep one copy in host memory, made once and held while they stand on the card too: a card let go drops
+  what is on the card alone, so they come back without being read again and the process's memory does not grow with each
+  handover. One piece is made at a time, the lines in hand taking turns as the reader's do
   (「The reader」), so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
   piece count and devices go to the journal.
 - **The answer streams as it is made,** its OGG pages held 100 ms at most (libsndfile's OGG page latency). The
@@ -545,7 +547,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 - **The unit** declares the server to the node's card master as `BMO_CARD_SERVICE=voice`.
 - **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and
   stand there only while the turn is held; the hearing model's card copy adds about 3.9 GB. The hearing model's two copies take about
-  12 GB of the node's memory. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
+  12 GB of the node's memory, on the card or off it, and the converter's host copy is held beside them. The card
+  declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
   the server hears, and speaks a converted voice, on the processor where no turn comes, so its demands are never queued
   behind the card's free memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 

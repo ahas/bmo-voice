@@ -26,6 +26,7 @@ import base64
 import fcntl
 import http.client
 import http.server
+import importlib.util
 import io
 import itertools
 import json
@@ -39,7 +40,9 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -288,6 +291,7 @@ class InferenceSession:
 
 TORCH = """
 import contextlib
+import json
 import os
 
 import numpy
@@ -319,6 +323,77 @@ class cuda:
     @staticmethod
     def empty_cache():
         pass
+
+
+class Device:
+    def __init__(self, name):
+        self.type = name.split(":")[0]
+
+
+class Data:
+    # Where a tensor's numbers lie; a copy made of them in host memory is said by its bytes.
+
+    def __init__(self, device):
+        self.device = Device(device)
+
+    def to(self, device):
+        if Device(device).type == self.device.type:
+            return self
+
+        if Device(device).type == "cpu":
+            said(host_bytes=8)
+
+        return Data(device)
+
+
+class Tensor:
+    def __init__(self, device, moved=None):
+        self._data, self._moved = Data(device), moved
+
+    @property
+    def data(self):
+        return self._data
+
+    @data.setter
+    def data(self, data):
+        if data.device.type != self._data.device.type and self._moved is not None:
+            self._moved(data.device.type)
+
+        self._data = data
+
+    @property
+    def device(self):
+        return self._data.device
+
+
+class Model:
+    # A model of one tensor, which two names hold where `tied`.
+
+    def __init__(self, device="cpu", moved=None):
+        self.weight = self.tied = Tensor(device, moved)
+
+    def parameters(self):
+        return [self.weight]
+
+    def buffers(self):
+        return []
+
+    def modules(self):
+        return [self]
+
+    def to(self, device):
+        for tensor in self.parameters():
+            tensor.data = tensor.data.to(device)
+
+
+class nn:
+    class RNNBase:
+        pass
+
+
+def said(**entry):
+    with open(os.environ["STOOD_IN_LOG"], "a") as log:
+        log.write(json.dumps(entry) + "\\n")
 """
 
 HUGGINGFACE_HUB = """
@@ -349,6 +424,7 @@ import os
 import time
 
 import numpy as np
+from torch import Model
 
 
 def said(**entry):
@@ -566,17 +642,18 @@ class Named:
         self.logits, self.past_key_values = logits, past_key_values
 
 
-class AutoModelForMultimodalLM:
+class AutoModelForMultimodalLM(Model):
     def __init__(self, dtype):
-        self.device, self.dtype = "cpu", dtype
+        super().__init__(moved=lambda device: said(hearer_moved=device))
+        self.dtype = dtype
+
+    @property
+    def device(self):
+        return self.weight.device.type
 
     @classmethod
     def from_pretrained(cls, folder, dtype):
         return cls(dtype)
-
-    def to(self, device):
-        said(hearer_moved=device)
-        self.device = device
 
     def room(self):
         if self.device == "cuda" and os.path.exists("hearer-full"):
@@ -707,6 +784,7 @@ import time
 import numpy as np
 import soundfile as sf
 from rvc.lib.predictors.f0 import RMVPE
+from torch import Model
 
 
 def said(**entry):
@@ -730,13 +808,10 @@ class OutOfMemoryError(RuntimeError):
     pass
 
 
-class Module:
+class Module(Model):
     def __init__(self, name, card):
-        self.name, self.card = name, card
-
-    def to(self, device):
-        if self.card:
-            said(moved=self.name, to=device)
+        super().__init__("cuda" if card else "cpu",
+                         (lambda device: said(moved=name, to=device)) if card else None)
 
 
 class VoiceConverter:
@@ -2395,8 +2470,48 @@ class ReadingVoiceTest(ServerCase):
         self.assertEqual(self.card()["reader"], "failed")
 
 
+class CardMoveTest(unittest.TestCase):
+    def test_two_names_of_one_weight_stay_one_weight_on_the_card_and_off_it(self) -> None:
+        torch = types.ModuleType("torch")
+        exec(TORCH, torch.__dict__)
+        spec = importlib.util.spec_from_file_location("voice_speech", SERVER)
+        server = importlib.util.module_from_spec(spec)
+
+        with unittest.mock.patch.dict(sys.modules, {"torch": torch, "voice_speech": server}):
+            spec.loader.exec_module(server)
+            model = torch.Model()
+            model.parameters = lambda: [model.weight, model.tied]
+
+            for _ in range(2):
+                server.put_on_card(model, "cuda")
+                self.assertIs(model.weight, model.tied)
+                self.assertEqual(model.tied.device.type, "cuda")
+                server.take_off_card(model)
+                self.assertIs(model.weight, model.tied)
+                self.assertEqual(model.tied.device.type, "cpu")
+
+
 class CardSpeechTest(ServerCase):
     """Lines as the card is held, refused, filled, given up and taken back."""
+
+    def test_a_card_given_up_and_taken_back_again_and_again_makes_no_new_copy_in_host_memory(self) -> None:
+        self.start()
+        self.wait_reader()
+        self.wait_hearer()
+        copied = None
+
+        for turn in range(1, 31):
+            self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
+            copied = len(self.logged("host_bytes")) if copied is None else copied
+            self.assertEqual(self.call("/v1/card", {"use": True})[0], 200)
+            self.assertTrue(until(lambda: sum("the card hearer stands" in line for line in self.lines) == turn + 1))
+            self.assertTrue(until(lambda: self.moved().count(("net_g", "cuda")) == turn))
+            self.wait_turn(rests=turn + 1)
+
+        self.assertEqual(len(self.logged("host_bytes")), copied)
+        self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "card")
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual([one["card"] for one in self.converts()], [True])
 
     def test_a_card_the_queue_will_not_hand_over_sends_the_pieces_to_the_processor(self) -> None:
         self.start(turn=False)
