@@ -123,10 +123,10 @@ utterance_ms = 1000
 near_ms = 10000
 latest = 5
 covered_percent = 60
-covered_least = 3
+covered_least = 4
 mostly_percent = 80
-mostly_least = 2
-released_most = 1
+mostly_least = 3
+released_most = 2
 same_voice_percent = 80
 # A device's speech is told as a sound of at most `sound_most_ms`, within what a caller keeps of the sound sent, and
 # the talk is told the device is gone `gone_ms` after it last spoke.

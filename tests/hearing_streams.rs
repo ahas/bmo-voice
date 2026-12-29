@@ -1194,8 +1194,8 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 1_600, NOBODY).await;
   assert_eq!(next(&mut socket, "part").await["speaker"]["key"], "tester");
 
-  // The second voice goes on while the registered one speaks, three times over.
-  for _ in 0..3 {
+  // The second voice goes on while the registered one speaks, four times over.
+  for _ in 0..4 {
     sound(&mut socket, 4_000, SECOND).await;
     sound(&mut socket, 2_000, BOTH).await;
   }
@@ -1203,7 +1203,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 4_000, SECOND).await;
   sound(&mut socket, 9_000, NOBODY).await;
   // Nothing is quiet past a device's speech still to be told.
-  events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(396_800))
+  events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(492_800))
     .await;
 
   // Told as a device's from here on: no part and nobody said to speak.
@@ -1211,7 +1211,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 9_000, NOBODY).await;
 
   let events =
-    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(588_800))
+    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(684_800))
       .await;
   let [told] = of(&events, "sound")[..] else {
     panic!("one sound: {events:?}");
@@ -1243,7 +1243,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 9_000, NOBODY).await;
 
   let events =
-    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(878_400))
+    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(974_400))
       .await;
   let parts = of(&events, "part");
 
