@@ -1099,9 +1099,9 @@ its `GET /v1/voices` through its node's shell with no card.
   reference naming the voice. The line is spoken on the node of the card granted, reached as
   the machines service's answer for that node says, and the card is let go of as the line ends, spoken or
   failed (「The speech API」). A synthesis asks no card of its own.
-- **A live talk takes the card at once.** The demand of a line with a `live`, of a hearing with a `talk` and of a
-  talk heard over `/hearing-streams` names the rank `card_rank` (「The policy」), so the master grants it a card held
-  at a worse rank. Every other line's demand names no rank.
+- **A live talk goes ahead of other work.** The demand of a line with a `live`, of a hearing with a `talk` and of a
+  talk heard over `/hearing-streams` names the rank `card_rank` (「The policy」), so the master may take a card for it
+  from demands of a worse rank, by the master's own rank rule. Every other line's demand names no rank.
 - **One read of the master serves every waiting line.** No waiting line holds a request of its own open: while any
   line waits, the engine reads every demand the master holds once a second, and each waiting line takes its
   demand's state from that read. However many lines wait, the master is read through one request at a time.
