@@ -12,6 +12,8 @@ dist/
 *.tsbuildinfo
 # The ONNX runtime the tests open their models with.
 /tests/.onnxruntime/
+# ICU as the tests load it.
+/tests/.icu/
 # A hosted tool's placed folder, which the deployment writes in the release.
 /tools/*/.placed/
 # Trained voices, base models and clips are runtime data under the data root (weights/); never committed.

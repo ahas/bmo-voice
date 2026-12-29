@@ -13,11 +13,7 @@ use bmo_voice::store::voices;
 
 /// A row of the voice name table.
 fn row(written: &str, ko: &str, en: &str) -> VoiceName {
-  VoiceName {
-    written: written.to_owned(),
-    ko: ko.to_owned(),
-    en: en.to_owned(),
-  }
+  VoiceName::of(written, &[("ko", ko), ("en", en)])
 }
 
 /// What the conversion changed, each as the word it wrote, the word it put in and the rule that said them.
@@ -274,7 +270,7 @@ fn a_word_nothing_says_is_left_and_named_once() {
 
 #[test]
 fn a_line_with_nothing_to_say_needs_nothing() {
-  let names = voices::seeds();
+  let names = voices::shipped_names();
 
   let conversion = convert::convert(
     "오늘 아침 브리핑입니다. 시장은 어제보다 조금 안정을 되찾았습니다.",
@@ -291,7 +287,7 @@ fn a_line_with_nothing_to_say_needs_nothing() {
 
 #[test]
 fn the_readings_the_table_seeds_are_put_in_by_the_table_rule() {
-  let names = voices::seeds();
+  let names = voices::shipped_names();
 
   let conversion = convert::convert("11월 5일에 만났어요", Language::Ko, &names, &Noises::default())
     .expect("the figure templates fill");
@@ -529,8 +525,9 @@ fn a_spelling_inside_a_longer_word_is_no_name() {
 
 #[test]
 fn a_capital_letter_abbreviation_the_table_has_no_row_for_is_said_by_the_names_of_its_letters() {
-  let conversion = convert::convert("PR 올렸어", Language::Ko, &voices::seeds(), &Noises::default())
-    .expect("the figure templates fill");
+  let conversion =
+    convert::convert("PR 올렸어", Language::Ko, &voices::shipped_names(), &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "피알 올렸어");
   assert_eq!(changed(&conversion), vec!["PR→피알:letters"]);
@@ -545,14 +542,15 @@ fn a_capital_letter_abbreviation_the_table_has_no_row_for_is_said_by_the_names_o
 
 #[test]
 fn the_platforms_own_name_is_the_tables_reading_and_never_its_letters() {
-  let conversion = convert::convert("BMO가 말해요", Language::Ko, &voices::seeds(), &Noises::default())
-    .expect("the figure templates fill");
+  let conversion =
+    convert::convert("BMO가 말해요", Language::Ko, &voices::shipped_names(), &Noises::default())
+      .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "비모가 말해요");
   assert_eq!(changed(&conversion), vec!["BMO→비모:name"]);
 
   let conversion =
-    convert::convert("ahas에게 보냈어요", Language::Ko, &voices::seeds(), &Noises::default())
+    convert::convert("ahas에게 보냈어요", Language::Ko, &voices::shipped_names(), &Noises::default())
       .expect("fills");
 
   assert_eq!(conversion.line, "하스에게 보냈어요");
@@ -576,7 +574,7 @@ fn only_a_word_of_capital_letters_alone_is_said_by_its_letters() {
 
 /// Converts a Korean line against the seeded table and expects every word of it said.
 fn said_whole(written: &str, expected: &str) {
-  let conversion = convert::convert(written, Language::Ko, &voices::seeds(), &Noises::default())
+  let conversion = convert::convert(written, Language::Ko, &voices::shipped_names(), &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(conversion.line, expected, "{written}");
@@ -607,7 +605,7 @@ fn an_item_number_is_read_spaced_bracketed_listed_and_after_an_abbreviation() {
 
 #[test]
 fn an_item_number_is_read_apart_from_a_name_nothing_says() {
-  let conversion = convert::convert("Qwen#3은", Language::Ko, &voices::seeds(), &Noises::default())
+  let conversion = convert::convert("Qwen#3은", Language::Ko, &voices::shipped_names(), &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(conversion.line, "Qwen 삼번은");
@@ -618,7 +616,7 @@ fn an_item_number_is_read_apart_from_a_name_nothing_says() {
 fn a_name_with_no_item_number_and_a_path_are_read_as_before() {
   said_whole("Job 시작", "잡 시작");
 
-  let path = convert::convert("docs/a#12", Language::Ko, &voices::seeds(), &Noises::default())
+  let path = convert::convert("docs/a#12", Language::Ko, &voices::shipped_names(), &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(path.line, "docs/a#12");
@@ -627,7 +625,7 @@ fn a_name_with_no_item_number_and_a_path_are_read_as_before() {
 
 /// Converts an English line against the seeded table and expects every word of it said and held by the check.
 fn said_in_english(written: &str, expected: &str) {
-  let conversion = convert::convert(written, Language::En, &voices::seeds(), &Noises::default())
+  let conversion = convert::convert(written, Language::En, &voices::shipped_names(), &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(conversion.line, expected, "{written}");
@@ -650,7 +648,7 @@ fn an_english_line_says_an_item_number_in_english_words() {
 #[test]
 fn an_english_line_leaves_whole_an_item_number_with_a_korean_particle() {
   let written = "Check Job#5650을 before the next release today.";
-  let conversion = convert::convert(written, Language::En, &voices::seeds(), &Noises::default())
+  let conversion = convert::convert(written, Language::En, &voices::shipped_names(), &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(conversion.line, written);
@@ -704,7 +702,7 @@ fn a_word_parts_at_brackets_quotation_marks_and_the_dots_of_a_sentence() {
 fn a_day_is_read_only_written_onto_its_figure() {
   said_and_held("29일에", "이십구일에");
 
-  let spaced = convert::convert("3 일정", Language::Ko, &voices::seeds(), &Noises::default())
+  let spaced = convert::convert("3 일정", Language::Ko, &voices::shipped_names(), &Noises::default())
     .expect("the figure templates fill");
 
   assert_eq!(spaced.line, "삼 일정");
@@ -729,7 +727,7 @@ fn code_an_address_and_a_dotted_name_are_never_parted() {
     "(https://example.com/a)",
     "1.1.0-0.nightly.20261202",
   ] {
-    let conversion = convert::convert(written, Language::Ko, &voices::seeds(), &Noises::default())
+    let conversion = convert::convert(written, Language::Ko, &voices::shipped_names(), &Noises::default())
       .expect("the figure templates fill");
 
     assert_eq!(conversion.line, written);

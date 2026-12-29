@@ -3,6 +3,8 @@
 //! four never part. The common wire format is bmo-chat's `docs/conventions.md`: camelCase keys, epoch-millisecond
 //! times, an error of `code` and `error`, and a page of `items` and `more`.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -74,6 +76,16 @@ pub struct PageQuery {
   /// 1 to 1,000; 100 where absent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub limit: Option<u32>,
+}
+
+/// A page of the voices.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePage {
+  pub items: Vec<Voice>,
+  pub more: bool,
+  /// The codes of the languages the voice engine reads.
+  pub languages: Vec<String>,
 }
 
 /// One trained voice.
@@ -470,6 +482,9 @@ pub enum HearingEvent {
     began_ms: u64,
     /// How long before this event its speaker stopped speaking, in milliseconds.
     quiet_ms: u64,
+    /// The code of the language it was heard in, where the speech server names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
     /// Whether the language it was heard in can be relied on, where the speech server says; absent counts as true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     language_sure: Option<bool>,
@@ -640,11 +655,13 @@ pub struct Transcription {
   pub created_at: i64,
 }
 
-/// Sound files to take down in one language.
+/// Sound files to take down.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewTranscription {
-  pub language: String,
+  /// The code of the language they are spoken in; the model names it where this is left out.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub language: Option<String>,
   pub files: Vec<String>,
   /// Whether the call is answered once the transcription ends, which closing the call ends at once; answered as it is
   /// taken in otherwise.
@@ -759,16 +776,13 @@ pub struct NewHearingCorrection {
   pub meant: String,
 }
 
-/// The reading a caller sets for a name.
+/// The readings a caller sets for a name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewVoiceName {
-  /// What a Korean line says in the spelling's place, without roman letters; empty to leave it as written.
-  #[serde(default)]
-  pub ko: String,
-  /// What an English line says in the spelling's place, without Hangul; empty to leave it as written.
-  #[serde(default)]
-  pub en: String,
+  /// What a line of each language says in the spelling's place, by the language's code; an empty one leaves the
+  /// spelling as written in that language.
+  pub readings: BTreeMap<String, String>,
 }
 
 /// The speech server on one voice node.

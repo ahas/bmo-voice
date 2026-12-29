@@ -6,10 +6,12 @@ use std::sync::LazyLock;
 
 use bmo_text::js;
 use regex::Regex;
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::spoken::{holds_korean, is_syllable};
+use super::spoken::holds_korean;
 use super::unconverted::is_mark;
 use super::words::VOICE_SCRIPT;
 
@@ -75,6 +77,11 @@ impl Language {
   /// Whether the engine has reading rules for the language.
   pub fn has_rules(self) -> bool {
     Self::RULED.contains(&self)
+  }
+
+  /// The same language with no reading rules, as a deployment that has its pack off reads it.
+  pub fn without_rules(self) -> Self {
+    Code::of(self.code()).map_or(self, Self::Other)
   }
 
   /// The language a tag names by its first part, or none where that is no language code.
@@ -185,23 +192,26 @@ pub(super) fn is_latin_letter(character: char) -> bool {
     || ('\u{FF41}'..='\u{FF5A}').contains(&character)
 }
 
-/// One row of the voice name table: a spelling, and what a Korean and an English line say in its place,
-/// empty where that language leaves it as written (docs/voice-plan.md, 「How names are said」).
+/// A name: a spelling, and what a line of each language says in its place by the language's code, an empty reading
+/// or none leaving it as written (docs/voice-plan.md, 「How names are said」).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct VoiceName {
   pub written: String,
-  pub ko: String,
-  pub en: String,
+  pub readings: BTreeMap<String, String>,
 }
 
 impl VoiceName {
-  /// What a line said in this language says in this row's place.
-  pub(super) fn reading(&self, language: Language) -> &str {
-    match language {
-      Language::Ko => &self.ko,
-      Language::En => &self.en,
-      Language::Other(_) => "",
+  /// The row of a spelling with these readings, each under its language's code.
+  pub fn of(written: &str, readings: &[(&str, &str)]) -> Self {
+    Self {
+      written: written.to_owned(),
+      readings: readings.iter().map(|&(code, said)| (code.to_owned(), said.to_owned())).collect(),
     }
+  }
+
+  /// What a line said in this language says in this row's place.
+  pub fn reading(&self, language: Language) -> &str {
+    self.readings.get(language.code()).map_or("", String::as_str)
   }
 }
 
@@ -250,7 +260,7 @@ pub struct Found<'a> {
 
 /// One walk of `text` answering every place any of `spellings` stands as a spelling of its own, in the order they
 /// stand in it (docs/voice-plan.md, 「How names are said」). A spelling is whole where nothing that is a letter or
-/// a figure stands before it, save a Korean syllable before a spelling that opens on a roman letter, and no roman
+/// a figure stands before it, save a letter of another alphabet than the Latin before a spelling that opens on a roman letter, and no roman
 /// letter or figure follows it, so a Korean particle may be written onto one, and a spelling holding a hyphen, a dot, a space or a figure is matched as it is keyed. Matches are made
 /// without regard to case, as the table is keyed, and where two spellings stand at one place the longer is taken,
 /// so a name that holds a shorter one inside it is taken whole.
@@ -269,10 +279,10 @@ pub fn places<'a>(text: &str, spellings: impl IntoIterator<Item = &'a str>) -> V
 
   while at < characters.len() {
     let free = at == 0 || !letter_or_figure(characters[at - 1]);
-    // Roman letters written straight onto a Korean word open a word of their own.
-    let after_korean = !free && is_syllable(characters[at - 1]);
+    // Roman letters written straight onto a word of another alphabet open a word of their own.
+    let after_other = !free && characters[at - 1].is_alphabetic() && !is_latin_letter(characters[at - 1]);
     let matched = spellings.iter().find(|(_, spelling)| {
-      (free || after_korean && spelling.first().is_some_and(char::is_ascii_alphabetic))
+      (free || after_other && spelling.first().is_some_and(char::is_ascii_alphabetic))
         && name_at(&characters, at, spelling)
     });
 

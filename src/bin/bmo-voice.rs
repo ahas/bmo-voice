@@ -2,12 +2,13 @@
 //! narration, the harness plugin's MCP server, the OpenAPI document, and the health the deployment waits on.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use bmo_app_settings::drop_settings;
 use bmo_voice::client::VoiceClient;
+use bmo_voice::languages::{self, Adopted, Languages};
 use bmo_voice::narration::{self, NARRATION_WAIT};
 use bmo_voice::settings::Settings;
 use bmo_voice::units::Units;
@@ -31,8 +32,9 @@ enum Word {
     /// The sound files, each a path on this machine.
     #[arg(required = true)]
     files: Vec<String>,
-    #[arg(long, default_value = "ko")]
-    language: String,
+    /// The code of the language spoken; the model names it where this is left out.
+    #[arg(long)]
+    language: Option<String>,
     #[arg(long)]
     json: bool,
   },
@@ -110,6 +112,13 @@ enum Word {
     #[arg(required = true)]
     keys: Vec<String>,
   },
+  /// Writes the language settings of a deployment that has none: every pack on where the voice was in use.
+  #[command(hide = true)]
+  AdoptLanguages {
+    /// The deployment's link, which names a release where the voice was in use.
+    #[arg(long)]
+    deployed: PathBuf,
+  },
 }
 
 // How often a briefing still going is looked at again.
@@ -122,11 +131,11 @@ fn connect(settings: &Settings) -> Result<VoiceClient, String> {
   VoiceClient::new(&settings.address, token).map_err(|why| why.to_string())
 }
 
-// `bmo listen`: the files taken down in one language, waiting for the transcription to end however long it takes.
+// `bmo listen`: the files taken down, waiting for the transcription to end however long it takes.
 async fn listen(
   settings: &Settings,
   files: Vec<String>,
-  language: String,
+  language: Option<String>,
   json: bool,
 ) -> Result<(), String> {
   let client = connect(settings)?;
@@ -317,7 +326,11 @@ fn minutes(within: Duration) -> String {
 // `bmo-voice speech-check`: the lines spoken in the voice and measured; fails where one is past a target.
 async fn speech_check(settings: &Settings, voice: &str, json: bool) -> Result<(), String> {
   let client = connect(settings)?;
-  let report = bmo_voice::speech_check::run(&client, voice, &bmo_voice::speech_check::lines()).await?;
+  let languages = Languages::load(&settings.languages_folder())?;
+  let language = client.voice(voice).await.map_err(|why| why.to_string())?.language;
+  let lines = bmo_voice::speech_check::lines(&languages, &language);
+
+  let report = bmo_voice::speech_check::run(&client, voice, &lines).await?;
 
   if json {
     let lines: Vec<_> = report
@@ -349,6 +362,20 @@ async fn speech_check(settings: &Settings, voice: &str, json: bool) -> Result<()
   }
 
   if report.within() { Ok(()) } else { Err("a line is past its target".to_owned()) }
+}
+
+// `bmo-voice adopt-languages`: the language settings written where there are none.
+fn adopt_languages(settings: &Settings, deployed: &Path) -> Result<(), String> {
+  let folder = settings.languages_folder();
+  let done = match languages::adopt(&folder, deployed)? {
+    Adopted::Kept => "the language settings stand and are left as they are",
+    Adopted::EveryPack => "the voice was in use: every language pack is on",
+    Adopted::NoPack => "a new installation: no language pack is on",
+  };
+
+  println!("adopt-languages: {done} ({})", folder.display());
+
+  Ok(())
 }
 
 // The service's `GET /health`, at its own address and with its token as the settings name them.
@@ -463,6 +490,7 @@ async fn main() -> ExitCode {
     }
     Word::Openapi => Ok(()),
     Word::DropSettings { .. } => unreachable!("the settings are rewritten before they are read"),
+    Word::AdoptLanguages { deployed } => adopt_languages(&settings, &deployed),
   };
 
   match done {

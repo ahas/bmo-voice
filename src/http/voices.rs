@@ -15,7 +15,7 @@ use crate::policy::POLICY;
 use crate::speech::{api, fetched, node, synth};
 use crate::store::{self, voices};
 use crate::wire::{
-  Encoding, KeptVoice, NewEncoding, NewVoice, Page, PageQuery, Voice, VoiceServer, VoiceState,
+  Encoding, KeptVoice, NewEncoding, NewVoice, Page, PageQuery, Voice, VoicePage, VoiceServer, VoiceState,
 };
 
 fn engine_of(row: &voices::VoiceRow) -> Result<String, Refused> {
@@ -90,7 +90,7 @@ pub(super) async fn list_voices(
   State(served): State<Served>,
   headers: HeaderMap,
   read: Result<Query<PageQuery>, QueryRejection>,
-) -> Result<Json<Page<Voice>>, Refused> {
+) -> Result<Json<VoicePage>, Refused> {
   let owner = callers::owner(&headers)?;
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
@@ -102,7 +102,13 @@ pub(super) async fn list_voices(
     .map(voice_of)
     .collect::<Result<_, _>>()?;
 
-  Ok(Json(page(items, limit)))
+  let Page { items, more } = page(items, limit);
+
+  Ok(Json(VoicePage {
+    items,
+    more,
+    languages: crate::speech::languages::read(),
+  }))
 }
 
 /// `GET /voices/{voiceName}`.

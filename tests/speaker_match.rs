@@ -409,3 +409,22 @@ fn a_voice_is_a_known_person_of_the_talk_once_proven_and_only_under_its_trackers
   assert_eq!(speakers.proven("talk", VOICE.tracker, RULES, now), BTreeSet::from([1]));
   assert!(speakers.proven("talk", 2, RULES, now).is_empty());
 }
+
+#[test]
+fn the_settings_set_only_the_values_they_name() {
+  let set = bmo_voice::languages::Speakers {
+    threshold: Some(0.7),
+    min_seconds: Some(2.0),
+    ..Default::default()
+  };
+  let rules = Rules::of(&set);
+  let policy = &POLICY.speakers;
+
+  assert_eq!(rules.threshold, 0.7);
+  assert_eq!(set.min_seconds(), 2.0);
+  assert_eq!((rules.talk_threshold, rules.margin), (policy.talk_threshold, policy.margin));
+  assert_eq!(
+    (rules.expected_threshold, rules.expected_margin),
+    (policy.expected_threshold, policy.expected_margin)
+  );
+}

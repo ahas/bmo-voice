@@ -1,5 +1,6 @@
 #!/usr/bin/env python
-"""What a listener takes down from spoken lines: Whisper large-v3-turbo on each file, in one language.
+"""What a listener takes down from spoken lines: Whisper large-v3-turbo on each file, in the
+language named or, for `und`, the one the model hears.
 
 A continuation prompt is checked with it before it is installed (docs/voice-plan.md, 「How a prompt is
 checked before it is installed」): the lines spoken on from the clip are taken down here, and the
@@ -11,7 +12,7 @@ runs out of memory (docs/voice-plan.md, 「Where a transcription runs」).
 
 It runs on the voice environment's interpreter (docs/voice-plan.md, 「The environments」).
 
-usage: <venv>/bin/python synth/voice-transcribe.py <ko|en> <file>...
+usage: <venv>/bin/python synth/voice-transcribe.py <language code|und> <file>...
 """
 
 import fcntl
@@ -21,7 +22,6 @@ import os
 import sys
 from pathlib import Path
 
-LANGUAGES = {"ko": "korean", "en": "english"}
 MODEL = "openai/whisper-large-v3-turbo"
 # The rate Whisper hears at; a file at another is resampled to it.
 RATE = 16000
@@ -52,7 +52,7 @@ def take_card(path: Path) -> int | None:
 class Hearer:
     """Whisper on the card while the card lock is the transcriber's, and on the processor otherwise."""
 
-    def __init__(self, torch, pipeline, language: str) -> None:
+    def __init__(self, torch, pipeline, language: str | None) -> None:
         self.torch = torch
         self.pipeline = pipeline
         self.language = language
@@ -93,8 +93,10 @@ class Hearer:
 
     def take_down(self, sound) -> str:
         # Timestamps let the recogniser read past thirty seconds, which a line gone wrong can run to.
+        named = {} if self.language is None else {"language": self.language}
+
         return self.asr({"raw": sound, "sampling_rate": RATE}, return_timestamps=True,
-                        generate_kwargs={"language": self.language, "task": "transcribe"})["text"].strip()
+                        generate_kwargs={"task": "transcribe", **named})["text"].strip()
 
     def leave_card(self) -> None:
         """The model off the card and the allocator's cache emptied, then the lock given back."""
@@ -109,11 +111,11 @@ class Hearer:
 
 
 def main() -> int:
-    if len(sys.argv) < 3 or sys.argv[1] not in LANGUAGES:
-        print("usage: voice-transcribe.py <ko|en> <file>...", file=sys.stderr)
+    if len(sys.argv) < 3:
+        print("usage: voice-transcribe.py <language code|und> <file>...", file=sys.stderr)
         return 1
 
-    language, files = LANGUAGES[sys.argv[1]], sys.argv[2:]
+    language, files = None if sys.argv[1] == "und" else sys.argv[1], sys.argv[2:]
 
     import torch
 

@@ -2,6 +2,7 @@
 //! tool」): `voice/convert` asks the engine's conversion route and says its answer as text; `voice/reading_set`
 //! writes one row of the voice name table.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use bmo_voice::wire::{NewSpokenConversion, NewVoiceName, SpokenConversion};
@@ -32,10 +33,7 @@ pub struct ConvertAsked {
 #[serde(deny_unknown_fields)]
 pub struct ReadingAsked {
   pub written: String,
-  #[serde(default)]
-  pub ko: String,
-  #[serde(default)]
-  pub en: String,
+  pub readings: BTreeMap<String, String>,
 }
 
 /// The conversion entry's arguments read, or why they do not.
@@ -149,18 +147,22 @@ pub async fn reading_set(settings: &Path, asked: &ReadingAsked) -> Answer {
     .set_voice_name(
       asked.written.trim(),
       &NewVoiceName {
-        ko: asked.ko.clone(),
-        en: asked.en.clone(),
+        readings: asked.readings.clone(),
       },
     )
     .await
   {
-    Ok(row) => Answer::text(format!(
-      "set {}: Korean {}, English {}",
-      row.written,
-      if row.ko.is_empty() { "(as written)" } else { &row.ko },
-      if row.en.is_empty() { "(as written)" } else { &row.en }
-    )),
+    Ok(row) => {
+      let said: Vec<String> = row
+        .readings
+        .iter()
+        .map(|(language, said)| {
+          format!("{language} {}", if said.is_empty() { "(as written)" } else { said })
+        })
+        .collect();
+
+      Answer::text(format!("set {}: {}", row.written, said.join(", ")))
+    }
     Err(failure) => Answer::refusal(failure_text(&failure)),
   }
 }

@@ -62,15 +62,28 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(reading.whole_sentences(case["text"]), case["sentences"])
 
     def test_the_full_stop_of_an_abbreviation_or_an_initial_ends_no_sentence(self) -> None:
-        for line in ["Ask Dr. Tester today.", "A. B. Tester and A.B. Tester met.", "Bring fruit, e.g. apples."]:
+        for line in ["A. B. Tester and A.B. Tester met.", "Bring fruit, e.g. apples.", "It stopped. then it ran."]:
             self.assertEqual(reading.sentences(line), [line])
 
-    def test_a_real_sentence_end_after_an_abbreviation_or_a_letter_still_cuts(self) -> None:
-        for said in [["He met Tester Jr.", "Then he left."], ["So do I.", "Tester left."],
-                     ["Plan B.", "3 testers came."]]:
+    def test_a_real_sentence_end_after_a_word_or_a_letter_still_cuts(self) -> None:
+        cases = json.loads(Path(__file__).with_name("other_languages.json").read_text())["sentenceEnds"]
+
+        for said in [["He met Tester Jr.", "Then he left."], ["Plan B.", "3 testers came."], *cases]:
             self.assertEqual(reading.sentences(" ".join(said)), said)
 
-        self.assertEqual(reading.sentences("Ask Mr.\nTester is here."), ["Ask Mr.", "Tester is here."])
+        self.assertEqual(reading.sentences("Ask A.\nTester is here."), ["Ask A.", "Tester is here."])
+
+    def test_a_name_is_not_respelled_in_a_writing_system_the_sentence_has_none_of(self) -> None:
+        names = json.loads(Path(__file__).with_name("other_languages.json").read_text())["voiceNames"]
+
+        for written, said in names["cases"]:
+            self.assertEqual(reading.sentences(written, names["names"]), [said])
+
+    def test_length_is_judged_by_the_width_of_the_letters(self) -> None:
+        cases = json.loads(Path(__file__).with_name("other_languages.json").read_text())["widths"]
+
+        for text, wide in cases:
+            self.assertEqual(reading.likely_frames(text), (4 if wide else 2) * len(text) + 20, text)
 
     def test_only_a_line_that_is_the_mark_of_laughter_is_read_as_a_laugh(self) -> None:
         self.assertEqual(reading.bundles(reading.LAUGH), [["[laughing] 하하하하하"]])

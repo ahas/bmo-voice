@@ -26,7 +26,7 @@ system = true
 namespace = "voice"
 name = "transcriber"
 title = "Transcriber"
-description = "Take spoken files down in one language, each with what was heard, in the order given."
+description = "Take spoken files down, each with what was heard, in the order given."
 input = "transcriber.json"
 output = "transcribed.json"
 hints = { read_only = true }

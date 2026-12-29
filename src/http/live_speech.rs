@@ -27,6 +27,7 @@ use super::voiceprints::seal_of;
 use super::{MOST_SOUND, Refused, Served, body_of, query_of};
 use crate::callers;
 use crate::context::{Clocks, Context};
+use crate::languages::Languages;
 use crate::policy::POLICY;
 use crate::script::laughter::Noises;
 use crate::script::reading::Language;
@@ -242,7 +243,7 @@ async fn heard_on_a_node(
 // The heard text put right by the table as it stands now, each row that changed it counted once.
 pub(super) async fn put_right(context: &Context, text: &str) -> Result<String, Refused> {
   let rows = hearing_corrections::corrections(&context.db).await?;
-  let (written, hit) = correction::corrected(text, &rows)
+  let (written, hit) = correction::corrected(text, &rows, context.languages.on("ko"))
     .map_err(|why| Refused::failed(format!("the hearing corrections were not applied: {why}")))?;
 
   for heard in hit {
@@ -268,7 +269,7 @@ pub(super) async fn speaker_of(
       return Ok(not_judged(context, talk));
     };
 
-    if !long_enough(samples.len(), speakers.min_seconds) {
+    if !long_enough(samples.len(), context.languages.speakers.min_seconds()) {
       return Ok(not_judged(context, talk));
     }
 
@@ -276,7 +277,14 @@ pub(super) async fn speaker_of(
     let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
     let embedding = context.speakers.embed(context.settings.speaker_model_file(), samples).await?;
     let now = std::time::Instant::now();
-    let judged = context.speakers.judge(talk, &enrolled, &embedding, seconds, Rules::policy(), now);
+    let judged = context.speakers.judge(
+      talk,
+      &enrolled,
+      &embedding,
+      seconds,
+      Rules::of(&context.languages.speakers),
+      now,
+    );
     let (key, unknown) = match judged.who {
       Who::Known(key) => (Some(key), None),
       Who::Unknown(number) => (None, Some(number)),
@@ -447,8 +455,13 @@ async fn said_by_a_voice(
 
   served_voice(&row)?;
 
-  let script = script(&asked.text, asked.language.as_deref(), Some(&row))?;
-  let language = line_language(asked.language.as_deref(), &Noises::Shaped.stripped(&script).line, &row)?;
+  let script = script(&context.languages, &asked.text, asked.language.as_deref(), Some(&row))?;
+  let language = line_language(
+    &context.languages,
+    asked.language.as_deref(),
+    &Noises::Shaped.stripped(&script).line,
+    &row,
+  )?;
 
   sounded_by(context, &row, language)?;
 
@@ -463,7 +476,7 @@ async fn said_by_a_voice(
     voice: &speech.voice,
     input: &words,
     passage: asked.passage.as_deref(),
-    language: language.unruled_code(),
+    language: api::told(&context.settings, &speech.address, &language),
     live: live.as_ref(),
   };
   let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, SoundFormat::Pcm);
@@ -495,14 +508,19 @@ async fn said_by_a_service(
     Some(name) => Some(named_voice(context, name).await?),
     None => None,
   };
-  let script = script(&asked.text, asked.language.as_deref(), row.as_ref())?;
+  let script = script(&context.languages, &asked.text, asked.language.as_deref(), row.as_ref())?;
   let language = match &asked.language {
     Some(named) => Some(
-      Language::parse(named)
+      context
+        .languages
+        .parse(named)
         .ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))?,
     ),
-    None => Language::of_line(&Noises::Shaped.stripped(&script).line)
-      .or_else(|| row.and_then(|row| Language::parse(&row.language))),
+    None => {
+      let voice = row.and_then(|row| context.languages.parse(&row.language));
+
+      context.languages.of_line(&Noises::Shaped.stripped(&script).line, voice)
+    }
   };
   let words = match language {
     Some(language) => converted(context, language, &script).await?,
@@ -523,9 +541,15 @@ async fn said_by_a_service(
 }
 
 // The written line as a script for the ear.
-fn script(text: &str, named: Option<&str>, row: Option<&voices::VoiceRow>) -> Result<String, Refused> {
-  let voice = row.and_then(|row| Language::parse(&row.language));
-  let script = spoken::finished_script(&spoken::script_in(text, named.and_then(Language::parse), voice));
+fn script(
+  languages: &Languages,
+  text: &str,
+  named: Option<&str>,
+  row: Option<&voices::VoiceRow>,
+) -> Result<String, Refused> {
+  let voice = row.and_then(|row| languages.parse(&row.language));
+  let named = named.and_then(|named| languages.parse(named));
+  let script = spoken::finished_script(&spoken::script_in(text, named, voice, languages));
 
   if script.trim().is_empty() {
     return Err(Refused::bad_request("a speech stream says a text; this one has nothing to say"));

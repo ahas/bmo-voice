@@ -7,31 +7,33 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::client::VoiceClient;
+use crate::languages::Languages;
 use crate::policy::{POLICY, SpeechTargets};
 use crate::wire::{NewSynthesis, SoundTimings, SynthesisState};
-
-const SOURCE: &str = include_str!("../data/ko/speech-check.toml");
 
 // How often a line still being made is looked at again.
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 /// One line to speak and its size.
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Line {
   pub size: String,
   pub text: String,
 }
 
-#[derive(Deserialize)]
-struct Lines {
-  line: Vec<Line>,
-}
-
-/// The lines the check speaks, shortest first.
-pub fn lines() -> Vec<Line> {
-  toml::from_str::<Lines>(SOURCE)
-    .unwrap_or_else(|why| panic!("data/ko/speech-check.toml does not read: {why}"))
-    .line
+/// The lines the check speaks in a voice of the language, shortest first: the pack's or file's, and where none names
+/// any, lines of numbers alone, which the engine says in the voice's language.
+pub fn lines(languages: &Languages, language: &str) -> Vec<Line> {
+  match languages.pack(language) {
+    Some(pack) if !pack.check_lines.is_empty() => pack.check_lines.clone(),
+    _ => [("short", 1..=5), ("middle", 11..=20), ("long", 21..=45)]
+      .map(|(size, numbers)| Line {
+        size: size.to_owned(),
+        text: numbers.map(|number| number.to_string()).collect::<Vec<_>>().join(", "),
+      })
+      .into(),
+  }
 }
 
 /// What one line came to.

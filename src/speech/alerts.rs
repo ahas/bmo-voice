@@ -9,8 +9,9 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use serde::Deserialize;
 
-use crate::script::convert;
+use crate::languages::Languages;
 use crate::script::laughter::Noises;
+use crate::script::plain;
 use crate::script::reading::{Language, VoiceName};
 use crate::script::spoken::{finished_script, script_in};
 use crate::speech::spoken::{Unspeakable, mechanical};
@@ -435,11 +436,30 @@ pub fn place_in_spoken(given: &str, at: usize) -> Option<usize> {
   opening(words, cut.saturating_sub(lead))
 }
 
+/// Where the place `place` of a caller's own words stands in `spoken`, the words the voice is handed for them: those
+/// words with their numbers said. None where the words said up to the place are not what `spoken` opens with.
+pub fn place_as_said(
+  languages: &Languages,
+  given: &str,
+  place: usize,
+  spoken: &str,
+  language: Language,
+) -> Option<usize> {
+  let words = given.trim();
+  let Some(spelling) = languages.spelling().filter(|_| words != spoken) else {
+    return Some(place);
+  };
+  let before = plain::numbered(words.get(..place)?, language.code(), spelling, &mut vec![]);
+
+  spoken.starts_with(&before).then_some(before.len())
+}
+
 /// Where what follows the first `at` characters of a line's written words begins in `spoken`, the words the engine
 /// derived from the whole line with these names, as a byte of them. None where no words follow, and where the words
 /// derived from the part before are not what `spoken` opens with, or end inside one of its words, since a sound placed
 /// by them would be heard in the wrong place.
 pub fn place_in_text(
+  languages: &Languages,
   text: &str,
   at: usize,
   spoken: &str,
@@ -448,8 +468,8 @@ pub fn place_in_text(
   noises: &Noises,
 ) -> Option<usize> {
   let (cut, _) = text.char_indices().nth(at)?;
-  let script = finished_script(&script_in(&text[..cut], Some(language), None));
-  let conversion = convert::convert(&script, language, names, noises).ok()?;
+  let script = finished_script(&script_in(&text[..cut], Some(language), None, languages));
+  let conversion = plain::converted(&script, language, names, noises, languages).ok()?;
   let before = match mechanical(&conversion, language) {
     Ok(made) => made.words,
     Err(Unspeakable::NothingSaid) => String::new(),

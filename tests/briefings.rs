@@ -161,6 +161,7 @@ pub(crate) async fn served_with(
     speakers: Default::default(),
     services: Default::default(),
     shelf: Default::default(),
+    languages: std::sync::Arc::new(bmo_voice::languages::Languages::shipped()),
   };
 
   Served {
@@ -1313,10 +1314,6 @@ async fn one_sentence_is_handed_to_the_voice_in_the_same_words_on_every_road() {
   let served = served(&scratch).await;
 
   voice(&served.context, "reader", &super::speech_road::declaration(at, NAMED)).await;
-
-  store::voices::seed_names(&served.context.db, &store::voices::seeds(), 0)
-    .await
-    .expect("the seeds are given");
 
   let engine = router(served);
   let handed = || {

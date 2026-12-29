@@ -1,26 +1,28 @@
-//! A line in a language with no reading rules (`docs/boundary-api.md`, 「The spoken words」): every road takes it with
-//! the words its caller wrote out, refuses by name what must be written out where there are none, and puts no word of
-//! its own into its script.
+//! A line of any language: which language it is said in, how
+//! its numbers, names and replacements are read, that no road refuses it, and that no word is put into its script.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::http::header;
 use bmo_voice::context::Clocks;
 use bmo_voice::http::router;
+use bmo_voice::languages::Languages;
+use bmo_voice::script::laughter::Noises;
+use bmo_voice::script::plain::converted;
 use bmo_voice::script::reading::Language;
+use bmo_voice::script::spelling::Spelling;
 use bmo_voice::script::spoken::script_in;
 use bmo_voice::script::unconverted::{Finding, found};
 use serde_json::{Value, json};
-use sqlx::postgres::PgConnection;
-use sqlx::{Connection, Executor};
 
 use super::briefings::served_with;
-use super::scratch::{Scratch, address_of};
-use super::speech_api::{body_of, code, posted, speech_server};
+use super::scratch::Scratch;
+use super::speech_api::{posted, speech_server};
 use super::speech_road::{declaration, voice};
-use super::spoken_words::{call, engine};
+use super::spoken_words::call;
 
 /// The lines of the languages tried, and the other texts these tests read.
 pub(crate) fn lines() -> Value {
@@ -33,14 +35,6 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn parts(line: &Value) -> Vec<String> {
   serde_json::from_value(line["parts"].clone()).expect("the parts to write out")
-}
-
-fn names_every_part(refused: &Value, line: &Value) {
-  let error = text(refused, "error");
-
-  for part in parts(line) {
-    assert!(error.contains(&format!("\"{part}\"")), "{error}");
-  }
 }
 
 #[test]
@@ -69,37 +63,129 @@ fn the_script_of_a_language_with_no_rules_keeps_what_the_line_wrote_and_adds_not
   let data = lines();
   let markdown = text(&data, "markdown");
 
-  assert_eq!(script_in(markdown, None, Some(Language::Ko)), markdown);
+  assert_eq!(script_in(markdown, None, Some(Language::Ko), &Languages::shipped()), markdown);
+}
+
+// Each case of a table of the data file, three texts.
+fn cases(table: &str) -> Vec<[String; 3]> {
+  serde_json::from_value(lines()[table].clone()).expect("the cases read")
+}
+
+pub(crate) fn icu() -> Arc<Spelling> {
+  let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/.icu");
+
+  Arc::new(Spelling::open(&folder).expect("ICU opens"))
+}
+
+// The service with ICU, its languages as `languages` has them.
+async fn spelling_engine(scratch: &Scratch, at: SocketAddr, languages: Languages) -> axum::Router {
+  let mut served = served_with(scratch, None, None, Clocks::default()).await;
+  let context = Arc::get_mut(&mut served.context).expect("nothing else holds it yet");
+
+  context.languages = Arc::new(languages.spelled_by(Some(icu())));
+  voice(&served.context, "talker", &declaration(at, "model = \"model-a\"\nvoice = \"pieces\"\n")).await;
+
+  router(served)
+}
+
+fn read(languages: &Languages, language: &str, line: &str) -> String {
+  let language = languages.parse(language).expect("a code");
+
+  converted(line, language, &languages.names(Vec::new()), &Noises::default(), languages)
+    .expect("no template")
+    .line
+}
+
+#[test]
+fn with_no_pack_on_every_language_says_a_lines_numbers_in_its_own_words() {
+  let languages = Languages::default().spelled_by(Some(icu()));
+
+  for [language, written, said] in cases("numbered") {
+    assert_eq!(read(&languages, &language, &written), said, "{language}: {written}");
+  }
+}
+
+#[test]
+fn a_languages_settings_give_its_names_and_replacements_before_its_numbers() {
+  let folder = std::env::temp_dir().join(format!("bmo-voice-read-{}", std::process::id()));
+
+  std::fs::create_dir_all(&folder).expect("the folder is made");
+  std::fs::write(
+    folder.join("de.yaml"),
+    "names:\n  BMO: Bimo\nreplacements:\n  - { written: Nr., said: Nummer }\n",
+  )
+  .expect("the file is written");
+
+  let languages = Languages::load(&folder).expect("the file reads").spelled_by(Some(icu()));
+
+  std::fs::remove_dir_all(&folder).expect("the folder is taken down");
+
+  assert_eq!(read(&languages, "de", "BMO ist Nr. 2"), "Bimo ist Nummer zwei");
+}
+
+#[test]
+fn the_language_of_a_line_is_its_writing_systems_then_its_voices() {
+  let off = Languages::default().spelled_by(Some(icu()));
+  let on = Languages::shipped().spelled_by(Some(icu()));
+  let code = |languages: &Languages, line: &str, voice: &str| {
+    let language = languages.of_line(line, languages.parse(voice));
+
+    language.map(|language| language.code().to_owned())
+  };
+
+  for [line, voice, said] in cases("ordered") {
+    assert_eq!(
+      code(&off, &line, &voice).as_deref(),
+      Some(said.as_str()),
+      "{line} in a voice of {voice}"
+    );
+  }
+
+  let [japanese, voice, said] = &cases("ordered")[1];
+
+  assert_eq!(
+    code(&on, "Alles ist fertig.", "de").as_deref(),
+    Some("en"),
+    "the words are counted first"
+  );
+  assert_eq!(code(&on, japanese, voice).as_deref(), Some(said.as_str()));
+  assert_eq!(code(&off, "12:30", "").as_deref(), None);
+}
+
+#[test]
+fn a_figure_left_as_written_is_not_one_no_voice_reads() {
+  let languages = Languages::shipped().spelled_by(Some(icu()));
+  let unnamed = languages.parse("und").expect("a code");
+  let made = converted("3 docs/plan", unnamed, &[], &Noises::default(), &languages).expect("no template");
+  let left: Vec<_> = made.left.iter().map(|left| (left.written.as_str(), left.unread)).collect();
+
+  assert_eq!(left, [("3", false), ("docs/plan", true)]);
+}
+
+#[test]
+fn a_line_the_word_count_gives_to_neither_takes_no_rules_from_its_voice() {
+  let languages = Languages::shipped().spelled_by(Some(icu()));
+  let line = lines()["countedToNeither"].as_str().expect("a line").to_owned();
+  let said = languages.of_line(&line, languages.parse("ko")).expect("a language");
+
+  assert_eq!(said.code(), "und");
 }
 
 #[tokio::test]
-async fn every_road_takes_a_line_with_its_spoken_words_and_refuses_it_by_name_without_them() {
+async fn no_road_refuses_a_line_for_its_language() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch).await;
-  let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
-
-  // A language with no reading rules has no names to read, so it does not wait on the table.
-  store
-    .execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#)
-    .await
-    .expect("the table is away");
-  store.close().await.expect("the store connection closes");
-
+  let server = Arc::default();
+  let at = speech_server(Arc::clone(&server)).await;
+  let engine = spelling_engine(&scratch, at, Languages::shipped()).await;
   let roads = [
     ("/spoken-conversions", json!({}), StatusCode::OK),
-    ("/syntheses", json!({ "voiceName": "voice-a" }), StatusCode::CREATED),
+    ("/syntheses", json!({ "voiceName": "talker" }), StatusCode::CREATED),
     (
       "/briefings",
-      json!({ "voiceName": "voice-a", "chatId": 1, "kind": "summary" }),
+      json!({ "voiceName": "talker", "chatId": 1, "kind": "summary" }),
       StatusCode::CREATED,
     ),
   ];
-
-  let unnamed = json!({ "text": lines()["lines"][0]["text"] });
-  let (_, refused) = call(&engine, "POST", "/spoken-conversions", Some(unnamed)).await;
-
-  assert_eq!(refused["code"], "spoken-needed", "{refused}");
-  assert!(text(&refused, "error").contains("name it in language"), "{refused}");
 
   for line in lines()["lines"].as_array().expect("lines") {
     for (road, body, taken) in &roads {
@@ -108,59 +194,47 @@ async fn every_road_takes_a_line_with_its_spoken_words_and_refuses_it_by_name_wi
       body["text"] = line["text"].clone();
       body["language"] = line["language"].clone();
 
-      let (status, refused) = call(&engine, "POST", road, Some(body.clone())).await;
-
-      assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{road}: {refused}");
-      assert_eq!(refused["code"], "spoken-needed", "{road}");
-      names_every_part(&refused, line);
-
-      body["spoken"] = line["text"].clone();
-
-      let (_, refused) = call(&engine, "POST", road, Some(body.clone())).await;
-
-      assert_eq!(refused["code"], "unconverted-run", "{road}: {refused}");
-      names_every_part(&refused, line);
-
-      body["spoken"] = line["spoken"].clone();
-
       let (status, made) = call(&engine, "POST", road, Some(body)).await;
 
       assert_eq!(status, *taken, "{road}: {made}");
-
-      if *road != "/briefings" {
-        assert_eq!(made["spoken"], line["spoken"], "{road}");
-      }
     }
-  }
-}
 
-#[tokio::test]
-async fn a_speech_stream_says_a_line_of_any_language_and_refuses_what_must_be_written_out() {
-  let scratch = Scratch::new().await;
-  let server = Arc::default();
-  let at = speech_server(Arc::clone(&server)).await;
-  let served = served_with(&scratch, None, None, Clocks::default()).await;
-
-  voice(&served.context, "talker", &declaration(at, "model = \"model-a\"\nvoice = \"pieces\"\n")).await;
-
-  let engine = router(served);
-
-  for line in lines()["lines"].as_array().expect("lines") {
-    let asked = |key: &str| {
-      json!({ "voiceName": "talker", "text": line[key], "language": line["language"] })
-        .to_string()
-        .into_bytes()
-    };
-    let refused = posted(&engine, "/speech-streams", "application/json", asked("text")).await;
-
-    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(code(&body_of(refused).await), "spoken-needed");
-
-    let said = posted(&engine, "/speech-streams", "application/json", asked("plain")).await;
+    let asked = json!({ "voiceName": "talker", "text": line["text"], "language": line["language"] });
+    let said = posted(&engine, "/speech-streams", "application/json", asked.to_string().into_bytes()).await;
 
     assert_eq!(said.status(), StatusCode::OK);
     assert_eq!(said.headers()[header::CONTENT_TYPE], "audio/pcm");
   }
+}
+
+#[tokio::test]
+async fn what_no_voice_reads_is_left_and_a_callers_numbers_are_said_and_checked() {
+  let scratch = Scratch::new().await;
+  let at = SocketAddr::from(([127, 0, 0, 1], 9));
+  let engine = spelling_engine(&scratch, at, Languages::shipped()).await;
+  let asked = |body: Value| call(&engine, "POST", "/spoken-conversions", Some(body));
+
+  let (_, made) = asked(json!({ "text": "Siehe docs/plan, 3 Punkte.", "language": "de" })).await;
+
+  assert_eq!(made["spoken"], "Siehe docs/plan, drei Punkte.");
+  assert_eq!(
+    made["left"],
+    json!([{ "written": "docs/plan", "reason": "mark", "unread": true }]),
+    "{made}"
+  );
+
+  let line =
+    json!({ "text": "Job#5683 cost 12%.", "language": "en", "spoken": "Job 5683 cost 12 percent." });
+  let (status, made) = asked(line).await;
+
+  assert_eq!(status, StatusCode::OK, "{made}");
+  assert_eq!(made["spoken"], "Job five thousand six hundred eighty-three cost twelve percent.");
+
+  let wrong = json!({ "text": "We moved 24 boxes.", "language": "en", "spoken": "We moved 25 boxes." });
+  let (status, refused) = asked(wrong).await;
+
+  assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+  assert_eq!(refused["code"], "unconverted-run");
 }
 
 #[tokio::test]

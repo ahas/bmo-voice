@@ -10,6 +10,7 @@ use regex::Regex;
 
 use super::dropped::{Dropped, dropped};
 use super::numbers::{Misread, misread};
+use super::plain::CODE_MARKS;
 use super::reading::Language;
 use super::spoken::holds_korean;
 use super::words::Unfilled;
@@ -39,16 +40,31 @@ static FIGURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Nd}\p{No}]").
 static OTHER_LETTER: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"^[\p{Alphabetic}&&[^\p{Latin}]]$").expect("a letter of another script"));
 
-// Whether a character cannot be read in a language with no reading rules: a figure, a mark in either of its widths, or
-// a private mark.
-fn unreadable(character: char) -> bool {
-  let narrow = match character {
+/// Whether no voice can say a word as written: under the Korean rules, whatever the check finds in it; elsewhere an
+/// address, a path, code or markup, or a letter the language's words never hold, and no figure.
+pub(super) fn unsayable(word: &str, language: Language) -> bool {
+  if language == Language::Ko {
+    return unconverted(word, language).is_some();
+  }
+
+  word
+    .chars()
+    .any(|character| language.foreign_letter(character) || CODE_MARKS.contains(&narrow(character)))
+}
+
+// A full-width mark as its plain form, the wave dash kept.
+fn narrow(character: char) -> char {
+  match character {
     WAVE => character,
     '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(character) - 0xFEE0).unwrap_or(character),
     _ => character,
-  };
+  }
+}
 
-  is_mark(narrow) || FIGURE.is_match(character.encode_utf8(&mut [0; 4]))
+// Whether a character cannot be read in a language with no reading rules: a figure, a mark in either of its widths, or
+// a private mark.
+fn unreadable(character: char) -> bool {
+  is_mark(narrow(character)) || FIGURE.is_match(character.encode_utf8(&mut [0; 4]))
 }
 
 /// Every part of a line in a language with no reading rules that holds what a voice cannot read, each cut at white

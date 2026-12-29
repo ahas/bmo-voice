@@ -55,7 +55,7 @@ async fn name(
   RoutePath(written): RoutePath<String>,
   Json(body): Json<Value>,
 ) -> impl IntoResponse {
-  if body["ko"]
+  if body["readings"]["ko"]
     .as_str()
     .is_some_and(|ko| ko.chars().any(|letter| letter.is_ascii_alphabetic()))
   {
@@ -71,8 +71,7 @@ async fn name(
     StatusCode::OK,
     Json(json!({
       "written": written,
-      "ko": body["ko"],
-      "en": body["en"],
+      "readings": body["readings"],
     })),
   )
 }
@@ -92,7 +91,7 @@ async fn engine() -> (Arc<Engine>, String) {
 }
 
 // "the conversion takes words that hold something with an optional spoken line and language, and the reading takes a
-// spelling that holds something with its two readings"
+// spelling that holds something with its readings"
 #[test]
 fn the_arguments_are_read() {
   let asked = read_convert_arguments(&json!({ "text": "hi", "language": "en" })).unwrap();
@@ -101,10 +100,10 @@ fn the_arguments_are_read() {
   assert_eq!(asked.spoken, None);
   assert_eq!(asked.language.as_deref(), Some("en"));
 
-  let reading = read_reading_arguments(&json!({ "written": "BMO", "ko": "비모" })).unwrap();
+  let reading = read_reading_arguments(&json!({ "written": "BMO", "readings": { "ko": "비모" } })).unwrap();
 
   assert_eq!(reading.written, "BMO");
-  assert_eq!(reading.en, "");
+  assert_eq!(reading.readings["ko"], "비모");
 
   for (arguments, said) in [
     (json!({ "spoken": "hi" }), "text to convert"),
@@ -117,9 +116,9 @@ fn the_arguments_are_read() {
   }
 
   for (arguments, said) in [
-    (json!({ "ko": "x" }), "spelling"),
-    (json!({ "written": " " }), "spelling to set"),
-    (json!({ "written": "BMO", "id": 1 }), "id"),
+    (json!({ "readings": { "ko": "x" } }), "spelling"),
+    (json!({ "written": " ", "readings": {} }), "spelling to set"),
+    (json!({ "written": "BMO", "readings": {}, "id": 1 }), "id"),
   ] {
     let refusal = read_reading_arguments(&arguments).unwrap_err();
 
@@ -179,20 +178,20 @@ async fn a_reading_is_written_or_refused() {
     async move { reading_set(&settings, &asked).await }
   };
 
-  let answer = set(json!({ "written": "BMO", "ko": "비모", "en": "Beemo" })).await;
+  let answer = set(json!({ "written": "BMO", "readings": { "ko": "비모", "en": "Beemo" } })).await;
 
   assert!(!answer.is_error, "{}", answer.plain());
-  assert_eq!(answer.plain(), "set BMO: Korean 비모, English Beemo");
+  assert_eq!(answer.plain(), "set BMO: en Beemo, ko 비모");
   assert_eq!(
     engine.named.lock().unwrap().clone(),
-    [("BMO".to_owned(), json!({ "ko": "비모", "en": "Beemo" }))]
+    [("BMO".to_owned(), json!({ "readings": { "ko": "비모", "en": "Beemo" } }))]
   );
 
-  let answer = set(json!({ "written": "ahas", "ko": "하스" })).await;
+  let answer = set(json!({ "written": "ahas", "readings": { "ko": "하스", "en": "" } })).await;
 
-  assert_eq!(answer.plain(), "set ahas: Korean 하스, English (as written)");
+  assert_eq!(answer.plain(), "set ahas: en (as written), ko 하스");
 
-  let refused = set(json!({ "written": "PR", "ko": "PR" })).await;
+  let refused = set(json!({ "written": "PR", "readings": { "ko": "PR" } })).await;
 
   assert!(refused.is_error);
   assert!(refused.plain().contains("holds a roman letter"), "{}", refused.plain());

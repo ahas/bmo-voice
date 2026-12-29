@@ -103,13 +103,13 @@ fn rows_of(rows: &[(&str, &str)]) -> Vec<HearingCorrection> {
 }
 
 fn put_right(rows: &[(&str, &str)], text: &str) -> String {
-  corrected(text, &rows_of(rows)).unwrap().0
+  corrected(text, &rows_of(rows), true).unwrap().0
 }
 
 #[test]
 fn a_row_that_changed_a_hearing_is_named_once_and_one_that_changed_nothing_not_at_all() {
   let rows = rows_of(&[("wether", "weather"), ("iphone", "iPhone")]);
-  let (_, hit) = corrected("wether wether iPhone", &rows).unwrap();
+  let (_, hit) = corrected("wether wether iPhone", &rows, true).unwrap();
 
   assert_eq!(Vec::from_iter(hit), ["wether"]);
 }

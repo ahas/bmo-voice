@@ -477,6 +477,7 @@ dependencies = [
  "hound",
  "http-range-header",
  "libc",
+ "libloading",
  "mime_guess",
  "ogg",
  "ort",

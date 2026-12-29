@@ -5,22 +5,13 @@ use sea_orm::{DatabaseConnection, QueryResult};
 use serde::Deserialize;
 
 use super::{StoreError, all, one, run};
+use crate::languages::Languages;
 pub use crate::script::reading::VoiceName;
 use crate::wire::VoiceState;
 
-/// The seed names a table first made is given (`data/ko/voice-names.toml`).
-const SEEDS: &str = include_str!("../../data/ko/voice-names.toml");
-
-#[derive(Deserialize)]
-struct Seeds {
-  name: Vec<VoiceName>,
-}
-
-/// The seed names, as the data file holds them.
-pub fn seeds() -> Vec<VoiceName> {
-  toml::from_str::<Seeds>(SEEDS)
-    .unwrap_or_else(|why| panic!("data/ko/voice-names.toml does not read: {why}"))
-    .name
+/// The names the packs ship, with every pack on.
+pub fn shipped_names() -> Vec<VoiceName> {
+  Languages::shipped().names(Vec::new())
 }
 
 /// One voice as its row names it: its language, when it was set, where its folder is and, of an account's own, whose
@@ -217,18 +208,21 @@ pub async fn voice(db: &DatabaseConnection, name: &str) -> Result<Option<VoiceRo
 }
 
 fn voice_name(row: &QueryResult) -> Result<VoiceName, StoreError> {
+  let readings: String = row.try_get("", "readings")?;
+
   Ok(VoiceName {
     written: row.try_get("", "written")?,
-    ko: row.try_get("", "ko")?,
-    en: row.try_get("", "en")?,
+    readings: serde_json::from_str(&readings)
+      .map_err(|why| StoreError::unreadable(format!("a name's readings {why}")))?,
   })
 }
 
-/// How the names the voice says are said in each language.
+/// How the table's names are said in each language.
 pub async fn said_names(db: &DatabaseConnection) -> Result<Vec<VoiceName>, StoreError> {
   all(
     db,
-    r#"SELECT "written"::text AS "written", "ko", "en" FROM "voice_names" ORDER BY "written""#,
+    r#"SELECT "written"::text AS "written", jsonb_object_agg("language", "said")::text AS "readings"
+       FROM "voice_name_readings" GROUP BY "written" ORDER BY "written""#,
     vec![],
   )
   .await?
@@ -237,7 +231,7 @@ pub async fn said_names(db: &DatabaseConnection) -> Result<Vec<VoiceName>, Store
   .collect()
 }
 
-/// The names of the table after `after`, in spelling order, at most `limit` of them.
+/// The names of the table after `after` that hold a reading, in spelling order, at most `limit` of them.
 pub async fn said_names_after(
   db: &DatabaseConnection,
   after: Option<&str>,
@@ -245,8 +239,9 @@ pub async fn said_names_after(
 ) -> Result<Vec<VoiceName>, StoreError> {
   all(
     db,
-    r#"SELECT "written"::text AS "written", "ko", "en" FROM "voice_names"
-       WHERE $1::text IS NULL OR "written" > $1::citext ORDER BY "written" LIMIT $2"#,
+    r#"SELECT "written"::text AS "written", jsonb_object_agg("language", "said")::text AS "readings"
+       FROM "voice_name_readings" WHERE $1::text IS NULL OR "written" > $1::citext
+       GROUP BY "written" HAVING bool_or("said" <> '') ORDER BY "written" LIMIT $2"#,
     vec![after.map(str::to_owned).into(), limit.into()],
   )
   .await?
@@ -255,51 +250,48 @@ pub async fn said_names_after(
   .collect()
 }
 
-/// A name's readings written, the row made where the spelling has none; the row as it stands.
+/// A spelling's readings written in place of the ones it had, under the spelling the table first had it; the row as it
+/// stands.
 pub async fn set_name(
   db: &DatabaseConnection,
   name: &VoiceName,
   now: i64,
 ) -> Result<VoiceName, StoreError> {
+  let readings = serde_json::json!(name.readings).to_string();
+
   let row = one(
     db,
-    r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES ($1, $2, $3, $4)
-       ON CONFLICT ("written") DO UPDATE SET "ko" = excluded."ko", "en" = excluded."en", "set_at" = excluded."set_at"
-       RETURNING "written"::text AS "written", "ko", "en""#,
-    vec![name.written.clone().into(), name.ko.clone().into(), name.en.clone().into(), now.into()],
+    r#"WITH gone AS (
+         DELETE FROM "voice_name_readings" WHERE "written" = $1::citext AND NOT ($2::jsonb ? "language")
+       )
+       INSERT INTO "voice_name_readings" ("written", "language", "said", "set_at")
+       SELECT coalesce((SELECT "written" FROM "voice_name_readings" WHERE "written" = $1::citext LIMIT 1), $1),
+         "key", "value", $3
+       FROM jsonb_each_text($2::jsonb)
+       ON CONFLICT ("written", "language") DO UPDATE SET "said" = excluded."said", "set_at" = excluded."set_at"
+       RETURNING "written"::text AS "written""#,
+    vec![name.written.clone().into(), readings.into(), now.into()],
   )
   .await?
-  .ok_or_else(|| StoreError("the voice's database: a name's row was not written".to_owned()))?;
+  .ok_or_else(|| StoreError("the voice's database: a name's readings were not written".to_owned()))?;
 
-  voice_name(&row)
+  Ok(VoiceName {
+    written: row.try_get("", "written")?,
+    readings: name.readings.clone(),
+  })
 }
 
 /// A name taken off the table; false where no row had that spelling.
 pub async fn remove_name(db: &DatabaseConnection, written: &str) -> Result<bool, StoreError> {
-  Ok(run(db, r#"DELETE FROM "voice_names" WHERE "written" = $1::citext"#, vec![written.into()]).await? > 0)
-}
-
-/// Every seed name the table was not yet given is given, each once: a row already there is kept as it stands, and a
-/// seed given before and since removed is not given again. Answers how many it gave.
-pub async fn seed_names(db: &DatabaseConnection, seeds: &[VoiceName], now: i64) -> Result<u64, StoreError> {
-  let mut given = 0;
-
-  for seed in seeds {
-    given += run(
+  Ok(
+    run(
       db,
-      r#"WITH claimed AS (
-           INSERT INTO "voice_name_seeds" ("written", "seeded_at") VALUES ($1, $4)
-           ON CONFLICT ("written") DO NOTHING RETURNING "written"
-         )
-         INSERT INTO "voice_names" ("written", "ko", "en", "set_at")
-         SELECT "written", $2, $3, $4 FROM claimed
-         ON CONFLICT ("written") DO NOTHING"#,
-      vec![seed.written.clone().into(), seed.ko.clone().into(), seed.en.clone().into(), now.into()],
+      r#"DELETE FROM "voice_name_readings" WHERE "written" = $1::citext"#,
+      vec![written.into()],
     )
-    .await?;
-  }
-
-  Ok(given)
+    .await?
+      > 0,
+  )
 }
 
 /// The voice node list, the voice's own placement in the order the card master placed it.

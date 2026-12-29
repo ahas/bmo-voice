@@ -17,11 +17,12 @@
 use std::sync::LazyLock;
 
 use bmo_text::js::{self, DOT, SPACE, is_space};
-use bmo_text::web_address::{bare_address_at, is_web_address, markdown_link_at};
+use bmo_text::web_address::{AddressReading, is_web_address, markdown_link_at};
 use regex::{Captures, Regex};
 
 use super::reading::Language;
 use super::words::VOICE_SCRIPT;
+use crate::languages::Languages;
 
 /// Where a piece of code opens in a script.
 pub const CODE_OPEN: char = '\u{E001}';
@@ -29,6 +30,24 @@ pub const CODE_OPEN: char = '\u{E001}';
 pub const CODE_CLOSE: char = '\u{E002}';
 /// Where a title's particle goes, settled once the title is said.
 pub const PARTICLE_MARK: char = '\u{E000}';
+
+// A bare address ends at a letter of a writing system that parts no words with spaces, or of Korean, whose particles
+// are written onto it.
+static ADDRESSES: LazyLock<AddressReading> = LazyLock::new(|| {
+  AddressReading::new(&[
+    '\u{1100}'..='\u{11FF}', // Hangul jamo
+    '\u{3130}'..='\u{318F}', // Hangul compatibility jamo
+    '\u{A960}'..='\u{A97F}',
+    '\u{AC00}'..='\u{D7FF}', // Hangul syllables and extensions
+    '\u{3040}'..='\u{30FF}', // kana
+    '\u{3400}'..='\u{4DBF}', // Han
+    '\u{4E00}'..='\u{9FFF}',
+    '\u{F900}'..='\u{FAFF}',
+    '\u{0E00}'..='\u{0EFF}', // Thai and Lao
+    '\u{1780}'..='\u{17FF}', // Khmer
+    '\u{1000}'..='\u{109F}', // Myanmar
+  ])
+});
 
 // Where a token stands while emphasis is taken off around it, so a mark inside code or an address is never
 // read as emphasis.
@@ -228,7 +247,7 @@ fn marked_addresses(line: &[char], mark: &mut impl FnMut(String) -> String) -> V
   while at < line.len() {
     let opens = matches!(line[at], 'h' | 'H') && (at == 0 || !is_word(line[at - 1]));
 
-    match opens.then(|| bare_address_at(line, at)).flatten() {
+    match opens.then(|| ADDRESSES.bare_address_at(line, at)).flatten() {
       Some(address) => {
         at += address.chars().count();
         out.extend(mark(address).chars());
@@ -285,7 +304,7 @@ fn closed_gaps(words: &str, taken: &mut usize) -> String {
 
 // A piece of inline code holding nothing but a web address.
 fn is_address_code(content: &str) -> bool {
-  is_web_address(content) && bare_address_at(&js::chars(content), 0).as_deref() == Some(content)
+  is_web_address(content) && ADDRESSES.bare_address_at(&js::chars(content), 0).as_deref() == Some(content)
 }
 
 // Every piece of inline code held as code, or taken out as an address where it holds one alone: a run of
@@ -590,13 +609,19 @@ pub fn spoken_script(text: &str) -> String {
   script(text, false)
 }
 
-/// The script of a line in the language named, else in the one its words show, else in its voice's: [`spoken_script`]
-/// for a language with reading rules. For any other only the markup is taken off, no word is put in, and list numbers,
-/// code and addresses stay as written.
-pub fn script_in(text: &str, named: Option<Language>, voice: Option<Language>) -> String {
-  let language = named.or_else(|| Language::of_line(&script(text, true)).or(voice));
+/// The script of a line in the language named, else in the one its words show, else in its voice's:
+/// [`spoken_script`] for a language with reading rules where the Korean pack, whose words that script puts in, is on.
+/// For any other only the markup is taken off, no word is put in, and list numbers, code and addresses stay as
+/// written.
+pub fn script_in(
+  text: &str,
+  named: Option<Language>,
+  voice: Option<Language>,
+  languages: &Languages,
+) -> String {
+  let language = named.or_else(|| languages.of_line(&script(text, true), voice));
 
-  script(text, language.is_some_and(|language| !language.has_rules()))
+  script(text, !languages.on("ko") || language.is_some_and(|language| !language.has_rules()))
 }
 
 /// A text's markup unfolded with its figures, addresses and code as written, so nothing is added to its sentences.

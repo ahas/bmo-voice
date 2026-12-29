@@ -597,7 +597,6 @@
           "retired-voice",
           "unknown-emotion",
           "unconverted-run",
-          "spoken-needed",
           "unspoken-language",
           "nothing-said",
           "forbidden",
@@ -730,7 +729,6 @@
           "retired-voice",
           "unknown-emotion",
           "unconverted-run",
-          "spoken-needed",
           "unspoken-language",
           "nothing-said",
           "service-gone",
@@ -1293,7 +1291,6 @@
           "not-found",
           "retired-voice",
           "unconverted-run",
-          "spoken-needed",
           "unspoken-language",
           "nothing-said",
           "spoken-too-long",
@@ -2006,7 +2003,6 @@
           "retired-voice",
           "reader-away",
           "failed",
-          "spoken-needed",
           "unspoken-language",
           "spoken-too-long",
           "service-gone",
@@ -2633,13 +2629,18 @@
     },
     {
       "name": "voice_transcribe",
-      "description": "Transcribe sound files in a language.",
+      "description": "Transcribe sound files.",
       "input": {
         "description": "Sound files to take down in one language.",
         "type": "object",
         "properties": {
           "language": {
-            "type": "string"
+            "description": "The code of the language spoken; the model names it where this is left out.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "files": {
             "type": "array",
@@ -2650,7 +2651,6 @@
         },
         "additionalProperties": false,
         "required": [
-          "language",
           "files"
         ]
       },
@@ -2823,13 +2823,21 @@
           },
           "more": {
             "type": "boolean"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The codes of the languages the voice engine reads."
           }
         },
         "required": [
           "items",
-          "more"
+          "more",
+          "languages"
         ],
-        "description": "One page of a list: its items, and whether anything stands past the last of them."
+        "description": "A page of the voices."
       },
       "Voice": {
         "type": "object",
@@ -3933,7 +3941,11 @@
         "additionalProperties": false,
         "properties": {
           "language": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code of the language they are spoken in; the model names it where this is left out."
           },
           "files": {
             "type": "array",
@@ -3948,10 +3960,9 @@
           }
         },
         "required": [
-          "language",
           "files"
         ],
-        "description": "Sound files to take down in one language."
+        "description": "Sound files to take down."
       },
       "Transcription": {
         "type": "object",
@@ -4202,7 +4213,7 @@
           {
             "type": "string",
             "const": "name",
-            "description": "A reading the voice name table agrees for the spelling the line writes."
+            "description": "A reading the voice name table or the language's settings agree for the spelling the line writes."
           },
           {
             "type": "string",
@@ -4212,7 +4223,7 @@
           {
             "type": "string",
             "const": "figure",
-            "description": "A word of figures said by the engine's figure rules, an identifier among them\n(`docs/voice-plan.md`, 「How figures are said」)."
+            "description": "A word of figures said by the engine's figure rules, an identifier among them\n(`docs/voice-plan.md`, 「How figures are said」), or a number said in the language's words."
           },
           {
             "type": "string",
@@ -4242,6 +4253,11 @@
               "type": "string"
             },
             "description": "Both readings of a figure only the sentence tells apart, the counted one first; the converted line holds the\nsecond. Empty for every other word."
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "Whether no voice can say the word as written.",
+            "default": false
           }
         },
         "required": [
@@ -4327,36 +4343,35 @@
           "written": {
             "type": "string"
           },
-          "ko": {
-            "type": "string"
-          },
-          "en": {
-            "type": "string"
+          "readings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
           "written",
-          "ko",
-          "en"
+          "readings"
         ],
-        "description": "One row of the voice name table: a spelling, and what a Korean and an English line say in its place,\nempty where that language leaves it as written (docs/voice-plan.md, 「How names are said」)."
+        "description": "A name: a spelling, and what a line of each language says in its place by the language's code, an empty reading\nor none leaving it as written (docs/voice-plan.md, 「How names are said」)."
       },
       "NewVoiceName": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "ko": {
-            "type": "string",
-            "description": "What a Korean line says in the spelling's place, without roman letters; empty to leave it as written.",
-            "default": ""
-          },
-          "en": {
-            "type": "string",
-            "description": "What an English line says in the spelling's place, without Hangul; empty to leave it as written.",
-            "default": ""
+          "readings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What a line of each language says in the spelling's place, by the language's code; an empty one leaves the\nspelling as written in that language."
           }
         },
-        "description": "The reading a caller sets for a name."
+        "required": [
+          "readings"
+        ],
+        "description": "The readings a caller sets for a name."
       },
       "HearingCorrectionPage": {
         "type": "object",
@@ -4868,6 +4883,13 @@
                 "format": "uint64",
                 "minimum": 0,
                 "description": "How long before this event its speaker stopped speaking, in milliseconds."
+              },
+              "language": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The code of the language it was heard in, where the speech server names one."
               },
               "languageSure": {
                 "type": [

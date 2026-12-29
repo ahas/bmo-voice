@@ -1,5 +1,7 @@
 //! The words: names and their readings, hearing corrections, and a text read or converted for the ear.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -7,6 +9,7 @@ use axum::http::StatusCode;
 
 use super::syntheses::{asked_voice, checked_spoken, sounded_by, unspeakable};
 use super::{Refused, Served, body_of, page, page_size, query_of};
+use crate::languages::Languages;
 use crate::script::closings::closings_of;
 use crate::script::laughter::Noises;
 use crate::script::reading::Language;
@@ -24,13 +27,14 @@ const MOST_CORRECTION: usize = 64;
 
 /// `POST /script-readings`.
 pub(super) async fn create_script_reading(
-  State(_served): State<Served>,
+  State(served): State<Served>,
   read: Result<Json<NewScriptReading>, JsonRejection>,
 ) -> Result<Json<ScriptReading>, Refused> {
   let asked = body_of(read)?;
 
-  let language = named_language(asked.language.as_deref())?;
-  let script = spoken::script_in(&asked.text, language, None);
+  let languages = &served.context.languages;
+  let language = named_language(languages, asked.language.as_deref())?;
+  let script = spoken::script_in(&asked.text, language, None, languages);
   let sentences = sentences_of(&script);
 
   Ok(Json(ScriptReading { script, sentences }))
@@ -43,24 +47,35 @@ pub(super) async fn create_spoken_conversion(
   read: Result<Json<NewSpokenConversion>, JsonRejection>,
 ) -> Result<Json<SpokenConversion>, Refused> {
   let asked = body_of(read)?;
-  let named = named_language(asked.language.as_deref())?;
-  let script = script_of(&asked.text, named, None);
+  let languages = &served.context.languages;
+  let named = named_language(languages, asked.language.as_deref())?;
+  let row = match &asked.voice_name {
+    Some(name) => Some(asked_voice(&served, name, None).await?),
+    None => None,
+  };
+  let voice = row.as_ref().and_then(|row| languages.parse(&row.language));
+  let script = script_of(languages, &asked.text, named, voice);
   let noises = Noises::of(asked.laughs.as_deref(), asked.cries.as_deref());
+  // A line with no letter and no voice shows no language: the Korean pack's, where it is on.
+  let unshown = if languages.on("ko") { "ko" } else { "und" };
   let language = named
-    .or_else(|| Language::of_line(&noises.stripped(&script).line))
-    .unwrap_or(Language::Ko);
-  if let Some(name) = &asked.voice_name {
-    sounded_by(&served.context, &asked_voice(&served, name, None).await?, language)?;
+    .or_else(|| languages.of_line(&noises.stripped(&script).line, voice))
+    .or_else(|| languages.parse(unshown))
+    .ok_or_else(|| Refused::failed(format!("{unshown} is no language code")))?;
+
+  if let Some(row) = &row {
+    sounded_by(&served.context, row, language)?;
   }
 
   let conversion = crate::speech::spoken::converted(&served.context, language, &script, &noises).await?;
   let (said, found) =
     match (crate::speech::spoken::mechanical(&conversion, language), asked.spoken.as_deref()) {
-      (Ok(made), Some(given)) => {
-        (checked_spoken(&script, Some(&conversion), given, language, &noises)?, made.found)
-      }
-      (Err(Unspeakable::SpokenNeeded(_) | Unspeakable::NothingSaid), Some(given)) => {
-        (checked_spoken(&script, Some(&conversion), given, language, &noises)?, None)
+      (Ok(made), Some(given)) => (
+        checked_spoken(languages, &script, Some(&conversion), given, language, &noises)?,
+        made.found,
+      ),
+      (Err(Unspeakable::NothingSaid), Some(given)) => {
+        (checked_spoken(languages, &script, Some(&conversion), given, language, &noises)?, None)
       }
       (Ok(made), None) => (made.words, made.found),
       (Err(why), _) => return Err(unspeakable(why)),
@@ -95,26 +110,32 @@ pub(super) async fn list_voice_names(
   Ok(Json(page(items, limit)))
 }
 
-// What a reading may not carry: a Korean reading with a roman letter would send its line back to the conversion for
-// the very word it was meant to settle, an English reading with Hangul would turn an English line into a Korean one,
-// and a row with neither reading says nothing.
-fn reading_refusal(ko: &str, en: &str) -> Option<String> {
-  if ko.chars().any(|character| character.is_ascii_alphabetic()) {
-    return Some(format!("a Korean reading is written without roman letters: {ko}"));
+// What a reading may not carry: where the Korean pack is on, a Korean reading with a roman letter would send its line
+// back to the conversion for the very word it was meant to settle; where the English one is, an English reading with
+// Hangul would turn an English line into a Korean one. A row with no reading says nothing.
+fn reading_refusal(languages: &Languages, readings: &BTreeMap<String, String>) -> Option<String> {
+  for (code, said) in readings {
+    if Language::parse(code).is_none_or(|language| language.code() != code) {
+      return Some(format!("a reading stands under a language code in small letters: {code}"));
+    }
+
+    if code == "ko" && languages.on("ko") && said.chars().any(|character| character.is_ascii_alphabetic()) {
+      return Some(format!("a Korean reading is written without roman letters: {said}"));
+    }
+
+    if code == "en" && languages.on("en") && crate::script::spoken::holds_korean(said) {
+      return Some(format!("an English reading is written without Hangul: {said}"));
+    }
   }
 
-  if crate::script::spoken::holds_korean(en) {
-    return Some(format!("an English reading is written without Hangul: {en}"));
-  }
-
-  if ko.is_empty() && en.is_empty() {
-    return Some("a name with no reading in either language is taken off with DELETE".to_owned());
+  if readings.values().all(String::is_empty) {
+    return Some("a name with no reading in any language is taken off with DELETE".to_owned());
   }
 
   None
 }
 
-/// `PUT /voice-names/{written}`: the row of a spelling written, made where it has none.
+/// `PUT /voice-names/{written}`: the readings of a spelling written in place of the ones it had.
 pub(super) async fn set_voice_name(
   State(served): State<Served>,
   Path(written): Path<String>,
@@ -122,26 +143,26 @@ pub(super) async fn set_voice_name(
 ) -> Result<Json<VoiceName>, Refused> {
   let asked = body_of(read)?;
   let written = written.trim();
-  let (ko, en) = (asked.ko.trim(), asked.en.trim());
+  let readings: BTreeMap<String, String> =
+    asked.readings.into_iter().map(|(code, said)| (code, said.trim().to_owned())).collect();
 
   if written.is_empty() {
     return Err(Refused::bad_request("the spelling is empty"));
   }
 
-  if let Some(why) = reading_refusal(ko, en) {
+  if let Some(why) = reading_refusal(&served.context.languages, &readings) {
     return Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "refused-reading", why));
   }
 
   let row = VoiceName {
     written: written.to_owned(),
-    ko: ko.to_owned(),
-    en: en.to_owned(),
+    readings,
   };
 
   Ok(Json(voices::set_name(&served.context.db, &row, crate::now_ms() / 1000).await?))
 }
 
-/// `DELETE /voice-names/{written}`: the row of a spelling taken off; a seed taken off is not given again.
+/// `DELETE /voice-names/{written}`: the row of a spelling taken off; what a pack or file names for it holds again.
 pub(super) async fn remove_voice_name(
   State(served): State<Served>,
   Path(written): Path<String>,
@@ -212,17 +233,27 @@ pub(super) async fn remove_hearing_correction(
 }
 
 // The language a request names, none where it names none, refused where what it names is no language code.
-pub(super) fn named_language(named: Option<&str>) -> Result<Option<Language>, Refused> {
+pub(super) fn named_language(
+  languages: &Languages,
+  named: Option<&str>,
+) -> Result<Option<Language>, Refused> {
   named
     .map(|named| {
-      Language::parse(named).ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))
+      languages
+        .parse(named)
+        .ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))
     })
     .transpose()
 }
 
 // A written line's script for the ear; the written words themselves where the script leaves nothing.
-pub(super) fn script_of(text: &str, named: Option<Language>, voice: Option<Language>) -> String {
-  let script = spoken::finished_script(&spoken::script_in(text, named, voice));
+pub(super) fn script_of(
+  languages: &Languages,
+  text: &str,
+  named: Option<Language>,
+  voice: Option<Language>,
+) -> String {
+  let script = spoken::finished_script(&spoken::script_in(text, named, voice, languages));
 
   if script.trim().is_empty() { text.trim().to_owned() } else { script }
 }

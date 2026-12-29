@@ -1,6 +1,7 @@
 //! Which languages the speech server's engines can sound a voice in (`synth/speech.toml`, `docs/voice-plan.md`,
 //! 「The speech server」): Supertonic's for a converted voice and the reader's for one with a `[reading]` table.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
@@ -31,6 +32,13 @@ struct Engine {
 static ENGINES: LazyLock<Environment> =
   LazyLock::new(|| toml::from_str(SOURCE).expect("synth/speech.toml names each engine's languages"));
 
+/// Every language an engine of the speech server reads, in code order.
+pub fn read() -> Vec<String> {
+  let engines = ENGINES.supertonic.languages.iter().chain(&ENGINES.reader.weights.languages);
+
+  engines.cloned().collect::<BTreeSet<_>>().into_iter().collect()
+}
+
 // What a voice the speech server speaks declares of the engines that sound it.
 #[derive(Deserialize)]
 struct Declared {
@@ -41,7 +49,7 @@ struct Declared {
 /// Whether no engine of the voice can sound the language. Only a voice of this service's speech server is known well
 /// enough to say so: another API's voice, one whose folder does not read, and a language nothing names are let through.
 pub fn unsoundable(settings: &Settings, voice: &VoiceRow, language: Language) -> bool {
-  let (false, Some(code)) = (language.has_rules(), language.named_code()) else {
+  let Some(code) = language.named_code() else {
     return false;
   };
   let Ok(speech) = api::of(voice) else {

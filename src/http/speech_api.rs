@@ -55,7 +55,7 @@ pub(super) async fn speech(
   within_passage(asked.passage.as_deref())?;
   within_live(asked.live.as_ref())?;
 
-  let language = named_language(asked.language.as_deref())?;
+  let language = named_language(&served.context.languages, asked.language.as_deref())?;
   let spoken = forwarded(&served.context, &asked, language, format).await?;
   let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded)));
 
@@ -237,7 +237,7 @@ async fn forwarded(
     voice: &asked.voice,
     input: &asked.input,
     passage: asked.passage.as_deref(),
-    language: language.as_ref().and_then(Language::unruled_code),
+    language: language.as_ref().map(Language::code),
     live: asked.live.as_ref(),
   };
   let spoken = api::speak_stream(&server.address, &shell, &line, format);

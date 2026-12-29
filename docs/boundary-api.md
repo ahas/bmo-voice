@@ -144,7 +144,7 @@ asking `Accept: application/json`.
 
 | Route | Query | Answer |
 |---|---|---|
-| `GET /voices` | `after`, `limit` | a page of voices, in name order: with `Owner-Key` that account's own, without it everyone's |
+| `GET /voices` | `after`, `limit` | a page of voices, in name order, with `languages`, the codes the voice engine reads: with `Owner-Key` that account's own, without it everyone's |
 | `GET /voices/{voiceName}` | | one voice, seen by the same rule |
 | `PUT /voices/{voiceName}` | `item?`, `title`, `speaks`, `source`, `license`, `licenseUrl?`, `repository`, `commit`, `reading`, `files` | the account's voice, its files being fetched |
 | `DELETE /voices/{voiceName}` | | 204 |
@@ -190,9 +190,10 @@ account's, everyone's among them, is 404 `not-found`.
   that stood goes on speaking, and stays so where the new one fails.
 - **`DELETE`,** as removing the account does, stops a fetch, removes the files and the sample, and lays the voice
   nodes apart, tried until they are up to date.
-- **A sample** is made once by the voice's own speech API from the line of its language (`data/<language>/`), kept
-  under `voice/samples/`, outside the voice's folders, and made anew once the voice's files change. A voice not `ready` is 409
-  `voice-not-ready`; a language with no line is 422 `no-sample-sentence`. A 503 of the speech API is 503 `reader-away`,
+- **A sample** is made once by the voice's own speech API from the `sample` line of its language (`docs/languages.md`),
+  or where none names one from numbers alone said in that language, kept under `voice/samples/`, outside the voice's
+  folders, and made anew once the voice's files or the line change. A voice not `ready` is 409
+  `voice-not-ready`. A 503 of the speech API is 503 `reader-away`,
   and any other failure or refusal of it is 500 `failed`.
 
 ## Syntheses
@@ -356,14 +357,16 @@ any other way.
   rules make of them (「Script readings」); nothing else changes them.
 - **`language` is the language the line is said in,** a tag such as `ko`, `en`, `ja`, `zh-CN` or `de`, of which the
   first part is read; one that is not two or three letters is answered 400 `bad-request`. Korean and English have
-  reading rules; every other language has none (「A language with no reading rules」).
-- **Where `language` is absent, the written words decide it** (a briefing's script, a synthesis's `text`): each
-  word between spaces that holds a Hangul letter is a Korean word, and each other word that holds a Latin letter
-  an English one, save a name that only says what an item number is a number of (`docs/voice-plan.md`,
-  「Which language a line is said in」). A line with more English words than Korean is said in English, with no Korean
-  reading of its words; one with as many Korean words or more is said in Korean, so a Korean line carrying English
-  names, terms or code, whose particles are written onto them, stays Korean. A line mostly of another script, with no
-  Korean word, is in a language nothing names (`und`). A line holding no letters is said in the voice's own language.
+  reading rules of their own where their pack is on (`docs/voice-plan.md`, 「Language settings」); every line is also
+  read the one way of every language (「The reading of every language」).
+- **Where `language` is absent, the written words decide it** (a briefing's script, a synthesis's `text`). Where the
+  Korean or the English pack is on, the words are counted first: each word between spaces that holds a Hangul letter
+  is a Korean word, and each other word that holds a Latin letter an English one, save a name that only says what an
+  item number is a number of (`docs/voice-plan.md`, 「Which language a line is said in」); more English words than
+  Korean make an English line, as many Korean or more a Korean one. Where the count gives neither, a writing system
+  one language alone is written in, in at least half the words, names that language; else the line is in its voice's
+  language, where that is written as the line is; else in one nothing names (`und`). A line holding no letters is
+  said in the voice's own language.
 - **A language the voice cannot sound** is refused before the line is taken in, 422 `unspoken-language`: on
   `POST /syntheses`, `POST /briefings` save a line a registered service says, `POST /speech-streams` in a voice, and
   `POST /spoken-conversions` where it names `voiceName`. Only a voice of the speech server's model whose folder the
@@ -396,7 +399,7 @@ any other way.
   (`PUT /voice-names/{written}`, `voice/reading_set`, 「The conversion and the name table」). Context still decides what
   only context decides: how a name no row holds is read, and what a web address, a path or a piece of code is said
   for. The engine's reading rules (「Script readings」) unfold markup into the written words and never read them.
-- **The check:** before a Korean or English line is spoken its spoken words are checked for what was left unconverted or misread.
+- **The check:** before a Korean or English line with its rules is spoken its spoken words are checked for what was left unconverted or misread.
   It finds, and the engine never mends:
   - a letter of another script than the line's language writes: a Latin letter in a Korean line, a Hangul letter
     in an English one;
@@ -417,7 +420,7 @@ any other way.
     in its order, so the spaces and the punctuation do not count and the words the rules add, a time's counters
     among them, are allowed. A run changes only at its joins as the rules change them: a particle or a copula
     written onto a figure, a name or a mark may stand in its other form, contracted or not
-    (`data/ko/voice-script.yaml`), a name's final consonant may be carried into a run after it that opens on no
+    (`data/packs/ko.yaml`, `script`), a name's final consonant may be carried into a run after it that opens on no
     sound, and a run's own final consonant onto a name after it. A word of code, a path or an address, one holding a
     slash, a mark of code or a call's empty parentheses, and a span the script marks as code are said for what they
     are or left out, and are not looked for. An English line's words are not looked for. The check names the written
@@ -442,18 +445,21 @@ any other way.
   whose `laughs` names laughter the line holds, in a voice whose `[speech]` table says `laughs`, is taken in with
   `spoken` the one character `U+E020`, the mark of laughter.
 
-### A language with no reading rules
+### The reading of every language
 
-- **One way for every such language,** with no table or rule of its own: the caller that speaks the language writes the
-  whole line in `spoken` as it sounds, and the voice says it as written.
-- **The script and the conversion put nothing in:** the markup is taken off, list numbers, addresses and inline code stay as
-  written, and the name table is not read.
-- **What no voice reads** is a digit or another number sign, a mark an address, a path, code or markup is written with,
-  in either width save the wave dash, and a character of the private use area. Every letter of every script is allowed.
-- **Without `spoken`,** a line holding any of these is refused 422 `spoken-needed`, the sentence naming the language and
-  every part to write out, and asking for `language` where none was named. A line holding none is said as written.
-- **A `spoken` given** is held to the same characters alone, not to the written words: what is left is refused 422
-  `unconverted-run`, every part named.
+- **One way for every language,** with no rule of any one of them: the names its pack and file give are put in, then
+  their replacements, then every number is said in the language's words, a percent and money with their units named,
+  by ICU. The marks joining the figures of a time, a date or a version are not said, a number with a leading zero is
+  said figure by figure, and an address, a path or code is left as written. A number ICU holds no words for in that
+  language, one in `und` among them, stays as written.
+- **Which lines take it:** a language with no reading rules, Korean and English with their packs off among them,
+  takes all of it, and for Korean and English the name table's readings too; English with its pack on takes the
+  replacements and the numbers its rules left; Korean with its pack on takes its replacements alone.
+- **No line is refused for its language.** `left` names what no rule read: its `unread` is true where no voice can
+  say the word as written.
+- **A `spoken` given** has its numbers said the same way, save a Korean line's with its pack on, and is then held to
+  the check. In a language with no reading rules it is held to what no voice reads alone: what is left is refused
+  422 `unconverted-run`, every part named.
 
 ## How the engine derives the spoken words
 
@@ -461,8 +467,8 @@ any other way.
   (`docs/voice-plan.md`, 「The mechanical conversion」), and the converted words are the line's spoken words
   themselves: no model is asked, no session is started and nothing of another unit is held for the line. A word the
   conversion left stands in the line as it was written, and the first thing the check finds in the converted words is
-  kept with the line's record while the line is spoken all the same. A line of a language with no reading rules is the
-  exception: what cannot be read refuses it (「A language with no reading rules」).
+  kept with the line's record while the line is spoken all the same, in every language (「The reading of every
+  language」).
 - **Every reading the table agrees is in the words.** The conversion puts a row in where it says a whole word, matched
   as the table keys it: a spelling is held where nothing that is a letter or a figure stands before it and no roman
   letter or figure follows it, so a Korean particle may be written onto one and a spelling holding a hyphen, a dot, a
@@ -470,14 +476,12 @@ any other way.
   stand at one place the longer is taken, so a name that holds a shorter one inside it is matched whole. A row whose
   reading the check refuses for its own spelling goes into no line, and where more than one reading is right for a
   word none goes in. What the conversion leaves stands in the line as it was written: a name no row holds, an
-  address, a path or code, a figure the rules do not settle, and a figure of an English line other than an item number
-  written onto a name or following a word of the reading table's `item_names`.
+  address, a path or code, and a figure the rules do not settle.
 - **The conversion is run once for the line,** where it is taken in. A name table that will not answer leaves the line
   `waiting` on its words and is asked again after the name table's clock's wait (「The clocks」). Where a line stands
   with no conversion kept, one an earlier process left among them, its speaking runs the conversion then, and what it
   gave is kept as the line's record.
-- **A template of `data/<language>/voice-script.yaml` that does not fill fails the line, naming the template and the
-  file,** where the line is taken in (answered 500 `failed`) and where its speaking runs (the synthesis fails at
+- **A template of the Korean pack's `script` that does not fill fails the line, naming the template,** where the line is taken in (answered 500 `failed`) and where its speaking runs (the synthesis fails at
   once, with no try asked again); it is never read as a word that is no figure.
 - **What each stage gave is kept with the synthesis's row** (`docs/store.md`, `voice_syntheses`): the converted line,
   what the conversion changed and what it left, what the check found in the converted words, and which stage's words
@@ -783,7 +787,7 @@ a written line as it is made. A fourth times the words of a kept sound.
 - **Whether a device is being heard** is told as `{"type":"background","on"}`: true as a device's voice speaks, false
   once none has for `gone_ms`.
 - **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","speaksOn",
-  "afterMs","beganMs","quietMs","languageSure","wordsSure","timings","speaker","pauses"}`, in the order said.
+  "afterMs","beganMs","quietMs","language","languageSure","wordsSure","timings","speaker","pauses"}`, in the order said.
 - **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
   speech no number is given to included; a later hearing does not take that last word back. Where another number in it
   spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
@@ -802,7 +806,8 @@ a written line as it is made. A fourth times the words of a kept sound.
   `speaksOn` says by itself. `afterMs` is the silence between the part told before and this one, absent from the
   first; `beganMs` is the time since its voice began it and `quietMs` the time since its voice stopped, both counted
   back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words heard is not told.
-  `languageSure` is a hearing's, absent where the ear does not say. `wordsSure` is false where a sound of up to 3 s,
+  `language` is the code of the language the part was heard in, absent where the ear names none; `languageSure` is a
+  hearing's, absent where the ear does not say. `wordsSure` is false where a sound of up to 3 s,
   heard by the speech server after lines or names, has a `languageSure` of false: the part is told with an empty
   `text` and no `pauses`. Absent counts as true.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
@@ -860,7 +865,7 @@ a written line as it is made. A fourth times the words of a kept sound.
   voice of the table `voiceName` names, by the speech API its `voice.toml`
   names, asked for `pcm`. The written words are made a script for the ear and converted as a synthesis's words are
   (「How the engine derives the spoken words」), in `language`, else the one they are written in, else the voice's.
-  It takes no `spoken`, so a line that needs one is 422 `spoken-needed`, and a language the voice cannot sound is 422
+  It takes no `spoken`, and a language the voice cannot sound is 422
   `unspoken-language`. Its first sound is waited for on the line clock, 503 `reader-away` past it (「The clocks」).
   Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
   refusal of the speech API with the code `unsayable-input` is 400 `bad-request`, its 503 is 503 `reader-away`, and
@@ -900,7 +905,7 @@ voice grants nothing: the engine keeps keys and prints and no permission, and a 
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /transcriptions` | `language`, `files`, `wait?` | 201, the transcription |
+| `POST /transcriptions` | `language?`, `files`, `wait?` | 201, the transcription |
 | `GET /transcriptions/{transcriptionId}` | | one transcription |
 
 - **A transcription:** `id`, `language`, `state`, `text` (null until done) and `createdAt`. Its state is
@@ -943,19 +948,18 @@ off. A `language` that is no language code is answered 400 `bad-request`.
 |---|---|---|
 | `POST /spoken-conversions` | `text`, `spoken?`, `language?`, `voiceName?`, `laughs?`, `cries?` | 200, the conversion |
 | `GET /voice-names` | `after`, `limit` | a page of rows, in the order of their `written` |
-| `PUT /voice-names/{written}` | `ko`, `en` | 200, the row |
+| `PUT /voice-names/{written}` | `readings`, what each language says by its code | 200, the row |
 | `DELETE /voice-names/{written}` | | 204 |
 
 - **A conversion** is what a line is made into before it is spoken, as a briefing's script is made: `language`, the
   line's `converted` words, `changed` (each `written`, `said` and the `rule` that said it: `name`, `particle`,
   `figure`, `letters` or `laughter`, whose `said` is empty), `left` (each `written` and the `reason` it was left: `no_rule`, `partial`, `no_reading`,
   `refused`, `several` or `mark`, and, for a figure the converted line says as an item number and the sentence alone
-  tells from a count of times, its two `readings`), `found` (the first thing the check finds in the converted words, null where it finds
+  tells from a count of times, its two `readings`, and `unread`), `found` (the first thing the check finds in the converted words, null where it finds
   nothing) and `spoken`, the words the voice would be handed: the caller's own `spoken` held to the check as a
   synthesis's is, else the converted words, and `closings` (for each Korean sentence of `text`, the `word` it closes on
-  and whether it is `polite`; empty for any other language). It speaks nothing, takes no card and keeps nothing. In a language with no
-  reading rules the line is converted unchanged: with a `spoken`, `left` names what it had to write out; with none,
-  a line holding such parts is refused 422 `spoken-needed`. A `spoken` that fails the check is 422 `unconverted-run`. `voiceName` names the
+  and whether it is `polite`; empty for any other language). It speaks nothing, takes no card and keeps nothing. A `spoken` that fails
+  the check is 422 `unconverted-run`. `voiceName` names the
   voice that would say the line: a language it cannot sound is 422 `unspoken-language`, an unknown voice 404
   `not-found`, a retired one 422 `retired-voice`.
 - **A row of the name table** is `written`, a spelling, and `ko` and `en`, what a Korean and an English line say in its
@@ -1082,7 +1086,6 @@ its `GET /v1/voices` through its node's shell with no card.
 | `retired-voice` | 422 | the voice belongs to an engine the voice no longer speaks; it is kept and never spoken |
 | `unreadable-source` | 422 | an encoding's wav is not a file the engine can read |
 | `unconverted-run` | 422 | the spoken words given hold nothing, or hold what the check finds; the sentence names the first word that failed, every part in a language with no reading rules |
-| `spoken-needed` | 422 | a line in a language with no reading rules came without `spoken` and holds what must be written out; the sentence names each part |
 | `nothing-said` | 422 | the line holds only laughter or crying, which is not said |
 | `unspoken-language` | 422 | no engine of the voice can sound the line's language |
 | `refused-reading` | 422 | a reading set for a name holds a letter or a script its language does not, or none at all |
@@ -1090,7 +1093,6 @@ its `GET /v1/voices` through its node's shell with no card.
 | `unknown-model` | 400 | the speech API was asked for a model and no speech server is named to speak it |
 | `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` or `pcm` |
 | `voice-not-ready` | 409 | a sample was asked of a voice whose files are not in place, or of one the engine no longer speaks |
-| `no-sample-sentence` | 422 | a sample was asked of a voice in a language with no sample sentence |
 | `reader-away` | 503 | the speech server's reader made nothing of a line, a sample's among them, which only it speaks; a speech stream also where its first sound passed the line clock |
 | `failed` | 500 | the engine failed; the sentence is the failure |
 
@@ -1357,7 +1359,7 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 | Word | What it does |
 |---|---|
 | `nouns` | answers `listen`, `brief` and `brief-attach`, one a line |
-| `listen <file>…` | asks `POST /transcriptions` with `wait` for the files in `--language`, so stopping the command ends the transcription, and waits for it to end, however long it takes; prints what was heard, or the transcription as JSON with `--json` |
+| `listen <file>…` | asks `POST /transcriptions` with `wait` for the files, in `--language` or where it is left out the one the model hears, so stopping the command ends the transcription, and waits for it to end, however long it takes; prints what was heard, or the transcription as JSON with `--json` |
 | `brief` | asks `POST /briefings` for a line spoken in `--voice` for the room `--chat`, of kind `--kind` (`summary`, `full` or `speech`), with `--text`, and optional `--spoken`, `--title`, `--emotion`, `--message` and `--plays`; waits for the engine to speak it, however long it takes, then prints its id, or the briefing as JSON with `--json`; one that ends `failed` ends 1 naming the briefing twice over and the engine's sentence for why it was never voiced, and one that ends `stopped` says it was stopped |
 | `brief-attach <document> <file> [voice]` | speaks the text the file holds as a document's narration and attaches its sound to that document of the archive for the account or unit the calling program acts for, waiting at most `--within` minutes for the synthesis (「Narrating a document」) |
 | `health` | asks the service the settings name for `GET /health`, with its token, and exits 0 where it answers ready, 1 where it answers otherwise or nothing listens; it waits for the answer however long it takes |
@@ -1367,7 +1369,8 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 
 ### The speech check
 
-- **The lines are `data/ko/speech-check.toml`'s,** a short, a middle and a long one, spoken one after the other.
+- **The lines are the `check_lines` of the language of the voice checked** (`docs/voice-plan.md`, 「Language
+  settings」), a short, a middle and a long one, spoken one after the other; a language with none is refused.
 - **A line's first sound** is held to the target of its size in `[speech_check.first_sound_ms]`, counted from the
   synthesis being taken in to its `soundAt`; its whole time, from the check's call to the synthesis being done, to
   `total_ratio` of the length of its sound.

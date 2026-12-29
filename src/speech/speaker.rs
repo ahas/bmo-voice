@@ -16,6 +16,7 @@ use sea_orm::DatabaseConnection;
 
 use super::runtime;
 use super::turn::SAMPLE_RATE;
+use crate::languages;
 use crate::policy::POLICY;
 use crate::store::voiceprints::{self, Addition, Seal};
 
@@ -44,18 +45,18 @@ pub struct Rules {
 }
 
 impl Rules {
-  /// The policy's values (`policy/voice.toml`).
-  pub fn policy() -> Self {
+  /// The policy's values (`policy/voice.toml`), with what the deployment's settings set in their place.
+  pub fn of(set: &languages::Speakers) -> Self {
     let speakers = &POLICY.speakers;
 
     Self {
-      threshold: speakers.threshold,
-      talk_threshold: speakers.talk_threshold,
-      margin: speakers.margin,
+      threshold: set.threshold.unwrap_or(speakers.threshold),
+      talk_threshold: set.talk_threshold.unwrap_or(speakers.talk_threshold),
+      margin: set.margin.unwrap_or(speakers.margin),
       forget: Duration::from_secs(speakers.talk_forget_minutes * 60),
       utterances_most: speakers.talk_utterances_most,
-      expected_threshold: speakers.expected_threshold,
-      expected_margin: speakers.expected_margin,
+      expected_threshold: set.expected_threshold.unwrap_or(speakers.expected_threshold),
+      expected_margin: set.expected_margin.unwrap_or(speakers.expected_margin),
       settle_seconds: speakers.settle_seconds,
       sure_threshold: speakers.sure_threshold,
     }

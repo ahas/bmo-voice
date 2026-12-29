@@ -245,7 +245,7 @@ async fn a_transcription_its_caller_stops_reading_fails_waiting_or_running() {
 fn waiting_call(address: &str, file: &str) -> JoinHandle<Result<Transcription, ClientFailure>> {
   let client = VoiceClient::new(address, Some(TOKEN.to_owned())).expect("the client takes the address");
   let asked = NewTranscription {
-    language: "ko".to_owned(),
+    language: Some("ko".to_owned()),
     files: vec![file.to_owned()],
     wait: true,
   };
@@ -355,4 +355,23 @@ async fn a_service_starting_fails_what_an_earlier_one_left_unended() {
   stand.ended(ids[0], "failed").await;
   stand.ended(ids[1], "failed").await;
   assert_eq!(stand.state(ids[2]).await, "done");
+}
+
+#[tokio::test]
+async fn a_third_languages_code_is_taken_in_and_an_unknown_one_is_refused() {
+  let stand = stand(|clocks| clocks).await;
+
+  for (asked, kept) in [
+    (json!({ "language": "de", "files": ["a.wav"] }), "de"),
+    (json!({ "files": ["a.wav"] }), "und"),
+  ] {
+    let (status, made) = call(&stand.engine, "POST", "/transcriptions", Some(asked)).await;
+
+    assert_eq!((status, &made["language"]), (StatusCode::CREATED, &json!(kept)), "{made}");
+  }
+
+  let asked = json!({ "language": "xx", "files": ["a.wav"] });
+  let (status, refused) = call(&stand.engine, "POST", "/transcriptions", Some(asked)).await;
+
+  assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
 }

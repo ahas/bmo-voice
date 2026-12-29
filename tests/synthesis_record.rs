@@ -57,6 +57,7 @@ fn left(written: &str, reason: Reason) -> Left {
     readings: vec![],
     written: written.to_owned(),
     reason,
+    unread: true,
   }
 }
 

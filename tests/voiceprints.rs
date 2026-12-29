@@ -136,7 +136,7 @@ fn said(stand: &Stand, talk: &str, axis: usize, seconds: f64) -> u64 {
   stand
     .context
     .speakers
-    .judge(talk, &[], &embedding, seconds, Rules::policy(), Instant::now())
+    .judge(talk, &[], &embedding, seconds, Rules::of(&Default::default()), Instant::now())
     .utterance
 }
 

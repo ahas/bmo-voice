@@ -19,7 +19,7 @@ use crate::wire::{
   NewSpeechService, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription, NewVoice,
   NewVoiceName, Page, RoomHeld, ScriptReading, SpeechProvider, SpeechService, SpeechServiceChange,
   SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested, SpokenConversion, Synthesis, Transcription,
-  Voice, VoiceName, VoicePrint, VoiceServer, WireError,
+  Voice, VoiceName, VoicePage, VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -316,7 +316,7 @@ pub fn openapi() -> Value {
         body: None,
       },
       200,
-      json_answer::<Page<Voice>>(&mut generator),
+      json_answer::<VoicePage>(&mut generator),
       &["unauthorized", "bad-request"],
     ),
   );
@@ -455,7 +455,6 @@ pub fn openapi() -> Value {
         "retired-voice",
         "unknown-emotion",
         "unconverted-run",
-        "spoken-needed",
         "unspoken-language",
         "nothing-said",
       ],
@@ -518,7 +517,6 @@ pub fn openapi() -> Value {
         "retired-voice",
         "unknown-emotion",
         "unconverted-run",
-        "spoken-needed",
         "unspoken-language",
         "nothing-said",
         "service-gone",
@@ -709,7 +707,6 @@ pub fn openapi() -> Value {
         "not-found",
         "retired-voice",
         "unconverted-run",
-        "spoken-needed",
         "unspoken-language",
         "nothing-said",
         "spoken-too-long",
@@ -1007,7 +1004,6 @@ pub fn openapi() -> Value {
         "retired-voice",
         "reader-away",
         "failed",
-        "spoken-needed",
         "unspoken-language",
         "spoken-too-long",
         "service-gone",

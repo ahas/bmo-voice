@@ -17,19 +17,19 @@ use super::numbers::said_in_english;
 use super::parting::Parted;
 use super::reading::{Found, Language, VoiceName, attached_number, item_name, places};
 use super::spoken::{fitted_particle, standing_particle};
-use super::unconverted::{found_in_reading, is_mark, unconverted, unreadable_parts};
+use super::unconverted::{found_in_reading, is_mark, unconverted, unreadable_parts, unsayable};
 use super::words::Unfilled;
 
 /// Which of the conversion's rules said a word of the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
-  /// A reading the voice name table agrees for the spelling the line writes.
+  /// A reading the voice name table or the language's settings agree for the spelling the line writes.
   Name,
   /// The form of a particle written onto a name, fitted to the reading put in.
   Particle,
   /// A word of figures said by the engine's figure rules, an identifier among them
-  /// (`docs/voice-plan.md`, 「How figures are said」).
+  /// (`docs/voice-plan.md`, 「How figures are said」), or a number said in the language's words.
   Figure,
   /// A capital-letter abbreviation the table has no row for, said by the names of its letters
   /// (`docs/voice-plan.md`, 「The mechanical conversion」).
@@ -75,6 +75,22 @@ pub struct Left {
   /// second. Empty for every other word.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub readings: Vec<String>,
+  /// Whether no voice can say the word as written.
+  #[serde(default)]
+  pub unread: bool,
+}
+
+impl Left {
+  fn of(written: String, reason: Reason, language: Language) -> Self {
+    let unread = unsayable(&written, language);
+
+    Self {
+      written,
+      reason,
+      readings: vec![],
+      unread,
+    }
+  }
 }
 
 /// A line as the conversion gave it back: the converted words, every word it changed and every word it left, each in
@@ -284,7 +300,7 @@ pub fn convert(
   };
 
   if !language.has_rules() {
-    let mut conversion = as_written(line);
+    let mut conversion = as_written(line, language);
     conversion.changed = removed.map(unsaid_noise).collect();
 
     return Ok(conversion);
@@ -401,9 +417,8 @@ pub fn convert(
 
           if !readings.is_empty() {
             left.push(Left {
-              written: written.clone(),
-              reason: Reason::Several,
               readings,
+              ..Left::of(written.clone(), Reason::Several, language)
             });
           }
 
@@ -452,11 +467,7 @@ pub fn convert(
         let written = js::text(&characters[word.start..word.end]);
 
         out.push_str(&written);
-        left.push(Left {
-          written,
-          reason,
-          readings: vec![],
-        });
+        left.push(Left::of(written, reason, language));
       }
     }
   }
@@ -479,12 +490,14 @@ pub fn convert(
 }
 
 // A line of a language with no reading rules: nothing is changed, and every part no voice can read is left.
-fn as_written(line: &str) -> Converted {
+pub(super) fn as_written(line: &str, language: Language) -> Converted {
   let left = unreadable_parts(line)
-    .map(|part| Left {
-      written: part.to_owned(),
-      reason: if part.chars().any(is_mark) { Reason::Mark } else { Reason::NoRule },
-      readings: vec![],
+    .map(|part| {
+      Left::of(
+        part.to_owned(),
+        if part.chars().any(is_mark) { Reason::Mark } else { Reason::NoRule },
+        language,
+      )
     })
     .collect();
 

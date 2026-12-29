@@ -15,6 +15,7 @@ use axum::http::{Request, StatusCode};
 use bmo_voice::context::{Clocks, Context, Retries};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
+use bmo_voice::languages::Languages;
 use bmo_voice::script::convert::{self, Change, Left, Reason, Rule};
 use bmo_voice::script::figures::testing::read_run_in;
 use bmo_voice::script::reading::Language;
@@ -103,6 +104,7 @@ async fn served(scratch: &Scratch, names: Retries) -> Served {
     speakers: Default::default(),
     services: Default::default(),
     shelf: Default::default(),
+    languages: std::sync::Arc::new(Languages::shipped()),
   };
 
   Served {
@@ -348,8 +350,8 @@ async fn a_line_the_conversion_sets_is_spoken_from_it_and_keeps_what_it_changed(
 
   store
     .execute(
-      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at")
-         VALUES ('11월', '십일월', '', 0), ('5일', '오일', '', 0)"#,
+      r#"INSERT INTO "voice_name_readings" ("written", "language", "said", "set_at")
+         VALUES ('11월', 'ko', '십일월', 0), ('5일', 'ko', '오일', 0)"#,
     )
     .await
     .expect("the settled readings are written");
@@ -417,6 +419,7 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
       readings: vec![],
       written: "Qwen".to_owned(),
       reason: Reason::NoRule,
+      unread: true,
     }],
   };
   let made = spoken::mechanical(&left, Language::Ko).expect("a line with a word left is spoken");
@@ -472,7 +475,7 @@ async fn a_name_table_that_does_not_answer_leaves_the_line_converting_until_it_a
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
 
   store
-    .execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#)
+    .execute(r#"ALTER TABLE "voice_name_readings" RENAME TO "voice_name_readings_away""#)
     .await
     .expect("the table is away");
 
@@ -497,7 +500,7 @@ async fn a_name_table_that_does_not_answer_leaves_the_line_converting_until_it_a
   assert_eq!(waiting["wait"]["on"], "words", "{waiting}");
 
   store
-    .execute(r#"ALTER TABLE "voice_names_away" RENAME TO "voice_names""#)
+    .execute(r#"ALTER TABLE "voice_name_readings_away" RENAME TO "voice_name_readings""#)
     .await
     .expect("the table is back");
 
@@ -520,7 +523,7 @@ async fn a_line_whose_name_table_never_answers_fails_after_its_tries_saying_why(
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
 
   store
-    .execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#)
+    .execute(r#"ALTER TABLE "voice_name_readings" RENAME TO "voice_name_readings_away""#)
     .await
     .expect("the table is away");
 
@@ -625,7 +628,7 @@ async fn spoken_words_a_caller_gives_are_checked_and_refused_naming_the_word_nev
 
   store
     .execute(
-      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES ('Nuxt', '넉스트', '', 0)"#,
+      r#"INSERT INTO "voice_name_readings" ("written", "language", "said", "set_at") VALUES ('Nuxt', 'ko', '넉스트', 0)"#,
     )
     .await
     .expect("the owner's row is written");
@@ -763,17 +766,17 @@ fn a_template_with_a_mark_no_value_is_given_for_fails_naming_it() {
   assert!(
     failed
       .to_string()
-      .starts_with("the template \"{missing} left\" of data/ko/voice-script.yaml does not fill"),
+      .starts_with("the template \"{missing} left\" of the Korean pack's script does not fill"),
     "{failed}"
   );
 }
 
-/// The language's words as its data file holds them, with the template of a date unable to fill.
+/// The words as the Korean pack holds them, with the template of a date unable to fill.
 fn words_with_an_unfillable_date() -> VoiceScript {
-  let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/ko/voice-script.yaml");
-  let mut script: VoiceScript =
-    serde_saphyr::from_str(&std::fs::read_to_string(file).expect("the data file reads"))
-      .expect("it parses");
+  let mut script = Languages::shipped()
+    .pack("ko")
+    .and_then(|pack| pack.script.clone())
+    .expect("the pack holds the words");
 
   script.figures.date = "{missing}-{month}-{day}".to_owned();
   script
@@ -786,7 +789,7 @@ fn a_figure_whose_template_does_not_fill_is_an_error_and_not_a_word_that_is_no_f
     read_run_in(&script.figures, "2026-12-03", "").expect_err("the date's template does not fill");
 
   assert_eq!(failed.template, "{missing}-{month}-{day}");
-  assert!(failed.to_string().contains("data/ko/voice-script.yaml"), "{failed}");
+  assert!(failed.to_string().contains("the Korean pack's script"), "{failed}");
 
   assert_eq!(read_run_in(&script.figures, "2026-12-03", " "), Err(failed), "whatever follows the run");
 

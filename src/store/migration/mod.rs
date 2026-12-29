@@ -13,6 +13,7 @@ mod m20261222_000002_speech_services;
 mod m20261223_000001_briefing_service;
 mod m20261227_000001_account_voices;
 mod m20261228_000001_talk_account;
+mod m20261230_000001_name_readings;
 
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::prelude::*;
@@ -53,6 +54,9 @@ pub const ACCOUNT_VOICES: &str = m20261227_000001_account_voices::NAME;
 /// The migration that keeps the account whose live talk a briefing was said in.
 pub const TALK_ACCOUNT: &str = m20261228_000001_talk_account::NAME;
 
+/// The migration that keeps how each name is said in each language.
+pub const NAME_READINGS: &str = m20261230_000001_name_readings::NAME;
+
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
 pub const BEFORE: [&str; 9] = [
@@ -84,6 +88,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20261223_000001_briefing_service::Migration),
       Box::new(m20261227_000001_account_voices::Migration),
       Box::new(m20261228_000001_talk_account::Migration),
+      Box::new(m20261230_000001_name_readings::Migration),
     ]
   }
 

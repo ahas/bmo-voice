@@ -34,10 +34,10 @@ How the words of a line are written for a voice, in any language, is in the manu
   have your own words checked the way the engine checks them; `language` is a language tag.
 - **How the voice reads a name from now on:**
 
-      bmo use voice/reading_set --json '{"written": "<spelling>", "ko": "<Korean reading>", "en": "<English reading>"}'
+      bmo use voice/reading_set --json '{"written": "<spelling>", "readings": {"<language code>": "<its sounds>"}}'
 
-  A Korean reading has no roman letter and an English one no Hangul; an empty one leaves the spelling as written.
-  It applies from the next line on and replaces the row the spelling already has.
+  An empty reading leaves the spelling as written. It applies from the next line on and replaces the readings the
+  spelling already has.
 - **The voice nodes and the voices each has installed:** `bmo use voice/servers --json '{}'`.
 - **The sound of a line you took in under your own `key`**, written to a file:
 
@@ -80,7 +80,8 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
 
 ### Taking spoken files down
 
-`voice_transcribe` with `{"language": "ko", "files": ["/path/one.ogg", "/path/two.ogg"]}`. The paths must be
+`voice_transcribe` with `{"files": ["/path/one.ogg", "/path/two.ogg"]}`, and `language`, a two or three letter code,
+where you know what is spoken; without it the model names the language. The paths must be
 readable on the engine's own machine. It answers at once with the transcription's `id` and state `waiting`.
 Read it with `voice_transcription` and `{"transcriptionId": <id>}` until `state` is `done` or `failed`; a
 `done` one has `text`, one file's words to a line, in the order given. Read it at least every two minutes: one its
@@ -90,7 +91,7 @@ caller has not read for two minutes fails as its caller gone. Transcriptions run
 ### Reading a text as it is to be said
 
 `voice_script` with `{"text": "<the text>", "language": "ko"}` answers `script`, the text made speakable by the
-engine's reading rules, and its `sentences` in order. In a language other than Korean or English only the markup is
+engine's reading rules, and its `sentences` in order. Where the Korean pack is off only the markup is
 taken off. It asks no model and uses no card. The conversion of the
 voice names and figures is `voice/convert`, a hosted tool.
 
@@ -104,8 +105,7 @@ A refusal's text is JSON with `status`, `code` and `error`, the engine's sentenc
 | `retired-voice` | The voice is not served. Pick one whose `served` is true. |
 | `bad-request` | Fix the argument the sentence names and call again. |
 | `unknown-emotion` | Pick one of the voice's `emotions` from `voice_voices`, or leave `emotion` out. |
-| `spoken-needed` | The line's language has no reading rules and it holds what must be written out, each part named. Call again with the whole line in `spoken` as it sounds in that language, and `language` if the sentence asks for it. |
-| `unconverted-run` | The words you gave in `spoken` hold what no voice says, which the sentence names. Call again with it written as a voice says it; in a Korean or English line `spoken` may also be left out. |
+| `unconverted-run` | The words you gave in `spoken` hold what no voice says, which the sentence names. Call again with it written as a voice says it; `spoken` may also be left out. |
 | `unspoken-language` | No engine of this voice sounds the language. Pick another voice, or say that it cannot be spoken. |
 | `spoken-too-long` | The converted words run past 30,000 characters. Send the line in parts. |
 | `unreadable-source` | The file is not one the engine can read. Pass a readable sound file. |

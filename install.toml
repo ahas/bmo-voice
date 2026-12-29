@@ -13,6 +13,16 @@ what = "Builds the service, the unit command, the script studio's server and the
 
 [[needs]]
 build = true
+program = "c++"
+what = "Builds ICU, which spells numbers, from its pinned source once a machine; the g++ package."
+
+[[needs]]
+build = true
+program = "make"
+what = "Builds ICU with the C++ compiler; the make package."
+
+[[needs]]
+build = true
 program = "bun"
 what = "Installs the node scripts' and the studio's packages and generates the studio's screen, and runs the node scripts and the card adapter where the release carries no Bun of its own; the Bun runtime from https://bun.sh."
 

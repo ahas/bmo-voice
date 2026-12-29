@@ -1832,14 +1832,18 @@ class StandingServerTest(ServerCase):
 
     def test_the_first_piece_holds_60_characters_and_each_later_one_120(self) -> None:
         # Joined by a space: 60 then 120 characters, then a pair one past 120; the last line is one past 60.
-        first, second = ["a" * 29 + ".", "b" * 28 + "."], ["c" * 59 + ".", "d" * 58 + "."]
-        third, fourth = "e" * 60 + ".", "f" * 58 + "."
+        # Each sentence opens with a capital: a small letter after a full stop carries the sentence on.
+        def said(letter: str, length: int) -> str:
+            return letter.upper() + letter * (length - 1) + "."
+
+        first, second = [said("a", 29), said("b", 28)], [said("c", 59), said("d", 58)]
+        third, fourth = said("e", 60), said("f", 58)
 
         self.assertEqual(self.speak(input=" ".join([*first, *second, third, fourth]))[0], 200)
-        self.assertEqual(self.speak(input="g" * 29 + ". " + "h" * 29 + ".")[0], 200)
+        self.assertEqual(self.speak(input=said("g", 29) + " " + said("h", 29))[0], 200)
 
         self.assertEqual(self.reads(), [" ".join(first), " ".join(second), third, fourth,
-                                        "g" * 29 + ".", "h" * 29 + "."])
+                                        said("g", 29), said("h", 29)])
 
     def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
         self.assertEqual(self.speak(input="word " * 120)[0], 200)
@@ -2352,8 +2356,8 @@ class ReadingVoiceTest(ServerCase):
         self.assertEqual((answered[0][0], len(answered[0][2])), (200, 48_000))
         self.assertEqual(self.speak(input="One.")[0], 200)
         self.assertEqual(self.reads(), [])
-        # A line written out in its language is read as written; the voice's own lines keep their names respelled.
-        self.assertEqual([len(one["names"]) for one in self.asked() if one.get("narrator") == "say"], [0, 1])
+        # A line that names its language keeps the voice's names respelled, as one that names none does.
+        self.assertEqual([len(one["names"]) for one in self.asked() if one.get("narrator") == "say"], [1, 1])
 
     def test_a_line_of_laughter_waits_for_the_reader_even_as_pcm(self) -> None:
         (self.room / "reader-load-hold").touch()

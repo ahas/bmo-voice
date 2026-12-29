@@ -14,9 +14,11 @@ use super::speaking::{ByService, sound_path, speak_apart};
 use super::{Refused, Served, body_of};
 use crate::context::Context;
 use crate::events::SYNTHESIS_CREATED;
+use crate::languages::Languages;
 use crate::policy::POLICY;
 use crate::script::convert::Converted;
 use crate::script::laughter::{LAUGH, Noises};
+use crate::script::plain;
 use crate::script::reading::Language;
 use crate::script::unconverted;
 use crate::speech::alerts::Placed;
@@ -47,7 +49,12 @@ pub(super) async fn create_synthesis(
   let row = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
   let noises = Noises::of(asked.laughs.as_deref(), asked.cries.as_deref());
-  let language = line_language(asked.language.as_deref(), &noises.stripped(&asked.text).line, &row)?;
+  let language = line_language(
+    &served.context.languages,
+    asked.language.as_deref(),
+    &noises.stripped(&asked.text).line,
+    &row,
+  )?;
 
   sounded_by(&served.context, &row, language)?;
 
@@ -222,20 +229,20 @@ pub(super) fn within_passage(passage: Option<&str>) -> Result<(), Refused> {
 // written words are in, else its voice's; a voice whose kept language is no language code says only lines that name
 // one or whose words say one.
 pub(super) fn line_language(
+  languages: &Languages,
   named: Option<&str>,
   written: &str,
   row: &voices::VoiceRow,
 ) -> Result<Language, Refused> {
   if let Some(named) = named {
-    return Language::parse(named)
+    return languages
+      .parse(named)
       .ok_or_else(|| Refused::bad_request(format!("there is no language {named}")));
   }
 
-  if let Some(said) = Language::of_line(written) {
-    return Ok(said);
-  }
+  let voice = languages.parse(&row.language);
 
-  Language::parse(&row.language).ok_or_else(|| {
+  languages.of_line(written, voice).ok_or_else(|| {
     Refused::failed(format!("{} speaks {}, which is no language code", row.name, row.language))
   })
 }
@@ -262,6 +269,7 @@ pub(super) fn sounded_by(
 // a word the owner's row or the figure rules settle otherwise than they settle it. Never mended: refused naming the
 // first word that failed, and naming the caller's own word wherever its own written words are what failed.
 pub(super) fn checked_spoken(
+  languages: &Languages,
   written: &str,
   conversion: Option<&Converted>,
   given: &str,
@@ -274,9 +282,17 @@ pub(super) fn checked_spoken(
     return Err(unspeakable(crate::speech::spoken::Unspeakable::NothingSaid));
   }
 
-  let given = said.line.as_str();
+  // The numbers the caller left are said as the conversion's are; the Korean rules take none that are left.
+  let given = match languages.spelling() {
+    Some(spelling) if language != Language::Ko => {
+      plain::numbered(&said.line, language.code(), spelling, &mut vec![])
+    }
+    _ => said.line,
+  };
+  let given = given.as_str();
   let written = noises.stripped(written).line;
   let written = written.as_str();
+  // Checked against the line with its numbers as written, so a number the caller says otherwise is still found.
   let basis = conversion.map_or(written, |held| held.basis.as_str());
   let failed = match unconverted::found(basis, given, language).map_err(Refused::failed)? {
     None => return Ok(given.trim().to_owned()),
@@ -303,7 +319,7 @@ pub(super) fn laughs(row: &voices::VoiceRow, named: Option<&[String]>, said: &st
 // and the stage they came from (`docs/boundary-api.md`, 「The spoken words」). A caller that wrote `spoken` itself is
 // the first word, held to the check against the conversion's line; where it wrote none, the conversion's own words are
 // the spoken words as they stand, whatever it left in its own letters and whatever the check finds in them, which the
-// line's record keeps; in a language with no reading rules such a line is refused instead. A name table that will not answer leaves the line unconverted here: its speaking converts it
+// line's record keeps. A name table that will not answer leaves the line unconverted here: its speaking converts it
 // again, asked again as every other wait is, and the caller's words stand to the check against its written words
 // meanwhile.
 pub(super) async fn words_of(
@@ -335,7 +351,14 @@ pub(super) async fn words_of(
       Some(given.map_or(SpokenFrom::Code, |_| SpokenFrom::Caller)),
     ),
     (Some(given), _) => (
-      Some(checked_spoken(&text, conversion.as_ref(), given, language, &noises)?),
+      Some(checked_spoken(
+        &context.languages,
+        &text,
+        conversion.as_ref(),
+        given,
+        language,
+        &noises,
+      )?),
       None,
       Some(SpokenFrom::Caller),
     ),
@@ -378,9 +401,6 @@ pub(super) fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
       format!("the converted words run past {MOST_SPOKEN} characters"),
     ),
     Unspeakable::Unfilled(why) => Refused::failed(why),
-    Unspeakable::SpokenNeeded(needed) => {
-      Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "spoken-needed", needed.to_string())
-    }
   }
 }
 

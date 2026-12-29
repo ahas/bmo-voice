@@ -87,7 +87,7 @@ async fn voices() -> Json<Value> {
   };
 
   Json(
-    json!({ "items": [voice("alpha", true), voice("beta", false), voice("gamma", true)], "more": false }),
+    json!({ "items": [voice("alpha", true), voice("beta", false), voice("gamma", true)], "more": false, "languages": [] }),
   )
 }
 

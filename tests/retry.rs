@@ -39,7 +39,10 @@ async fn any(State(stand): State<Stand>, request: Request) -> (StatusCode, Json<
     return (StatusCode::FORBIDDEN, Json(json!({ "error": "not allowed" })));
   }
 
-  (StatusCode::OK, Json(json!({ "items": [], "more": false, "holds": true })))
+  (
+    StatusCode::OK,
+    Json(json!({ "items": [], "more": false, "languages": [], "holds": true })),
+  )
 }
 
 /// A unit standing in for every unit the voice calls, and the data root naming it, its token kept.

@@ -10,6 +10,7 @@ import unicodedata
 from dataclasses import dataclass
 
 import numpy as np
+import regex
 
 # The most rank a safetensors adapter's pairs may have.
 MOST_RANK = 64
@@ -37,22 +38,17 @@ AHEAD_S, OTHERS_S, FIRST_WAIT_S = 3.0, 5.0, 10.0
 KEEP_SOUND_S = 180.0
 # What stays free of the node's memory beside the copies of voices' weights.
 SPARE_BYTES = 6 * 1024 ** 3
-# A sentence is breathed in before once this many characters have been said since the last breath.
-BREATH_AFTER, BREATH_AFTER_LATIN = 20, 40
+# A sentence is breathed in before once this many characters have been said since the last breath: the first where the
+# sentence is written in full-width letters, each a syllable or more, the second where it is not.
+BREATH_AFTER_WIDE, BREATH_AFTER = 20, 40
 BREATH = "[inhale]"
-# A full-width end mark ends its sentence with no space after it, the closing mark it stands in kept with it.
-SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|(?<=[。！？])(?![。！？」』）”’])\s*|(?<=[。！？][」』）”’])\s*|\n+")
-# The full stops that end no sentence, by the rule `src/script/sentences.rs` holds for a script: the marks that may open
-# a word, the abbreviations a sentence always goes on after, those and the initials it may end on (`I` alone is the
-# word), and the common first words of a sentence, one a full stop follows at once being an initial.
+# A sentence ends at a Unicode sentence end mark or an ellipsis before a space; a full-width one needs no space after
+# it, the closing mark it stands in kept with it.
+SENTENCE_END = regex.compile(
+    r"(?<=[\p{Sentence_Terminal}…])\s+|(?<=[。！？])(?![。！？」』）”’])\s*|(?<=[。！？][」』）”’])\s*|\n+")
+# The full stops that end no sentence, by the rule `src/script/sentences.rs` holds for a script, and the marks that may
+# open a word.
 OPENING = "\"'“‘([{"
-GOES_ON = re.compile(r"(?:Mr|Mrs|Ms|Dr|Prof|[Vv]s|[Ee]\.g|[Ii]\.e)\.")
-MAY_END = re.compile(r"(?:Jr|Sr|St|[A-HJ-Z]|(?:[A-Z]\.)+[A-Z])\.")
-OPENS = re.compile(r"""(?:
-    A|After|And|Are|At|But|Can|Could|Did|Do|Does|He|Her|His|How|I|If|In|Is|It|
-    Its|My|Now|On|Our|Please|Shall|She|Should|That|The|Their|Then|There|These|They|
-    This|Those|Was|We|Were|What|When|Where|Which|Who|Why|Will|Would|Yes|You|Your
-)(?:[^\w.]|$)""", re.VERBOSE)
 # The mark the engine sends for a line of laughter alone, and what the model reads for it.
 LAUGH = "\ue020"
 LAUGHED = "[laughing] 하하하하하"
@@ -127,13 +123,15 @@ def adapter_scale(shapes: dict, metadata: dict | None) -> float:
 def named(text: str, names: list) -> str:
     """The text with each name respelled as the voice says it, in the reading of the text's script: `{written, latin?,
     other?, address?}`. Only a whole word is taken, so no Latin letter or digit stands against it, and a name marked
-    `address` only where punctuation or the text's ends set it off, since the same letters are a word elsewhere."""
+    `address` only where punctuation or the text's ends set it off, since the same letters are a word elsewhere. A
+    reading in a writing system the text holds no letter of is left out, since the voice would read it as another
+    language's word."""
     script = "latin" if latin(text) else "other"
 
     for name in names:
         said = name.get(script)
 
-        if not said:
+        if not said or writing(said) and not writing(said) & writing(text):
             continue
 
         word = rf"(?<![A-Za-z0-9]){re.escape(name['written'])}(?![A-Za-z0-9])"
@@ -146,14 +144,26 @@ def named(text: str, names: list) -> str:
     return text
 
 
-def goes_on(said: str, gap: str, rest: str) -> bool:
-    """Whether the words said so far end on an abbreviation or an initial that the rest carries on from, the gap between
-    them holding no line break."""
-    word = said.split()[-1].lstrip(OPENING) if said.strip() else ""
-    rest = rest.lstrip(OPENING)
+def writing(text: str) -> set:
+    """The writing systems the text's letters are of, each as the first word of a letter's Unicode name."""
+    return {unicodedata.name(char, "").split(" ")[0] for char in text if char.isalpha()}
 
-    return "\n" not in gap and bool(
-        GOES_ON.fullmatch(word) or MAY_END.fullmatch(word) and latin(rest[:1]) and not OPENS.match(rest))
+
+def goes_on(said: str, gap: str, rest: str) -> bool:
+    """Whether the words said so far end on a full stop the rest carries on from, the gap between them holding no line
+    break: one after a letter with a case, followed by a small letter, or by a capital where the letter stands alone as
+    an initial or a short form does."""
+    if "\n" in gap or not said.endswith("."):
+        return False
+
+    word = said[:-1].split()[-1].lstrip(OPENING).rsplit(".", 1)[-1] if said[:-1].strip() else ""
+    after = rest.lstrip(OPENING)[:1]
+
+    return cased(word[-1:]) and (after.islower() or len(word) == 1 and cased(after))
+
+
+def cased(letter: str) -> bool:
+    return letter.islower() or letter.isupper()
 
 
 def whole_sentences(text: str) -> list[str]:
@@ -202,13 +212,20 @@ def latin(text: str) -> bool:
     return 2 * sum(unicodedata.name(char, "").startswith("LATIN") for char in letters) > len(letters)
 
 
+def wide(text: str) -> bool:
+    """Whether at least half the text's letters are full-width ones; a text with no letter counts as one."""
+    letters = [char for char in text if char.isalpha()]
+
+    return 2 * sum(unicodedata.east_asian_width(char) in "WF" for char in letters) >= len(letters)
+
+
 def breathed(said: list[str], since: int) -> tuple[list[str], int]:
     """The sentences with a breath in before each that enough has been said ahead of, `since` being the characters
     said since the last breath; answers them and that count after them."""
     out = []
 
     for sentence in said:
-        if since >= (BREATH_AFTER_LATIN if latin(sentence) else BREATH_AFTER):
+        if since >= (BREATH_AFTER_WIDE if wide(sentence) else BREATH_AFTER):
             out.append(f"{BREATH} {sentence}")
             since = 0
         else:
@@ -221,7 +238,7 @@ def breathed(said: list[str], since: int) -> tuple[list[str], int]:
 
 def likely_frames(text: str) -> int:
     """About the most frames the text is read in."""
-    return (2 if latin(text) else 4) * len(text) + 20
+    return (4 if wide(text) else 2) * len(text) + 20
 
 
 def block_frames(sent_s: float) -> int:

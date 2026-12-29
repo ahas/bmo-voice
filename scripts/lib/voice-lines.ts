@@ -308,7 +308,7 @@ export function instructions(persona: string, material: LinesMaterial, emotions:
 
 // The thread's first message: the instructions, the names, the banned words and the emotion.
 export function openingSaying(filled: string, names: readonly VoiceName[], banned: readonly BannedTerm[], emotion: string): string {
-  const said = names.filter((name) => name.ko !== "").map((name) => `- ${name.written} → ${name.ko}`);
+  const said = names.filter((name) => name.readings.ko).map((name) => `- ${name.written} → ${name.readings.ko}`);
   const words = banned.map((term) => `- ${term.term} → ${term.instead}`);
 
   return [
@@ -549,7 +549,7 @@ export async function run(options: RunOptions): Promise<number> {
     throw new Error(`the language material describes no emotion ${missing.join(", ")}`);
   }
 
-  const rules = new LineRules(material, banned, new Set(options.names.map((name) => name.ko).filter((ko) => ko !== "")));
+  const rules = new LineRules(material, banned, new Set(options.names.flatMap((name) => name.readings.ko || [])));
   const filled = instructions(options.persona, material, options.emotions);
   const keeper = new Keeper(options.perCell, rules, options.prefix);
 

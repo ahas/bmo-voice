@@ -29,6 +29,12 @@ pub(super) async fn create_transcription(
     return Err(Refused::bad_request("a transcription takes at least one file"));
   }
 
+  if let Some(language) = &asked.language
+    && !synth::transcribes(language)
+  {
+    return Err(Refused::bad_request(format!("the transcriber knows no language {language}")));
+  }
+
   // Dropped with this call, as its connection closes, which ends the transcription it asked for.
   let left = CancellationToken::new();
   let held = left.clone().drop_guard();
@@ -63,7 +69,8 @@ async fn take_down(
   taken: oneshot::Sender<Result<Transcription, StoreError>>,
 ) -> Option<Transcription> {
   let at = crate::now_ms();
-  let id = match store::transcriptions::insert(&context.db, &asked.language, at).await {
+  let language = asked.language.clone().unwrap_or_else(|| synth::UNNAMED.to_owned());
+  let id = match store::transcriptions::insert(&context.db, &language, at).await {
     Ok(id) => id,
     Err(why) => {
       let _ = taken.send(Err(why));
@@ -79,13 +86,13 @@ async fn take_down(
   // A call already gone takes no row, and its signal ends the transcription below.
   let _ = taken.send(Ok(Transcription {
     id,
-    language: asked.language.clone(),
+    language: language.clone(),
     state: "waiting".to_owned(),
     text: None,
     created_at: at,
   }));
 
-  transcribe(&context, events, id, asked, left).await
+  transcribe(&context, events, id, language, asked, left).await
 }
 
 // One transcription taken down in its turn, unless its call closes, the service is asked to stop or its caller's clock
@@ -95,6 +102,7 @@ async fn transcribe(
   context: &Context,
   events: Events,
   id: i64,
+  language: String,
   asked: NewTranscription,
   left: CancellationToken,
 ) -> Option<Transcription> {
@@ -110,7 +118,7 @@ async fn transcribe(
     heard = async {
       // The first await once taken in, so the turns are waited for in that order.
       turn = Some(context.transcribing.lock().await);
-      hear(context, id, &asked.language, &asked.files).await
+      hear(context, id, &language, &asked.files).await
     } => heard,
   };
   let (state, text) = match heard {

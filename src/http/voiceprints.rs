@@ -83,16 +83,16 @@ pub(super) async fn learn(
   let seal = seal_of(&served.context).map_err(Refused::failed)?;
   let numbers: BTreeSet<u64> = utterances.into_iter().collect();
   let _writing = speakers.writing().await;
-  let addition = speakers.learnable(&talk, &key, &numbers, Rules::policy(), Instant::now()).map_err(
-    |why| match why {
+  let addition = speakers
+    .learnable(&talk, &key, &numbers, Rules::of(&context.languages.speakers), Instant::now())
+    .map_err(|why| match why {
       Unlearnable::Gone(number) => Refused::not_found(format!("the talk keeps no utterance {number}")),
       Unlearnable::Others(number) => Refused::new(
         StatusCode::CONFLICT,
         "conflict",
         format!("utterance {number} is another person's voice"),
       ),
-    },
-  )?;
+    })?;
 
   // Every utterance named was learned before: the print stands as it is.
   if addition.count == 0 {

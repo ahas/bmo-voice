@@ -11,11 +11,12 @@ use crate::wire::HearingCorrection;
 /// A heard text with its misheard words replaced, and the `heard` of every row that changed it.
 ///
 /// A row matches whatever the case, only where a word begins, over any spacing between its words. What is left of the
-/// word stays, a particle it opens with fitted to the words now before it. The longer row wins, and nothing written
+/// word stays, a particle it opens with fitted to the words now before it where the Korean pack is on. The longer row wins, and nothing written
 /// in is matched again.
 pub fn corrected<'a>(
   text: &str,
   rows: &'a [HearingCorrection],
+  korean: bool,
 ) -> Result<(String, BTreeSet<&'a str>), regex::Error> {
   let mut hit = BTreeSet::new();
 
@@ -45,7 +46,7 @@ pub fn corrected<'a>(
     };
     let said = &found[at + 2];
     let rest = &found[longest_first.len() + 2];
-    let rest = match standing_particle(rest) {
+    let rest = match standing_particle(rest).filter(|_| korean) {
       Some(particle) => format!("{}{}", fitted_particle(&row.meant, particle), &rest[particle.len()..]),
       None => rest.to_owned(),
     };

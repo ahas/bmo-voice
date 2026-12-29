@@ -6,36 +6,17 @@ use std::path::{Path, PathBuf};
 use axum::extract::{Path as Named, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::voices::{seen, served_engine};
 use super::{Refused, Served, speech_api};
 use crate::context::Context;
+use crate::script::laughter::Noises;
+use crate::script::reading::Language;
+use crate::speech::spoken::NotConverted;
 use crate::speech::{api, fetched};
 use crate::store::voices::{self, VoiceRow};
 use crate::wire::VoiceState;
-
-// The line each language is heard with.
-const LINES: [(&str, &str); 4] = [
-  ("ko", include_str!("../../data/ko/voice-sample.toml")),
-  ("en", include_str!("../../data/en/voice-sample.toml")),
-  ("ja", include_str!("../../data/ja/voice-sample.toml")),
-  ("zh", include_str!("../../data/zh/voice-sample.toml")),
-];
-
-#[derive(Deserialize)]
-struct Line {
-  text: String,
-}
-
-fn line_of(language: &str) -> Option<String> {
-  let (_, file) = LINES.iter().find(|(known, _)| *known == language)?;
-  let line: Line =
-    toml::from_str(file).unwrap_or_else(|why| panic!("a sample's line does not read: {why}"));
-
-  Some(line.text)
-}
 
 /// `GET /voices/{voiceName}/sample`.
 pub(super) async fn read_sample(
@@ -51,13 +32,11 @@ pub(super) async fn read_sample(
     return Err(not_ready());
   }
 
-  let line = line_of(&row.language).ok_or_else(|| {
-    Refused::new(
-      StatusCode::UNPROCESSABLE_ENTITY,
-      "no-sample-sentence",
-      format!("there is no sample sentence in {}", row.language),
-    )
-  })?;
+  let language = context
+    .languages
+    .parse(&row.language)
+    .ok_or_else(|| Refused::failed(format!("{} is no language code", row.language)))?;
+  let line = sample_line(context, language).await?;
   let kept = sample_path(context, &row, &line).await?;
 
   if let Some(sound) = read(&kept).await? {
@@ -71,7 +50,7 @@ pub(super) async fn read_sample(
     return Ok(answer(sound));
   }
 
-  let sound = spoken(context, &row, &line).await?;
+  let sound = spoken(context, &row, language, &line).await?;
   let folder = fetched::samples_folder(&context.settings);
   let beside = kept.with_extension("writing");
 
@@ -93,6 +72,20 @@ pub(super) async fn read_sample(
     .map_err(Refused::failed)?;
 
   Ok(answer(sound))
+}
+
+// The sentence of the voice's language, or, where no pack or file names one, numbers alone as that language says them.
+async fn sample_line(context: &Context, language: Language) -> Result<String, Refused> {
+  if let Some(sample) = context.languages.pack(language.code()).and_then(|pack| pack.sample.clone()) {
+    return Ok(sample);
+  }
+
+  let made = crate::speech::spoken::converted(context, language, "1, 2, 3, 4, 5", &Noises::default()).await;
+
+  made.map(|made| made.line).map_err(|why| match why {
+    NotConverted::Table(why) => Refused::failed(why),
+    NotConverted::Unfilled(why) => Refused::failed(why),
+  })
 }
 
 fn answer(sound: Vec<u8>) -> Response {
@@ -133,7 +126,12 @@ async fn sample_path(context: &Context, row: &VoiceRow, line: &str) -> Result<Pa
   Ok(fetched::samples_folder(&context.settings).join(format!("{}.{}.ogg", row.name, &digest[..16])))
 }
 
-async fn spoken(context: &Context, row: &VoiceRow, line: &str) -> Result<Vec<u8>, Refused> {
+async fn spoken(
+  context: &Context,
+  row: &VoiceRow,
+  language: Language,
+  line: &str,
+) -> Result<Vec<u8>, Refused> {
   let speech = api::of(row).map_err(Refused::failed)?;
   let key = speech.key(&context.settings).map_err(Refused::failed)?;
   let unspoken = |why: api::Unspoken| speech_api::refused_by(why.status, why.why);
@@ -146,7 +144,7 @@ async fn spoken(context: &Context, row: &VoiceRow, line: &str) -> Result<Vec<u8>
       voice: &speech.voice,
       input: line,
       passage: None,
-      language: None,
+      language: api::told(&context.settings, &speech.address, &language),
       live: None,
     },
     api::SoundFormat::Opus,

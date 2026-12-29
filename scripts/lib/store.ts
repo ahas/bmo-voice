@@ -14,12 +14,12 @@ export interface VoiceRow {
   current: boolean;
 }
 
-// One name a voice says its own way: the spelling, and what a Korean stretch and an English stretch say in its
-// place, each empty where that language reads the spelling as it stands. The spelling is matched whatever its case.
+// One name a voice says its own way: the spelling, and what a line of each language says in its place by the
+// language's code, a language with no reading or an empty one reading the spelling as it stands. The spelling is
+// matched whatever its case.
 export interface VoiceName {
   written: string;
-  ko: string;
-  en: string;
+  readings: Record<string, string>;
 }
 
 type StoredVoice = Record<string, unknown>;
@@ -78,20 +78,26 @@ export class VoiceStore {
 
   // How the names a voice says are read aloud.
   async voiceNames(): Promise<VoiceName[]> {
-    return (await this.sql`SELECT written::text AS written, ko, en FROM voice_names ORDER BY written`) as VoiceName[];
+    return (await this.sql`
+      SELECT written::text AS written, jsonb_object_agg(language, said) AS readings
+      FROM voice_name_readings GROUP BY written HAVING bool_or(said <> '') ORDER BY written
+    `) as VoiceName[];
   }
 
-  // A name's readings written, the row made where the spelling has none.
+  // A spelling's readings written in place of the ones it had.
   async setVoiceName(name: VoiceName, at: number): Promise<void> {
-    await this.sql`
-      INSERT INTO voice_names (written, ko, en, set_at) VALUES (${name.written}, ${name.ko}, ${name.en}, ${at})
-      ON CONFLICT (written) DO UPDATE SET ko = excluded.ko, en = excluded.en, set_at = excluded.set_at
-    `;
+    await this.sql.begin(async (tx) => {
+      await tx`DELETE FROM voice_name_readings WHERE written = ${name.written}`;
+
+      for (const [language, said] of Object.entries(name.readings)) {
+        await tx`INSERT INTO voice_name_readings (written, language, said, set_at) VALUES (${name.written}, ${language}, ${said}, ${at})`;
+      }
+    });
   }
 
   // A name taken off the table; false where no row had that spelling.
   async removeVoiceName(written: string): Promise<boolean> {
-    return (await this.sql`DELETE FROM voice_names WHERE written = ${written}`).count > 0;
+    return (await this.sql`DELETE FROM voice_name_readings WHERE written = ${written}`).count > 0;
   }
 
   // The voice node list: the nodes the speech server stands on, in their order.

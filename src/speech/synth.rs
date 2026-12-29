@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -141,11 +142,32 @@ pub fn ogg_opus_seconds(bytes: &[u8]) -> Option<f64> {
   Some((granule - i64::from(pre_skip)).max(0) as f64 / 48_000.0)
 }
 
-/// Spoken files taken down in one language: what was heard, each file's words in the order given, one to a line.
+const TRANSCRIBER_SCHEMA: &str = include_str!("../../synth/transcriber.json");
+
+/// What a transcription's language is kept as where none is named: the model names the one it hears.
+pub const UNNAMED: &str = "und";
+
+/// Whether the transcriber knows the language code.
+pub fn transcribes(language: &str) -> bool {
+  static KNOWN: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let schema: Value = serde_json::from_str(TRANSCRIBER_SCHEMA).expect("the transcriber's schema is JSON");
+
+    serde_json::from_value(schema["properties"]["language"]["enum"].clone())
+      .expect("the schema lists the language codes")
+  });
+
+  KNOWN.iter().any(|known| known == language)
+}
+
+/// Spoken files taken down: what was heard, each file's words in the order given, one to a line.
 pub async fn transcribe(language: &str, files: &[String], settings: &Settings) -> Result<String, String> {
-  let answer = answered(
-    call_entry(settings, "voice/transcriber", json!({ "language": language, "files": files })).await,
-  )?;
+  let mut asked = json!({ "files": files });
+
+  if language != UNNAMED {
+    asked["language"] = json!(language);
+  }
+
+  let answer = answered(call_entry(settings, "voice/transcriber", asked).await)?;
 
   let heard = answer["structuredContent"]["heard"]
     .as_array()

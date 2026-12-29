@@ -14,6 +14,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::http::{Served, router};
+use bmo_voice::languages::Languages;
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::pauses;
 use bmo_voice::speech::turn::{Judge, Turns};
@@ -330,10 +331,9 @@ async fn stand_at(
 
   context.ears = LiveEars(ears);
   context.turns = Turns(judge);
+  // The languages heard are told by their codes, which ICU knows.
+  context.languages = Arc::new(Languages::shipped().spelled_by(Some(super::other_languages::icu())));
   place_models(context);
-  voices::seed_names(&context.db, &voices::seeds(), 0)
-    .await
-    .expect("the names are seeded");
 
   let router = router(served);
 
@@ -548,12 +548,15 @@ fn names_of(query: &str) -> Option<String> {
 }
 
 #[tokio::test]
-async fn a_talks_names_reach_the_speech_server_as_every_ruled_language_says_them() {
+async fn a_talks_names_reach_the_speech_server_as_written_and_as_every_language_says_them() {
   let scratch = Scratch::new().await;
   let stand = stand(&scratch, stub(0.95, true)).await;
-  let bmo = voices::seeds().into_iter().find(|name| name.written == "BMO").expect("a seeded name");
+  let bmo = voices::shipped_names()
+    .into_iter()
+    .find(|name| name.written == "BMO")
+    .expect("a seeded name");
   // Two names of one spelling count once towards the four listened for.
-  let given = format!("{STREAM}&names=BMO,{},one,two,three,four", bmo.ko);
+  let given = format!("{STREAM}&names=BMO,{},one,two,three,four", bmo.readings["ko"]);
   let path = reqwest::Url::parse(&format!("ws://server{given}")).expect("a path");
   let path = format!("{}?{}", path.path(), path.query().expect("a query"));
   let mut socket = open(stand.engine, &path, TOKEN, None).await.expect("the socket opens");
@@ -564,7 +567,8 @@ async fn a_talks_names_reach_the_speech_server_as_every_ruled_language_says_them
   next(&mut socket, "part").await;
 
   let asked = heard(&stand.server);
-  let listened = format!("{},{},one,two,three", bmo.ko, bmo.en);
+  // The written name, every reading of it, then what the ruled languages say for it and the other names.
+  let listened = format!("BMO,{},{},one,two,three", bmo.readings["en"], bmo.readings["ko"]);
 
   assert!(!asked.is_empty());
   assert!(
@@ -861,6 +865,28 @@ async fn a_talk_that_names_no_language_carries_on_only_one_heard_in_a_long_sound
     "{asked:?}"
   );
   assert!(asked.iter().all(|(_, query)| !query.contains("language=")), "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_part_tells_the_code_of_the_language_it_was_heard_in_where_one_is_named() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  for (heard, sure, code) in [
+    (Some("German"), Some(true), json!("de")),
+    (None, None, Value::Null),
+    (Some("Cantonese"), Some(false), json!("yue")),
+  ] {
+    *stand.server.names_language.lock().unwrap() = heard.map(str::to_owned);
+    *stand.server.language_sure.lock().unwrap() = sure;
+    sound(&mut socket, 400, FIRST).await;
+    sound(&mut socket, 400, NOBODY).await;
+
+    let part = next(&mut socket, "part").await;
+
+    assert_eq!((&part["language"], &part["languageSure"]), (&code, &json!(sure)), "{part}");
+  }
 }
 
 #[tokio::test]

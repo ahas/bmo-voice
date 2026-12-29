@@ -114,6 +114,7 @@ async fn engine(scratch: &Scratch) -> (Router, Arc<Stand>) {
     speakers: Default::default(),
     services: Default::default(),
     shelf: Default::default(),
+    languages: std::sync::Arc::new(bmo_voice::languages::Languages::shipped()),
   };
   let served = Served {
     context: Arc::new(context),

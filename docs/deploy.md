@@ -12,7 +12,8 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   from the data root's `env/voice.toml` as the release's `settings.toml`. Its build steps run on the building
   machine and write into the release: the node scripts' packages, installed without their development ones, as
   `scripts/node_modules`; the pinned ONNX runtime with its licence files, under `lib/onnxruntime/`, which the service
-  loads as it first opens a model; and the script studio's screen, generated into `studio/client/.output/public`, where the
+  loads as it first opens a model; ICU, built from its pinned source once a machine and kept by its hash, with its
+  licence, under `lib/icu/`; and the script studio's screen, generated into `studio/client/.output/public`, where the
   studio's server serves it from. The screen is generated in Korean, from the Korean one of the packs this
   repository holds, `studio/client/i18n/locales/ko.yaml`. No deploy step builds anything.
 - **The artifact:** the same release, packed for a machine that builds nothing (bmo-testbed's
@@ -24,6 +25,9 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   and manuals of `tools/servers/` are copied into its `.placed/` and put into the tool host's registry for this
   service with `room.tools` and `room.send` allowed (`docs/boundary-api.md`, 「The hosted tool」). The tool host reads the
   registry's copy, so a session sees the new tool with no restart.
+- **The language settings:** before the flip, `bmo-voice adopt-languages` writes
+  `<data root>/voice/languages/settings.yaml` where none stands: every language pack on where the deploy link
+  already names a release, and none on a new installation (`docs/voice-plan.md`, 「Language settings」).
 - **The units:** the files under `deploy/`, each kept as a user unit by the testbed and marked for it:
   `bmo-voice.service`, the voice service, the one whose health the deployment waits on; and
   `bmo-voice-studio.service`, the script studio's server on the port its settings name, 3214 where they name none
@@ -49,7 +53,7 @@ How a commit of this repository goes live. The testbed deploys it from the repos
 - **A deployment's own voice and names** are set once by hand, never carried by the repository: its own voice's
   files with `scripts/voice-speech.ts install` and the voice itself with `scripts/voice-install.ts --add` (`docs/voice-plan.md`, 「The voices」), and the readings of the names
   the deployment's other agents and owner go by with `scripts/voice-names.ts --set` or the hosted tool's
-  `voice/reading_set`, beside the seed names the table is given, the platform's own `BMO` and `ahas` among them
+  `voice/reading_set`, beside the names the language packs that are on give, the platform's own `BMO` and `ahas` among them
   (`docs/voice-plan.md`, 「How names are said」).
 - **The persona the training lines are written in** is the deployment's own file, kept outside every repository and
   handed to `scripts/voice-lines.ts run --persona` (`docs/voice-lines.md`, 「The speech standard」): who the agent is

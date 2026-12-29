@@ -108,7 +108,7 @@ async fn the_engine_is_asked_under_agencys_key_and_with_its_token_where_the_key_
     ledger.lock().unwrap().push(bearer.to_owned());
     let status = if bearer == "Bearer key-agency" { StatusCode::FORBIDDEN } else { StatusCode::OK };
 
-    (status, Json(json!({ "items": [], "more": false })))
+    (status, Json(json!({ "items": [], "more": false, "languages": [] })))
   });
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let address = format!("http://{}", listener.local_addr().unwrap());

@@ -197,6 +197,11 @@ impl Settings {
     self.data_root.join("voice")
   }
 
+  /// The language settings a deployment lays over the packs.
+  pub fn languages_folder(&self) -> PathBuf {
+    self.voice_folder().join("languages")
+  }
+
   /// The turn model.
   pub fn turn_model_file(&self) -> PathBuf {
     self.voice_folder().join("turn/turn-model.onnx")

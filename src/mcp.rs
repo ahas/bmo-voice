@@ -168,7 +168,9 @@ struct OneTranscription {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Transcribing {
-  language: String,
+  /// The code of the language spoken; the model names it where this is left out.
+  #[serde(default)]
+  language: Option<String>,
   files: Vec<String>,
 }
 
@@ -211,7 +213,7 @@ pub fn tools() -> Vec<VoiceTool> {
     ),
     tool(
       "voice_transcribe",
-      "Transcribe sound files in a language.",
+      "Transcribe sound files.",
       "POST /transcriptions",
       |client, asked: Transcribing| async move {
         let transcription = NewTranscription {

@@ -9,8 +9,7 @@ Every request carries the server's bearer token:
 - `POST /v1/audio/speech` `{model, voice, input, response_format?, passage?, language?, live?}`: the line as one unbroken
   OGG/Opus stream at 48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way
   as soon as it is made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON.
-  A `language` is the two or three letters of the line's language where it is not the voice's own, `und` where nothing
-  names it; such a line is read with no name respelled;
+  A `language` is the two or three letters of the line's language, `und` where nothing names it;
 - `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>`: a WAV body answered as
   `{text, seconds, language?, languageSure?, timings}`, the text empty where the sound holds nothing to hear; without a
   `language` the model names the one it hears, and the answer's `language` is its English name; `languageSure` says
@@ -1778,14 +1777,13 @@ def is_live(said) -> bool:
             and isinstance(said["ahead_of"], list) and all(map(named, said["ahead_of"])))
 
 
-def narrated(voice: Voice, language: str | None = None) -> dict:
-    """The voice as the reader is told it for a line: a line in a named language is written as it sounds, so no name in
-    it is respelled."""
+def narrated(voice: Voice) -> dict:
+    """The voice as the reader is told it for a line."""
     reading = voice.reading
 
     return {"folder": str(voice.folder), "adapter": str(voice.adapter), "reference_words": reading.reference_words,
             "temperature": reading.temperature, "top_p": reading.top_p, "breaths": reading.breaths,
-            "names": [] if language else list(reading.names)}
+            "names": list(reading.names)}
 
 
 def offered(voices: list[Voice]) -> list:
@@ -2043,7 +2041,7 @@ def handler(service: Service):
                 # The card can be left between the reader standing and the line reaching it: then it is waited for again.
                 while line is None and service.narrator.wait_ready(
                         losses, deadline, lambda: service.card_barred() or self.caller_gone()):
-                    line = service.narrator.say(asked.text, narrated(voice, asked.language), asked.passage, asked.live)
+                    line = service.narrator.say(asked.text, narrated(voice), asked.passage, asked.live)
 
                 if line is None:
                     if self.caller_gone():

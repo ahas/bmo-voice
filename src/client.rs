@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use crate::wire::{
   Briefing, Health, HearingCorrection, NewBriefing, NewHearingCorrection, NewScriptReading,
   NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, ScriptReading,
-  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoiceServer, WireError,
+  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePage, VoiceServer, WireError,
 };
 
 /// The query of a route that takes none.
@@ -156,7 +156,7 @@ impl VoiceClient {
   }
 
   /// `GET /voices`.
-  pub async fn voices(&self, query: &PageQuery) -> Called<Page<Voice>> {
+  pub async fn voices(&self, query: &PageQuery) -> Called<VoicePage> {
     self.get(&["voices"], query).await
   }
 

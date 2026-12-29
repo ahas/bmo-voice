@@ -1,19 +1,13 @@
-//! What a line is said with once it is made a script for a voice, read from the language's data file,
-//! `data/<language>/voice-script.yaml`: the words markup is unfolded into, the particles fitted to the sound
-//! before them, and the words a figure is read in, each template with the `{name}` marks its file names. The file
-//! is Korean by nature, recorded in `korean-ledger.json`.
+//! What a Korean line is said with once it is made a script for a voice, the `script` of the Korean pack and file
+//! (`src/languages.rs`): the words markup is unfolded into, the particles fitted to the sound before them, and the
+//! words a figure is read in, each template with the `{name}` marks it names.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use serde::Deserialize;
 
-/// The language the scripts are spoken in, whose data file is read.
-pub const LANGUAGE: &str = "ko";
-
-const SOURCE: &str = include_str!("../../data/ko/voice-script.yaml");
-
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VoiceScript {
   pub spoken: SpokenWords,
@@ -22,7 +16,7 @@ pub struct VoiceScript {
 }
 
 /// The words a line's markup is unfolded into.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpokenWords {
   pub ordinals: Vec<String>,
@@ -38,7 +32,7 @@ pub struct SpokenWords {
 
 /// The particles that change with the sound before them, each as its closed form and its open form, and the copula's
 /// forms that contract after an open syllable.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParticleWords {
   pub pairs: Vec<[String; 2]>,
@@ -47,7 +41,7 @@ pub struct ParticleWords {
 }
 
 /// The words a figure is read in.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FigureWords {
   pub digits: Vec<String>,
@@ -90,11 +84,17 @@ pub struct FigureWords {
   pub percent_also: Vec<String>,
 }
 
-/// The script words of the language, read once.
-pub static VOICE_SCRIPT: LazyLock<VoiceScript> = LazyLock::new(|| {
-  serde_saphyr::from_str(SOURCE)
-    .unwrap_or_else(|why| panic!("data/{LANGUAGE}/voice-script.yaml does not read: {why}"))
-});
+static WORDS: OnceLock<VoiceScript> = OnceLock::new();
+
+/// Sets the words this process reads by, before anything has read them: a second setting, or one after the words
+/// were read, is refused.
+pub fn install(script: VoiceScript) -> Result<(), String> {
+  WORDS.set(script).map_err(|_| "the reading rules' words were set already".to_owned())
+}
+
+/// The script words: the installed ones, else the Korean pack's.
+pub static VOICE_SCRIPT: LazyLock<&'static VoiceScript> =
+  LazyLock::new(|| WORDS.get_or_init(crate::languages::shipped_script));
 
 /// A template of the language's data file that does not fill: the template, and why it did not.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +107,7 @@ impl std::fmt::Display for Unfilled {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     write!(
       f,
-      "the template {:?} of data/{LANGUAGE}/voice-script.yaml does not fill: {}",
+      "the template {:?} of the Korean pack's script does not fill: {}",
       self.template, self.why
     )
   }

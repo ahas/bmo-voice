@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use bmo_voice::languages::Languages;
 use bmo_voice::script::convert::convert;
 use bmo_voice::script::laughter::Noises;
 use bmo_voice::script::reading::{Language, VoiceName};
@@ -279,17 +280,13 @@ fn heard_before(text: &str, marked: &str, language: Language, names: &[VoiceName
     .trim()
     .to_owned();
 
-  place_in_text(text, at, &spoken, language, names, &Noises::default())
+  place_in_text(&Languages::shipped(), text, at, &spoken, language, names, &Noises::default())
     .map(|place| spoken[place..].to_owned())
 }
 
 #[test]
 fn a_place_in_written_words_is_found_in_the_words_said_for_them() {
-  let names = [VoiceName {
-    written: "Orbit".to_owned(),
-    ko: "오르빗".to_owned(),
-    en: String::new(),
-  }];
+  let names = [VoiceName::of("Orbit", &[("ko", "오르빗")])];
   let after = |text, marked| heard_before(text, marked, Language::Ko, &names);
 
   assert_eq!(
@@ -313,7 +310,10 @@ fn a_place_the_words_before_do_not_settle_is_none() {
   );
   // A title takes its particle from what follows it, so the part before ends inside the word said.
   assert_eq!(after("**결과:** 다 됐습니다.", "다", Language::Ko), None);
-  assert_eq!(place_in_text("Done.", 5, "Done.", Language::En, &[], &Noises::default()), None);
+  assert_eq!(
+    place_in_text(&Languages::shipped(), "Done.", 5, "Done.", Language::En, &[], &Noises::default()),
+    None
+  );
   assert_eq!(after("U.S. 시장", "S.", Language::Ko), None);
 }
 

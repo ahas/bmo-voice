@@ -53,9 +53,9 @@ def encoder(call):
 
 
 def transcriber(call):
-    """Spoken files taken down in one language, each with what was heard, in the order given."""
+    """Spoken files taken down, each with what was heard, in the order given."""
     said = call.arguments
-    ran = run([interpreter("BMO_ASR_PYTHON"), str(HERE / "voice-transcribe.py"), said["language"], *said["files"]])
+    ran = run([interpreter("BMO_ASR_PYTHON"), str(HERE / "voice-transcribe.py"), said.get("language", "und"), *said["files"]])
     if ran.returncode != 0:
         return failed("the transcriber", ran)
     heard = [json.loads(line) for line in ran.stdout.splitlines() if line.strip()]

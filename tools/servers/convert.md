@@ -22,14 +22,12 @@ The answer is plain text:
     found: <what the check found in the converted words>   or: nothing
     spoken: <the words the voice would be handed>
 
-For a language other than Korean or English nothing is changed; what no voice can read is refused as
-`spoken-needed` unless you pass `spoken`, and with your `spoken`, `left` lists what it had to write out.
+Every language has its names and numbers said; what no voice can read, a path or code among them, is named in `left`.
 
 An answer with `isError: true` is a refusal and its text says why.
 
 | Refusal | What to do |
 |---|---|
-| `spoken-needed` | The line's language has no reading rules and `text` holds what must be written out; the sentence names each part. Write the whole line in `spoken` as it sounds in that language, naming `language` if the sentence says it was not. |
 | `unconverted-run` in the JSON | Your `spoken` holds what cannot be read or a word the conversion's rules say otherwise; the sentence names it. Write it in words, as the conversion gave it or as it sounds in the language's own letters. |
 | `nothing-said` | `text` or `spoken` holds only laughter or crying, which no voice says. Nothing is spoken: leave the line as text and do not call again. |
 | `spoken-too-long` | The words run past 30,000 characters; shorten the line. |

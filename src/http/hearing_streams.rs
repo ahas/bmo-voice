@@ -35,7 +35,6 @@ use crate::speech::sounds::Sounds;
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked, registered};
 use crate::speech::tracker::{Cost, Heard as Voices, Rules};
 use crate::speech::turn;
-use crate::store::voices;
 use crate::wire::{HeardPause, HeardSound, HearingEvent, Speaker, SpeechKind};
 
 /// The longest silence a talk may wait out before a part ends.
@@ -82,7 +81,7 @@ struct Word {
   person: Option<u32>,
 }
 
-// The names a talk listens for, each as every language with reading rules says it, since the one spoken is not known.
+// The names a talk listens for: each as written and as every language says it, since the one spoken is not known.
 async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<String>, Refused> {
   let given: Vec<&str> = asked.names.split(',').map(str::trim).filter(|name| !name.is_empty()).collect();
 
@@ -90,7 +89,7 @@ async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<Stri
     return Ok(Vec::new());
   }
 
-  let rows = voices::said_names(&context.db).await?;
+  let rows = crate::speech::spoken::names(context).await?;
   let mut spellings: Vec<String> = Vec::new();
   let mut listened = 0;
 
@@ -100,14 +99,28 @@ async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<Stri
     }
 
     let before = spellings.len();
+    let mut ways = vec![name.to_owned()];
+    let spelt = name.to_lowercase();
 
-    for language in Language::RULED {
+    ways.extend(
+      rows
+        .iter()
+        .filter(|row| row.written.to_lowercase() == spelt)
+        .flat_map(|row| row.readings.values().filter(|said| !said.is_empty()).cloned()),
+    );
+
+    // A name no row holds is still said in figures or letters by a language that has rules for them.
+    for language in Language::RULED.map(|language| context.languages.gate(language)) {
       let said = convert::convert(name, language, &rows, &Noises::Named(vec![]))
         .map_err(|why| Refused::failed(format!("a name was not said: {why}")))?
         .line;
 
-      if !spellings.contains(&said) {
-        spellings.push(said);
+      ways.push(said);
+    }
+
+    for way in ways {
+      if !spellings.contains(&way) {
+        spellings.push(way);
       }
     }
 
@@ -431,7 +444,10 @@ impl<'a> Talk<'a> {
         print: print.as_deref(),
         seconds: seconds_of(&spoken),
       };
-      let named = context.speakers.guess(&talk, voice, said, Naming::policy(), Instant::now());
+      let named =
+        context
+          .speakers
+          .guess(&talk, voice, said, Naming::of(&context.languages.speakers), Instant::now());
 
       Some(speaker(named, number, None))
     }
@@ -675,7 +691,10 @@ impl<'a> Talk<'a> {
           )
           .await
           .map(|heard| {
-            let people = context.speakers.proven(&talk, heard.tracker, Naming::policy(), now);
+            let people =
+              context
+                .speakers
+                .proven(&talk, heard.tracker, Naming::of(&context.languages.speakers), now);
             let devices = tracker.tally().background(&people);
 
             (heard, devices, tracker.cost())
@@ -758,7 +777,10 @@ impl<'a> Talk<'a> {
           let enrolled = enrolled_people(context).await?;
           let print = print_of(context, &cut.alone).await?;
 
-          Ok::<_, String>(print.is_some_and(|print| registered(&enrolled, &print, Naming::policy())))
+          Ok::<_, String>(
+            print
+              .is_some_and(|print| registered(&enrolled, &print, Naming::of(&context.languages.speakers))),
+          )
         }
         .await;
         let person = person.unwrap_or_else(|why| {
@@ -782,7 +804,10 @@ impl<'a> Talk<'a> {
           let enrolled = enrolled_people(context).await?;
           let print = print_of(context, &solo).await?;
 
-          Ok::<_, String>(print.is_some_and(|print| registered(&enrolled, &print, Naming::policy())))
+          Ok::<_, String>(
+            print
+              .is_some_and(|print| registered(&enrolled, &print, Naming::of(&context.languages.speakers))),
+          )
         }
         .await;
         let person = person.unwrap_or_else(|why| {
@@ -798,11 +823,12 @@ impl<'a> Talk<'a> {
 
   fn proved(&mut self, voice: Tracked) {
     self.proofs.proven(voice);
-    self
-      .served
-      .context
-      .speakers
-      .prove(&self.asked.talk, voice, Naming::policy(), Instant::now());
+    self.served.context.speakers.prove(
+      &self.asked.talk,
+      voice,
+      Naming::of(&self.served.context.languages.speakers),
+      Instant::now(),
+    );
   }
 
   // A registered person's words are heard as a part, anything else is told as a sound.
@@ -1126,7 +1152,13 @@ async fn named(
     print: print.as_deref(),
     seconds: settled.seconds,
   };
-  let named = context.speakers.name(talk, settled.voice, said, Naming::policy(), Instant::now());
+  let named = context.speakers.name(
+    talk,
+    settled.voice,
+    said,
+    Naming::of(&context.languages.speakers),
+    Instant::now(),
+  );
   let utterance = named.utterance;
 
   Ok(speaker(named, settled.voice.number, utterance))
@@ -1365,6 +1397,12 @@ async fn talk(
                 talk.last_lines.insert(settled.voice, text.chars().take(MOST_LINE).collect());
               }
 
+              let language = words
+                .language
+                .as_deref()
+                .and_then(|name| served.context.languages.spelling()?.language_named(name))
+                .map(str::to_owned);
+
               Some(HearingEvent::Part {
                 id,
                 text,
@@ -1375,6 +1413,7 @@ async fn talk(
                 after_ms,
                 began_ms: talk.ago(settled.began),
                 quiet_ms: talk.ago(settled.ended),
+                language,
                 language_sure: words.language_sure,
                 words_sure: (!words.words_sure).then_some(false),
                 timings: words.timings,

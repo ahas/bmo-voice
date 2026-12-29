@@ -12,7 +12,10 @@ use sea_orm::DatabaseConnection;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::languages::Languages;
 use crate::policy::POLICY;
+use crate::script::spelling::Spelling;
+use crate::script::words;
 use crate::settings::Settings;
 use crate::store;
 use crate::units::Units;
@@ -45,6 +48,8 @@ pub struct Context {
   pub services: crate::speech::services::Services,
   /// The accounts' voices: their fetches under way and the laying of them on the voice nodes.
   pub shelf: crate::speech::fetched::Shelf,
+  /// The language packs that are on and what the deployment laid over them, as they were at the start.
+  pub languages: Arc<Languages>,
 }
 
 /// What a synthesis waits on as its speaking tells it: its kind and an English sentence saying it.
@@ -325,9 +330,19 @@ impl Context {
     let db = store::connect(&settings.database, connections).await.map_err(|why| why.to_string())?;
 
     store::migrate(&db).await.map_err(|why| why.to_string())?;
-    store::voices::seed_names(&db, &store::voices::seeds(), crate::now_ms() / 1000)
-      .await
-      .map_err(|why| why.to_string())?;
+    let languages = Languages::load(&settings.languages_folder())?;
+
+    if let Some(script) = languages.pack("ko").and_then(|pack| pack.script.clone()) {
+      words::install(script)?;
+    }
+
+    let spelling = Settings::release_folder()
+      .map_err(|why| why.to_string())
+      .and_then(|release| Spelling::open(&release.join("lib/icu")))
+      .inspect_err(|why| eprintln!("voice: numbers are left as written: {why}"))
+      .ok()
+      .map(Arc::new);
+    let languages = languages.spelled_by(spelling);
 
     let units = Units::new(&settings).map_err(|why| why.to_string())?;
 
@@ -351,6 +366,7 @@ impl Context {
       speakers: Default::default(),
       services: Default::default(),
       shelf: Default::default(),
+      languages: Arc::new(languages),
     })
   }
 }

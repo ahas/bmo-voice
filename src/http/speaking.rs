@@ -73,7 +73,6 @@ async fn converted_words(context: &Context, id: i64, words: &Words) -> Result<St
     crate::speech::spoken::Unspeakable::Unfilled(why) => {
       format!("the spoken words could not be converted: {why}")
     }
-    crate::speech::spoken::Unspeakable::SpokenNeeded(needed) => needed.to_string(),
   })?;
   let held = record(&conversion, made.found.map(|found| found.to_string()), Some(SpokenFrom::Code));
 
@@ -263,7 +262,7 @@ async fn speak_line(
         text: &text,
         alerts: &words.alerts,
         manner: Manner {
-          language: words.language.unruled_code(),
+          language: words.language,
           wait,
           live: words.live.as_ref(),
         },
@@ -324,7 +323,7 @@ struct Said<'a> {
 // talk.
 #[derive(Clone, Copy)]
 struct Manner<'a> {
-  language: Option<&'a str>,
+  language: Language,
   wait: Option<Duration>,
   live: Option<&'a Live>,
 }
@@ -335,16 +334,16 @@ fn asked_line<'a>(
   context: &Context,
   speech: &'a api::Speech,
   input: &'a str,
-  manner: Manner<'a>,
+  manner: &'a Manner<'a>,
 ) -> api::Line<'a> {
-  let own = speech.address.trim_end_matches('/') == context.settings.address.trim_end_matches('/');
+  let own = api::own(&context.settings, &speech.address);
 
   api::Line {
     model: &speech.model,
     voice: &speech.voice,
     input,
     passage: None,
-    language: manner.language,
+    language: api::told(&context.settings, &speech.address, &manner.language),
     live: manner.live.filter(|_| own),
   }
 }
@@ -479,7 +478,7 @@ async fn samples_begun(
   words: &str,
   manner: Manner<'_>,
 ) -> Result<(api::Answering, Vec<u8>), Silence> {
-  let line = asked_line(context, speech, words, manner);
+  let line = asked_line(context, speech, words, &manner);
 
   let call = api::speak_samples(&context.clocks, &speech.address, key, &line);
 
@@ -603,7 +602,7 @@ async fn speak_by_api(
 ) -> Result<Spoken, String> {
   let (speech, key) = asking(context, id, voice).await?;
   let asked = std::time::Instant::now();
-  let line = asked_line(context, &speech, text, manner);
+  let line = asked_line(context, &speech, text, &manner);
   let call = api::speak(&context.clocks, &speech.address, key.as_deref(), &line, api::SoundFormat::Opus);
   let mut answering =
     context

@@ -36,33 +36,25 @@ One row per voice.
 | `request` | the body an account's voice was asked with, as JSON |
 | `files` | the files in place in its folder, as JSON, each with its digest and length |
 
-### `voice_names`
+### `voice_name_readings`
 
-One row per spelling whose reading is settled: the agreed readings the mechanical conversion makes a line's spoken
-words with (`docs/voice-plan.md`, 「How names are said」). Its owner and its callers write it, through
-`PUT /voice-names/{written}` and `scripts/voice-names.ts`.
+One row per spelling and language whose reading is settled (`docs/voice-plan.md`, 「How names are said」). Its owner and
+its callers write it, through `PUT /voice-names/{written}` and `scripts/voice-names.ts`.
 
 | Column | What it holds |
 |---|---|
-| `written` | the spelling, matched whatever its case, the key |
-| `ko` | what a Korean line says in its place, empty to leave it as written |
-| `en` | what an English line says in its place, empty to leave it as written |
+| `written` | the spelling, matched whatever its case |
+| `language` | the language's code; with `written` the key |
+| `said` | what a line of the language says in its place, empty to leave it as written |
 | `set_at` | when the row was last written |
+
+`voice_names`, with a column for Korean and one for English, is what an earlier release reads; it was copied into this
+table and is read no more.
 
 ### `voice_name_seeds`
 
-One row per seed spelling of `data/ko/voice-names.toml` the table was once given: `written`, the key, and `seeded_at`,
-when. A seed with a row here is never given again, so a row its owner took off the table stays off, and a seed added to
-the data file reaches a table that stands.
-
-| Column | What it holds |
-|---|---|
-| `written` | the seed's spelling, matched whatever its case, the key |
-| `seeded_at` | when the seed was given to the table, in epoch seconds |
-
-The table is given its seeds as the service starts: each seed with no row here is written to `voice_names` once, where
-`voice_names` holds no row of that spelling, and recorded here. The seeds a table was given before this table stood are
-recorded from it when the migration runs.
+The spellings an earlier release gave `voice_names`. One its owner had removed was copied into `voice_name_readings` as
+written, so a pack that names it does not bring it back. Nothing reads or writes this table now.
 
 ### `voice_nodes`
 

@@ -17,7 +17,6 @@ use super::syntheses::within_bounds;
 use super::{MOST_SOUND, Refused, Served, body_of, live_speech, query_of};
 use crate::callers;
 use crate::context::Clocks;
-use crate::script::reading::Language;
 use crate::speech::fetched;
 use crate::speech::services::{self, Call, Failed, KEY_REFUSED, Provider, address};
 use crate::store::speech_services::{self, Registration, Row};
@@ -508,8 +507,13 @@ pub(super) async fn test(
         return Err(Refused::bad_request("a test says a text; this one has nothing to say"));
       }
 
-      let language =
-        language.or_else(|| Language::of_line(&text).and_then(|said| said.named_code().map(str::to_owned)));
+      let language = language.or_else(|| {
+        served
+          .context
+          .languages
+          .of_line(&text, None)
+          .and_then(|said| said.named_code().map(str::to_owned))
+      });
       let reached = reached(&served, owner, service, key)?;
       let called = Instant::now();
       let answering = reached

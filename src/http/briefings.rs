@@ -27,7 +27,7 @@ use crate::events::{
 };
 use crate::script::laughter::{LAUGH, Noises};
 use crate::script::reading::Language;
-use crate::speech::alerts::{Placed, place_in_spoken, place_in_text};
+use crate::speech::alerts::{Placed, place_as_said, place_in_spoken, place_in_text};
 use crate::store::briefings::{Stopped, Stops};
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
@@ -67,7 +67,7 @@ async fn placed_alerts(context: &Context, asked: &NewBriefing, words: &Words) ->
   }
 
   let names = if asked.spoken.is_none() && asked.alerts.iter().any(|alert| alert.at > 0) {
-    voices::said_names(&context.db).await.unwrap_or_else(|why| {
+    crate::speech::spoken::names(context).await.unwrap_or_else(|why| {
       eprintln!("voice: the voice name table was not read for a line's alerts: {why}");
       vec![]
     })
@@ -77,8 +77,11 @@ async fn placed_alerts(context: &Context, asked: &NewBriefing, words: &Words) ->
   let given = asked.spoken.as_deref().map(|given| words.noises.stripped(given));
   let place = |at: usize| match (&words.spoken, &given) {
     _ if at == 0 => Some(0),
-    (Some(_), Some(given)) => place_in_spoken(&given.line, given.moved(at)),
-    (Some(spoken), None) => place_in_text(&asked.text, at, spoken, words.language, &names, &words.noises),
+    (Some(spoken), Some(given)) => place_in_spoken(&given.line, given.moved(at))
+      .and_then(|place| place_as_said(&context.languages, &given.line, place, spoken, words.language)),
+    (Some(spoken), None) => {
+      place_in_text(&context.languages, &asked.text, at, spoken, words.language, &names, &words.noises)
+    }
     (None, _) => None,
   };
 
@@ -153,10 +156,12 @@ pub(super) async fn create_briefing(
   let voice = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
   let db = &served.context.db;
-  let named = asked.language.as_deref().and_then(Language::parse);
-  let script = script_of(&asked.text, named, Language::parse(&voice.language));
+  let languages = &served.context.languages;
+  let named = asked.language.as_deref().and_then(|named| languages.parse(named));
+  let script = script_of(languages, &asked.text, named, languages.parse(&voice.language));
   let noises = Noises::of(asked.laughs.as_deref(), asked.cries.as_deref());
-  let language = line_language(asked.language.as_deref(), &noises.stripped(&script).line, &voice)?;
+  let language =
+    line_language(languages, asked.language.as_deref(), &noises.stripped(&script).line, &voice)?;
 
   // A registered service says its line with its own engine.
   if by.is_none() {
@@ -266,7 +271,7 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
   for row in store::syntheses::unfinished(db).await? {
     let id = row.id;
     let voice = voices::voice(db, &row.voice_name).await?.filter(|voice| served_voice(voice).is_ok());
-    let language = row.language.as_deref().and_then(Language::parse);
+    let language = row.language.as_deref().and_then(|named| context.languages.parse(named));
     // A line of a registered service is not said in its voice's place, and whom it was said for is not kept.
     let (Some(voice), Some(language), None) = (voice, language, row.service) else {
       let why = match row.language.as_deref() {

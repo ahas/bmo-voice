@@ -8,49 +8,21 @@ use regex::Regex;
 // The marks that may open a word, before its first letter.
 const OPENING: &[char] = &['"', '\'', '“', '‘', '(', '[', '{'];
 
-// The abbreviations whose full stop ends no sentence, whatever follows.
-static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(r"^(?:Mr|Mrs|Ms|Dr|Prof|[Vv]s|[Ee]\.g|[Ii]\.e)\.$").expect("the pattern is a constant")
-});
+static END_MARK: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"[\p{Sentence_Terminal}…]").expect("the pattern is a constant"));
 
-// The abbreviations and initials whose full stop ends a sentence unless what follows carries it on. `I` alone is the
-// word.
-static MAY_END: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(r"^(?:Jr|Sr|St|[A-HJ-Z]|(?:[A-Z]\.)+[A-Z])\.$").expect("the pattern is a constant")
-});
-
-// A common first word of a sentence. One a full stop follows at once is an initial.
-static OPENS: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(
-    r"(?x)^(?:
-      A|After|And|Are|At|But|Can|Could|Did|Do|Does|He|Her|His|How|I|If|In|Is|It|
-      Its|My|Now|On|Our|Please|Shall|She|Should|That|The|Their|Then|There|These|They|
-      This|Those|Was|We|Were|What|When|Where|Which|Who|Why|Will|Would|Yes|You|Your
-    )(?:[^\w.]|$)",
-  )
-  .expect("the pattern is a constant")
-});
-
-static LATIN: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"^\p{Latin}").expect("the pattern is a constant"));
-
-/// A script's sentences: the text cut after each end mark that closes a sentence, its own marks kept. A mark
-/// inside a figure or an address closes nothing, nor does the full stop of an abbreviation or an initial.
+/// A script's sentences: the text cut after each Unicode sentence end mark or ellipsis that closes a sentence, its own
+/// marks kept. A mark inside a figure or an address closes nothing, nor does a full stop the sentence carries on from.
 pub fn sentences_of(script: &str) -> Vec<String> {
   let mut sentences = Vec::new();
   let mut start = 0;
 
-  for (at, mark) in script.char_indices() {
-    if !matches!(mark, '.' | '!' | '?' | '。' | '！' | '？' | '…') {
-      continue;
-    }
-
-    let end = at + mark.len_utf8();
-    let (said, rest) = (&script[start..end], &script[end..]);
+  for mark in END_MARK.find_iter(script) {
+    let (said, rest) = (&script[start..mark.end()], &script[mark.end()..]);
 
     if (rest.is_empty() || rest.starts_with(char::is_whitespace)) && !goes_on(said, rest) {
       sentences.push(said.trim().to_owned());
-      start = end;
+      start = mark.end();
     }
   }
 
@@ -63,19 +35,27 @@ pub fn sentences_of(script: &str) -> Vec<String> {
   sentences
 }
 
-// Whether the words said so far end on an abbreviation or an initial that the rest carries on from. A line break
-// always ends the sentence.
+// Whether the words said so far end on a full stop the rest carries on from: one after a letter with a case, followed by
+// a small letter, or by a capital where the letter stands alone as an initial or a short form does. A line break always
+// ends the sentence.
 fn goes_on(said: &str, rest: &str) -> bool {
-  let word = said.split_whitespace().next_back().unwrap_or_default().trim_start_matches(OPENING);
+  let Some(stem) = said.strip_suffix('.') else {
+    return false;
+  };
   let following = rest.trim_start();
-  let gap = &rest[..rest.len() - following.len()];
 
-  if gap.contains('\n') {
+  if rest[..rest.len() - following.len()].contains('\n') {
     return false;
   }
 
-  let following = following.trim_start_matches(OPENING);
+  let word = stem.split_whitespace().next_back().unwrap_or_default().trim_start_matches(OPENING);
+  let letters = word.rsplit('.').next().unwrap_or_default();
+  let next = following.trim_start_matches(OPENING).chars().next();
 
-  GOES_ON.is_match(word)
-    || MAY_END.is_match(word) && LATIN.is_match(following) && !OPENS.is_match(following)
+  letters.chars().next_back().is_some_and(cased)
+    && next.is_some_and(|next| next.is_lowercase() || letters.chars().count() == 1 && cased(next))
+}
+
+fn cased(letter: char) -> bool {
+  letter.is_lowercase() || letter.is_uppercase()
 }

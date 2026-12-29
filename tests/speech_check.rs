@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use bmo_voice::client::VoiceClient;
+use bmo_voice::languages::Languages;
 use bmo_voice::policy::POLICY;
 use bmo_voice::speech_check::{Measured, lines, run};
 use bmo_voice::wire::SynthesisState;
@@ -51,7 +52,9 @@ async fn checked(answer: Answer) -> bmo_voice::speech_check::Report {
 
   let client = VoiceClient::new(&format!("http://{at}/"), None).expect("a client");
 
-  run(&client, "tester", &lines()).await.expect("the check ran")
+  run(&client, "tester", &lines(&Languages::shipped(), "ko"))
+    .await
+    .expect("the check ran")
 }
 
 #[tokio::test]

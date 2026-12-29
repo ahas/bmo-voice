@@ -86,6 +86,7 @@ async fn engine(scratch: &Scratch, receiver: Option<String>) -> Router {
     speakers: Default::default(),
     services: Default::default(),
     shelf: Default::default(),
+    languages: std::sync::Arc::new(bmo_voice::languages::Languages::shipped()),
   };
 
   router(Served {

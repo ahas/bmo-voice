@@ -1284,7 +1284,8 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
 
   assert_eq!(say(&engine, Some(TOKEN), body).await.0, StatusCode::BAD_REQUEST);
 
-  for (named, told) in [("zh-CN", json!("zh")), ("und", json!("und")), ("ko", Value::Null)] {
+  // The voice reads Korean: a line in any language, its own among them, goes out under that language.
+  for (named, told) in [("zh-CN", "zh"), ("und", "und"), ("ko", "ko"), ("en", "en")] {
     let mut body = asked_for("model-b", "tester");
 
     body["language"] = json!(named);
@@ -1299,7 +1300,7 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
 
   let (status, _, _) = say(&engine, Some(TOKEN), body).await;
 
-  assert_eq!((status, server.asked.lock().unwrap().len()), (StatusCode::BAD_REQUEST, 6));
+  assert_eq!((status, server.asked.lock().unwrap().len()), (StatusCode::BAD_REQUEST, 7));
 }
 
 #[tokio::test]

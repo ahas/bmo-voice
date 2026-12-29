@@ -60,8 +60,8 @@ caller does with the sound is the caller's.
 - **`synth/tool.toml` declares the voice's entries,** two of the `voice` namespace, each for the system alone:
   never shown to a session, called through the tool host's control socket.
   - **`voice/encoder`** writes a wav as OGG/Opus, in no line, since the card is not touched.
-  - **`voice/transcriber`** takes spoken files down in one language, each answered with what was heard, in the
-    order given, on the card where it is free and on the processor otherwise (「Where a transcription runs」).
+  - **`voice/transcriber`** takes spoken files down, in the language named or the one the model hears, each answered
+    with what was heard, in the order given, on the card where it is free and on the processor otherwise (「Where a transcription runs」).
 - **Its executable is `synth/voice-tool.py`,** on the system's `python3` and the standard library alone, placed
   with the encoder and the transcriber it runs and the tool host's Python helper; each file it runs runs on the voice
   environment's interpreter.
@@ -103,6 +103,13 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 - **A voice message is OGG/Opus.** libsndfile writes it directly, so the encoder and the speech server write that
   format with `soundfile`, and neither needs ffmpeg or sox.
 
+## Language settings
+
+A language's own reading rules run only where its pack is on; the packs, the files laid over them, the values of who is
+speaking and where they stand are `docs/languages.md`. The script rules that put Korean words into a line run where the
+Korean pack is on; elsewhere only its markup is taken off. A deployment that has no `settings.yaml` is given one
+(`docs/deploy.md`, 「What a deployment does」).
+
 ## A line is spoken as a script
 
 - **A line written for a room is markdown, and a voice reads its marks.** The engine makes the line a script for
@@ -120,7 +127,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
     particle nor a line about an address: a title joins what follows it by a comma, and list numbers, inline code and
     addresses stay as written.
 - **A web address is said to be attached,** never read out:
-  - an address is found by the web address rule of bmo-text: it runs to the next space or Korean letter, and the
+  - an address is found by the web address rule of bmo-text: it runs to the next space, Korean letter or letter of a
+    writing system that parts no words with spaces (Han, kana, Thai, Lao, Khmer, Myanmar), and the
     punctuation after it and a closing bracket it did not open are the sentence's;
   - a bare address, one in angle brackets and inline code holding only an address are taken out; a link's words
     are said and its address is not; an address in brackets goes with its brackets;
@@ -139,43 +147,38 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 - **A line is said in one language, whole,** and its spoken words are made and checked in it
   (`docs/boundary-api.md`, 「The spoken words」). A line is handed to its voice whole.
-- **A caller that names the language decides it.** Where none is named, the line's written words do, a briefing's
-  script or a synthesis's text: each word between spaces that holds a Hangul letter is a Korean word, and each
-  other word holding a Latin letter an English one. A name an item number is written onto (`Job#5650`, `PR#12`), and
-  one the reading table's `item_names` lists standing a space before the number (`Job #5650`), counts as neither.
-- **More English words than Korean make an English line,** spoken as English: its spoken words are English words,
-  with no Korean reading of them. As many Korean words or more make a Korean line, so a Korean sentence carrying
+- **A caller that names the language decides it.** Where none is named the line's written words do, and its voice's
+  language where they show none (`docs/boundary-api.md`, 「The spoken words」).
+- **Where the Korean or the English pack is on, the words are counted:** each word between spaces that holds a Hangul
+  letter is a Korean word, and each other word holding a Latin letter an English one. A name an item number is written
+  onto (`Job#5650`, `PR#12`), and one the reading table's `item_names` lists standing a space before the number
+  (`Job #5650`), counts as neither. More English words than Korean make an English line: its spoken words are English
+  words, with no Korean reading of them. As many Korean words or more make a Korean line, so a Korean sentence carrying
   English names, terms or code stays Korean, its particles written onto them counting each such word as Korean.
-- **A line with no Korean word and mostly words of another script** is in a language nothing names (`und`); Latin
-  letters with accents count as Latin, so a line in another Latin-letter language is read as English unless its caller
-  names it.
-- **A line holding no letters,** figures alone, is said in its voice's own language.
 
 ## How names are said
 
-- **One table says it for both languages:** `voice_names` (`docs/store.md`), one row per spelling, each with what a
-  Korean line and an English line say in its place. An empty reading leaves the spelling as written.
-- **Its rows are the agreed readings every line's spoken words are made with** (`docs/boundary-api.md`, 「The spoken
-  words」): the mechanical conversion puts a row into a line wherever the line's own words hold its spelling and the
-  row says the whole word (`「The mechanical conversion」`), and what it leaves is read by the caller, who writes the
-  words the voice says (`docs/boundary-api.md`, 「The spoken words」). A spelling is held where nothing
-  that is a letter or a figure stands before it, save a Korean syllable before a spelling that opens on a roman
-  letter, and no roman letter or figure follows it, so a Korean particle may be written onto one; matches are made
-  without regard to case, as the table is keyed, and where two stand at one place the longer is taken. A row the line holds no spelling of stands out of the line, and a row whose reading the check
-  refuses for its own spelling, a figure in it not said as written, is put into no line.
+- **A name's reading is one per spelling and language.** The voice name table holds a row for each (`docs/store.md`,
+  `voice_name_readings`), and the packs' and files' `names` (`docs/languages.md`) stand beneath it, matched whatever
+  the spelling's case. An empty reading leaves the spelling as written.
+- **These are the agreed readings every line's spoken words are made with** (`docs/boundary-api.md`, 「The spoken
+  words」): the mechanical conversion puts a reading into a line wherever the line's own words hold its spelling and the
+  reading says the whole word (`「The mechanical conversion」`), and what it leaves is read by the caller, who writes the
+  words the voice says. A spelling is held where nothing that is a letter or a figure stands before it, save a Korean
+  syllable before a spelling that opens on a roman letter, and no roman letter or figure follows it, so a Korean
+  particle may be written onto one; where two stand at one place the longer is taken. A spelling the line does not hold
+  stands out of the line, and a reading the check refuses for its own spelling, a figure in it not said as written, is
+  put into no line.
 - **A reading a caller sets for a word nothing held is a row,** for the spelling the word is written with, so the same
   name is read the same way next time, by the conversion and with no model asked. What a caller writes for one line's
   context alone is its own `spoken` and writes no row. A row suits a name; a word of one character, an
   address, a path or code, an identifier, a commit hash or a digest is better left unkeyed.
-- **A row is the owner's and the caller's to set,** and a setting wins from then on: `scripts/voice-names.ts` lists
-  the table, `--set <spelling> <korean> <english>` writes a row, `--remove <spelling>` takes one off, and the engine's
-  routes and the hosted tool's `voice/reading_set` do the same (`docs/boundary-api.md`, 「The conversion and the name
-  table」). A Korean reading carries no roman letter and an English one no Hangul.
-- **A table is given the seed names** of `data/ko/voice-names.toml`, each once: the platform's own names among them,
-  `BMO` read as 비모 in Korean and Beemo in English and `ahas` as 하스, so the first conversion already says them as the
-  platform does. A seed a table was given and its owner changed is kept, one the owner took off does not return, and a
-  seed added later reaches a table that stands (`docs/store.md`, `voice_name_seeds`). The names a deployment's other
-  agents, units and owner go by are its own rows.
+- **A row is the owner's and the caller's to set:** `scripts/voice-names.ts` lists the table,
+  `--set <spelling> <language>=<reading>...` writes a spelling's readings, `--remove <spelling>` takes it off, and the
+  engine's routes and the hosted tool's `voice/reading_set` do the same (`docs/boundary-api.md`, 「The conversion and
+  the name table」). Where the Korean pack is on a Korean reading carries no roman letter, and where the English one is,
+  an English reading no Hangul.
+- **A live talk listens for a name** as written and as every language says it.
 
 ## How figures are said
 
@@ -190,7 +193,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   looked for in that reading alone: a native count, an hour, a month by its own word. Spoken words that say it in
   none are refused, naming the reading these rules give it where it stands. An English line's numbers are read the
   same way in English words.
-- **A figure's reading the model writes wrongly is settled the way a name's is:** a row of `voice_names` holds the
+- **A figure's reading the model writes wrongly is settled the way a name's is:** a row of the voice name table holds the
   spelling and its Korean reading, and every derivation applies it as it stands (`docs/store.md`). The months and
   days of a date are seeded there, so a month and its counter are read as one word every time.
 - **What it reads:** a figure with the marks it is written with (`#`, a thousands comma, a decimal point, a colon, a
@@ -200,7 +203,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   counter or mark, and a figure only spaces away from a roman word with no counter. The check takes a caller's other
   right readings of it. Before the item word, a figure of one or two digits is a count of times or an item number as
   the sentence means: it is said as the item number and left too, with both readings.
-- **How each is said** is the reading table's (`data/ko/voice-script.yaml`): whole numbers in Sino-Korean grouped by
+- **How each is said** is the reading table's (`data/packs/ko.yaml`, `script`): whole numbers in Sino-Korean grouped by
   ten-thousands; an item number with its counter; a count before a native counter in native Korean up to 99; a
   day (`일` written onto its figure) in Sino-Korean; a month by its own words; a decimal as its whole part and its figures one by one, three parts or more as a version;
   a fraction; a date year first; an hour native from 1 to 12 and Sino-Korean otherwise; a clock time; a ratio; a
@@ -222,7 +225,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   reading of its own, as `%` is: its counter word is said once, and where the line already writes that counter
   after the number, or the word before it makes a second one wrong, it is not said twice. Nothing else is added by
   the mark.
-- **The letter names a run that is no word is said by are the reading table's** (`data/ko/voice-script.yaml`), one
+- **The letter names a run that is no word is said by are the reading table's** (`data/packs/ko.yaml`), one
   for each roman letter; a figure in such a run is said by its own word. The table also shows the model the runs it
   is to write as they sound.
 - **An identifier that is no word is said by its first four characters alone** — a run of hexadecimal characters as
@@ -235,13 +238,13 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 ## The mechanical conversion
 
-- **It reads Korean and English.** A line of any other language comes through as written but for its laughter and
-  crying, with no name table read; every part no voice can read is listed as left, and its caller writes the whole
-  line in `spoken` (`docs/boundary-api.md`, 「A language with no reading rules」).
+- **Its rules are Korean's and English's.** A line of any other language is read the one way of every language, and
+  so are the numbers and replacements the English rules leave (`docs/boundary-api.md`, 「The reading of every
+  language」).
 - **It takes the line's laughter and crying out first** (「Written laughter and crying」), each a change that says
   nothing, told by its own rule, `laughter`.
 - **What it takes and what it gives back:** the written words of a line, the language it is said in and the rows of
-  `voice_names`. It gives the converted line, every word it changed with the words it put in and the rule that said
+  the voice name table and the packs' names. It gives the converted line, every word it changed with the words it put in and the rule that said
   them, and every word it left with the reason it left it. Code does all of it; no model is asked, and nothing here
   speaks a line.
 - **It is the second of the stages a line goes through on its way to a voice:** the words as they were written, this
@@ -275,7 +278,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   whose reading the check refuses for its own spelling is no reading to put in.
 - **The particle after a name follows the reading put in,** not the spelling it replaced: the form that fits the
   reading's last syllable stands in place of the one the line wrote, of each pair the reading table gives
-  (`data/ko/voice-script.yaml`). It is a change of its own, told by its own rule.
+  (`data/packs/ko.yaml`). It is a change of its own, told by its own rule.
 - **A word of figures the engine's rules settle is said by them,** in the runs one breath asks, and an identifier
   that is no word is said by its first four characters (`「How figures are said」`). What they do not settle they leave
   as written: a figure written onto a name belongs to that name. In an English line the table's English readings are put in
@@ -444,8 +447,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of), `unspoken-language` (400, a language no engine of the voice reads),
   `voice-not-installed` (404), `speaking-failed` (500), `hearing-failed` (500) and `reader-away` (503, the reader made
   nothing of a line that only it can speak).
-- **`language`** is two or three letters, or `und`, sent for a line that is not in the voice's own language. No name is
-  respelled in such a line. A converted voice's line is read by Supertonic where its package lists the language, `und`
+- **`language`** is two or three letters, or `und`, sent with every line. A converted voice's line is read by Supertonic where its package lists the language, `und`
   as an unknown language, and is `unspoken-language` otherwise; a voice with a `[reading]` table hands any line to the
   reader. The languages of both engines are listed in `synth/speech.toml`.
 - **A voice the reader alone speaks** is a folder whose `voice.toml` names `engine = "s2-pro"` and holds a
@@ -472,8 +474,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
   does not unpack leaves the node's voices as they stood.
 - **A line is read in pieces of whole sentences,** cut after its end marks (a full-width one with no space after it
-  too) and line breaks, though not after an
-  abbreviation or an initial, and joined again with a space up to 60 characters in the first piece and 120 in each
+  too) and line breaks, though not after a
+  full stop the sentence carries on from (a letter with a case before it, then a small letter, or a capital after a
+  letter that stands alone), and joined again with a space up to 60 characters in the first piece and 120 in each
   later one, since Supertonic ends every read on an abruptly cut syllable. A sentence longer than 120 characters is
   cut at its spaces into parts, and a first sentence past 60 characters is cut at its last comma within that, so the
   first sound waits on a short piece alone. Each piece is read at the voice's `speed`, its pitch movement is widened
@@ -588,8 +591,8 @@ one's weights are written into the standing model a layer at a time, and each vo
 works out without torch is `synth/reading.py`, and `synth/stray.py` judges its sound.
 
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
-  one before; an abbreviation or an initial ends no sentence. With `breaths`, a sentence is breathed in before once 20
-  characters (40 of a Latin script) have been said since the last breath. Square brackets in a line are taken out.
+  one before; a full stop the sentence carries on from ends none. With `breaths`, a sentence is breathed in before once 20
+  characters (40 where its letters are mostly not full-width) have been said since the last breath. Square brackets in a line are taken out.
 - **A line that is the mark of laughter** (`U+E020`, the whole line) is read as a laugh, `[laughing] 하하하하하`, carrying
   nothing of its passage on and with no breath.
 - **The sound streams** in blocks of 4 frames (0.19 s) until a line has sent 0.5 s and of 11 (0.51 s) from then on, the

@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::context::Clocks;
+use crate::script::reading::Language;
 use crate::settings::{Settings, Unread};
 use crate::speech::alerts;
 use crate::speech::node::{self, NodeShell, Piece, Pieces};
@@ -138,8 +139,19 @@ fn unanswered(why: String) -> Unspoken {
   }
 }
 
+/// Whether the speech API at `address` is this service's own.
+pub fn own(settings: &Settings, address: &str) -> bool {
+  address.trim_end_matches('/') == settings.address.trim_end_matches('/')
+}
+
+/// The word the speech API at `address` is told a line's language by: always, where the API is this service's own;
+/// another, which may refuse a field it does not know, is told of a language with no reading rules alone.
+pub fn told<'a>(settings: &Settings, address: &str, language: &'a Language) -> Option<&'a str> {
+  if own(settings, address) { Some(language.code()) } else { language.unruled_code() }
+}
+
 /// A line as the speech API is asked it: its words, who says them, the passage it is a sentence of, where its caller
-/// names one, the language of a line that is not in the voice's own, and its place in a live talk.
+/// names one, its language, and its place in a live talk.
 pub struct Line<'a> {
   pub model: &'a str,
   pub voice: &'a str,

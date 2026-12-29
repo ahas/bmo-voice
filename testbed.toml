@@ -17,6 +17,7 @@ setup = [
   "cd studio/client && bun install --frozen-lockfile",
   "cd client && bun install --frozen-lockfile",
   "sh scripts/onnx-runtime.sh tests/.onnxruntime",
+  "sh scripts/icu.sh tests/.icu",
 ]
 
 # The store's tests make their own scratch databases on the suite's server, so no template is named.
@@ -87,6 +88,12 @@ command = "bun install --frozen-lockfile && bun run bundle && release=\"$(git re
 id = "onnx-runtime"
 command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/onnx-runtime.sh \"$release/lib/onnxruntime\""
 
+# ICU, which spells numbers, built from its pinned source into the release; a machine that keeps the build takes
+# it from there.
+[[build.step]]
+id = "icu"
+command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/icu.sh \"$release/lib/icu\""
+
 # The voice's own deploy tree and the shared data root its settings and everything it keeps stand under
 # (docs/deploy.md).
 [deploy]
@@ -137,6 +144,13 @@ fi
 id = "retired-settings"
 phase = "before-flip"
 command = "bin/bmo-voice drop-settings units.node units.arbiter units.artifact"
+
+# The language settings written once, where there are none: every pack on where the voice already ran here, which the
+# deploy link naming a release tells, and none on a new installation, whose link does not stand before its first flip.
+[[deploy.step]]
+id = "adopt-languages"
+phase = "before-flip"
+command = 'bin/bmo-voice adopt-languages --deployed "$HOME/.local/share/bmo-voice/deploy"'
 
 # The hosted tool is placed in its folder's .placed/, the folder the tool host reads (docs/deploy.md, 「The hosted
 # tool」): the executable the release's bin/ holds, its manifest and its entries' input schemas and manuals, put into
