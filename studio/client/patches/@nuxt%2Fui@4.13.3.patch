@@ -1,17 +1,5 @@
-diff --git a/node_modules/@nuxt/ui/.bun-tag-1ce13f31942f0457 b/.bun-tag-1ce13f31942f0457
-new file mode 100644
-index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
-diff --git a/node_modules/@nuxt/ui/.bun-tag-35a353ce867273e8 b/.bun-tag-35a353ce867273e8
-new file mode 100644
-index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
-diff --git a/node_modules/@nuxt/ui/.bun-tag-747f8ed61424ef87 b/.bun-tag-747f8ed61424ef87
-new file mode 100644
-index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
-diff --git a/node_modules/@nuxt/ui/.bun-tag-e45751dd9a488020 b/.bun-tag-e45751dd9a488020
-new file mode 100644
-index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/dist/runtime/components/SelectMenu.d.vue.ts b/dist/runtime/components/SelectMenu.d.vue.ts
-index a5f714618d7fd50505c2a9536a61e95cfe6cc42a..caa045d9f9b68eea8b099cca4fd8ae559b0606fe 100644
+index f0b9af7cc55ce3490cbbd309a4edcc9bd1135c4c..8a1f96ce0706d707d3833be7e5a7058425c84c08 100644
 --- a/dist/runtime/components/SelectMenu.d.vue.ts
 +++ b/dist/runtime/components/SelectMenu.d.vue.ts
 @@ -1,5 +1,5 @@
@@ -35,7 +23,7 @@ index a5f714618d7fd50505c2a9536a61e95cfe6cc42a..caa045d9f9b68eea8b099cca4fd8ae55
       * When `items` is an array of objects, select the field to use as the value instead of the object itself.
       * @defaultValue undefined
 diff --git a/dist/runtime/components/SelectMenu.vue b/dist/runtime/components/SelectMenu.vue
-index d9cdfa141988d7f8fab29e06501d879995d6a63c..7185c52f89453838f215b8a2206ab1dd5beda1b5 100644
+index 849c8912c844bdee9d75b6bf24ed45deb7d1c466..7cc64181af5db32b7a1712b8be4367989bfd30d2 100644
 --- a/dist/runtime/components/SelectMenu.vue
 +++ b/dist/runtime/components/SelectMenu.vue
 @@ -3,7 +3,7 @@ import theme from "#build/ui/select-menu";
@@ -55,7 +43,7 @@ index d9cdfa141988d7f8fab29e06501d879995d6a63c..7185c52f89453838f215b8a2206ab1dd
    valueKey: { type: null, required: false },
    labelKey: { type: null, required: false, default: "label" },
    descriptionKey: { type: null, required: false, default: "description" },
-@@ -166,6 +167,16 @@ const filteredGroups = computed(() => {
+@@ -176,6 +177,16 @@ const filteredGroups = computed(() => {
    });
  });
  const filteredItems = computed(() => filteredGroups.value.flatMap((group) => group));
@@ -72,7 +60,7 @@ index d9cdfa141988d7f8fab29e06501d879995d6a63c..7185c52f89453838f215b8a2206ab1dd
  const createItem = computed(() => {
    if (!props.createItem || !searchTerm.value) {
      return false;
-@@ -303,6 +314,66 @@ const selectMenuId = useId();
+@@ -328,6 +339,66 @@ const selectMenuId = useId();
  const triggerId = computed(() => id.value ?? `select-menu-${selectMenuId}`);
  const listboxId = `select-menu-listbox-${selectMenuId}`;
  const comboboxRootRef = useTemplateRef("comboboxRootRef");
@@ -139,7 +127,7 @@ index d9cdfa141988d7f8fab29e06501d879995d6a63c..7185c52f89453838f215b8a2206ab1dd
  watch(() => props.items, async () => {
    if (!isOpen.value || !props.createItem) {
      return;
-@@ -518,6 +589,22 @@ defineExpose({
+@@ -544,6 +615,22 @@ defineExpose({
                  <ReuseCreateItemTemplate v-if="createItem && createItemPosition === 'bottom'" />
                </template>
  
@@ -163,7 +151,7 @@ index d9cdfa141988d7f8fab29e06501d879995d6a63c..7185c52f89453838f215b8a2206ab1dd
                  <ComboboxGroup v-if="createItem && createItemPosition === 'top'" data-slot="group" :class="ui.group({ class: props.ui?.group })">
                    <ReuseCreateItemTemplate />
 diff --git a/dist/runtime/components/SelectMenu.vue.d.ts b/dist/runtime/components/SelectMenu.vue.d.ts
-index a5f714618d7fd50505c2a9536a61e95cfe6cc42a..caa045d9f9b68eea8b099cca4fd8ae559b0606fe 100644
+index f0b9af7cc55ce3490cbbd309a4edcc9bd1135c4c..8a1f96ce0706d707d3833be7e5a7058425c84c08 100644
 --- a/dist/runtime/components/SelectMenu.vue.d.ts
 +++ b/dist/runtime/components/SelectMenu.vue.d.ts
 @@ -1,5 +1,5 @@

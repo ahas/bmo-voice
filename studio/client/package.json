@@ -12,9 +12,9 @@
     "check": "nuxi typecheck && bun test ./tests/"
   },
   "dependencies": {
-    "@nuxt/ui": "4.12.2",
+    "@nuxt/ui": "4.13.3",
     "@nuxtjs/i18n": "^10.6.0",
-    "bmo-ui": "file:vendor/bmo-ui-1.1.0-0.nightly.20261128.tgz",
+    "bmo-ui": "file:vendor/bmo-ui-1.1.0-0.nightly.20261229.tgz",
     "nuxt": "^4.5.2",
     "vue": "^3.5.24",
     "vue-i18n": "^11.4.8",
@@ -27,8 +27,7 @@
     "vue-tsc": "^3.2.0"
   },
   "patchedDependencies": {
-    "@nuxt/icon@2.5.1": "patches/@nuxt%2Ficon@2.5.1.patch",
     "reka-ui@2.11.0": "patches/reka-ui@2.11.0.patch",
-    "@nuxt/ui@4.12.2": "patches/@nuxt%2Fui@4.12.2.patch"
+    "@nuxt/ui@4.13.3": "patches/@nuxt%2Fui@4.13.3.patch"
   }
 }
