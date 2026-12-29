@@ -525,23 +525,44 @@ class VoiceChangeTest(unittest.TestCase):
 
 
 class FailedChangeTest(unittest.TestCase):
-    def test_no_copy_is_made_after_a_change_that_failed_let_the_model_go(self) -> None:
+    def test_after_a_failed_change_no_copy_is_made_and_the_voice_before_it_is_read(self) -> None:
         module = reader_module()
         mouth = module.Mouth(Path("base"), 2)
-        voice = {"name": "birch", "folder": "birch", "reference_words": "", "adapter": "birch/adapter"}
+        out = io.BytesIO()
+        reader = module.Reader(mouth, out, 1)
+        reader.standing = True
         torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
-        mouth.model = object()
+        alder, birch = ({"name": name, "folder": name, "reference_words": "", "adapter": f"{name}/adapter"}
+                        for name in ("alder", "birch"))
+
+        def load(voice: dict) -> None:
+            mouth.model = object()
 
         def change(voice: dict):
             raise RuntimeError("a layer of another size")
             yield
 
-        with mock.patch.dict(sys.modules, {"torch": torch}), mock.patch.object(mouth, "change", change), \
-                mock.patch.object(mouth, "review", return_value=[(None, voice)]):
-            with self.assertRaisesRegex(RuntimeError, "another size"):
-                next(mouth.standing(voice))
+        def say(id: int, voice: dict) -> None:
+            reader.obey({"do": "say", "id": id, "text": "A grey heron waits.", "passage": None, "live": None,
+                         "voice": voice})
 
+            while reader.lines:
+                reader.read_one()
+
+        mouth.step = SimpleNamespace(graph=object(), forget=lambda: None)
+
+        with mock.patch.dict(sys.modules, {"torch": torch}), mock.patch.multiple(
+                mouth, load=load, change=change, review=lambda: [(None, birch)],
+                line=lambda id, voice, text, strand: module.Line(id, voice, [[text]], strand, key=mouth.key_of(voice)),
+                block=lambda line, ahead_of_playing: (np.zeros(0, dtype=np.float32), True)):
+            say(1, alder)
+            say(2, birch)
             self.assertFalse(mouth.prepare())
+            say(3, alder)
+
+        said = [(one["did"], one.get("id")) for one in map(json.loads, out.getvalue().splitlines())]
+        self.assertEqual([one for one in said if one[0] in ("end", "failed")],
+                         [("end", 1), ("failed", 2), ("end", 3)])
 
 
 class CopiesTest(unittest.TestCase):
