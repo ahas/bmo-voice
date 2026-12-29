@@ -33,7 +33,7 @@
               </div>
             </ContentSkeleton>
             <p v-if="episodeLoading && selected" role="status" class="px-4 text-sm text-muted">{{ $t("script.status.episodes_loading") }}</p>
-            <div v-if="!selected && !episodeLoading" class="p-10 text-center text-muted">{{ $t("script.message.pick_episode") }}</div>
+            <EmptyState v-if="!selected && !episodeLoading" :text="$t('script.message.pick_episode')" class="p-10" />
             <div v-else-if="review && selected" class="studio-content-grid" :style="{gridTemplateColumns:videoWidth===null?'minmax(300px,1fr) 1px minmax(300px,1fr)':`${videoWidth}px 1px minmax(300px,1fr)`,minWidth:videoWidth===null?'620px':`${videoWidth+301}px`}">
               <section ref="videoPane" class="studio-media-pane" :aria-label="$t('script.aria.video_info')">
               <div ref="playerFrame" class="studio-video sticky top-0 z-10 space-y-2 border-b border-default bg-default p-3">
@@ -60,7 +60,7 @@
             </div>
           </section>
           <div class="studio-divider" role="separator" aria-orientation="vertical" :aria-label="$t('script.aria.lines_panel_width')" :aria-valuenow="rightWidth" :aria-valuemin="180" tabindex="0" @pointerdown="resizeStart('right',$event)" @pointermove="resizeMove" @pointerup="resizeEnd" @pointercancel="resizeEnd" @lostpointercapture="resizeEnd" @keydown.left.prevent="resizeBy('right',16)" @keydown.right.prevent="resizeBy('right',-16)"/>
-          <aside class="studio-side studio-right" :aria-label="$t('script.aria.lines_panel')"><ScriptDialogueList v-if="review" :lines="review.lines" :active-id="activeId" :duration="duration" @select="selectLine" @play="playId" @add="add"/><p v-else class="p-4 text-sm text-muted">{{ $t("script.message.lines_after_pick") }}</p></aside>
+          <aside class="studio-side studio-right" :aria-label="$t('script.aria.lines_panel')"><ScriptDialogueList v-if="review" :lines="review.lines" :active-id="activeId" :duration="duration" @select="selectLine" @play="playId" @add="add"/><EmptyState v-else :text="$t('script.message.lines_after_pick')" class="p-4" /></aside>
         </div>
       </div>
       <USlideover v-model:open="mobileLines" :title="$t('script.title.lines')" side="right"><template #close="{ ui }"><ShellClose :class="ui.close()" @close="mobileLines = false" /></template><template #body><ScriptDialogueList v-if="review" :lines="review.lines" :active-id="activeId" :duration="duration" @select="selectLine" @play="playId" @add="add();mobileLines=false"/></template></USlideover>
