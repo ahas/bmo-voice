@@ -408,7 +408,6 @@
           "unauthorized",
           "not-found",
           "voice-not-ready",
-          "no-sample-sentence",
           "reader-away",
           "failed",
           "forbidden",

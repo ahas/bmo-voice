@@ -27,7 +27,7 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   registry's copy, so a session sees the new tool with no restart.
 - **The language settings:** before the flip, `bmo-voice adopt-languages` writes
   `<data root>/voice/languages/settings.yaml` where none stands: every language pack on where the deploy link
-  already names a release, and none on a new installation (`docs/voice-plan.md`, 「Language settings」).
+  already names a release, and none on a new installation (`docs/languages.md`).
 - **The units:** the files under `deploy/`, each kept as a user unit by the testbed and marked for it:
   `bmo-voice.service`, the voice service, the one whose health the deployment waits on; and
   `bmo-voice-studio.service`, the script studio's server on the port its settings name, 3214 where they name none

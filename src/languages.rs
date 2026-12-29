@@ -1,5 +1,5 @@
-//! The language packs the release carries and the settings a deployment lays over them (`docs/voice-plan.md`,
-//! 「Language settings」). `<data root>/voice/languages/settings.yaml` names the packs that are on; `<language>.yaml`
+//! The language packs the release carries and the settings a deployment lays over them (`docs/languages.md`).
+//! `<data root>/voice/languages/settings.yaml` names the packs that are on; `<language>.yaml`
 //! beside it is laid over that language's pack, or stands alone where its pack is off. With no settings no rule of
 //! any one language runs. Read once, as the process starts.
 
@@ -393,7 +393,7 @@ pub fn adopt(folder: &Path, deployed: &Path) -> Result<Adopted, String> {
   };
   let packs = if in_use { codes() } else { String::new() };
   let text = format!(
-    "# The language packs that are on, of {all} (docs/voice-plan.md, 「Language settings」). A file \
+    "# The language packs that are on, of {all} (docs/languages.md). A file \
      `<language>.yaml`\n# beside this one is laid over that language's pack.\npacks: [{packs}]\n",
     all = codes()
   );

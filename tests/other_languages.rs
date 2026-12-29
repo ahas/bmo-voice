@@ -124,6 +124,27 @@ fn a_languages_settings_give_its_names_and_replacements_before_its_numbers() {
 }
 
 #[test]
+fn a_replacement_in_a_korean_line_keeps_the_two_readings_left_for_its_caller() {
+  let folder = std::env::temp_dir().join(format!("bmo-voice-left-{}", std::process::id()));
+
+  std::fs::create_dir_all(&folder).expect("the folder is made");
+  std::fs::write(folder.join("settings.yaml"), "packs: [ko]\n").expect("the settings are written");
+  std::fs::write(folder.join("ko.yaml"), "replacements:\n  - { written: etc., said: and so on }\n")
+    .expect("the file is written");
+
+  let languages = Languages::load(&folder).expect("the files read");
+
+  std::fs::remove_dir_all(&folder).expect("the folder is taken down");
+
+  let language = languages.parse("ko").expect("a code");
+  let made =
+    converted("Test 3\u{bc88} etc.", language, &[], &Noises::default(), &languages).expect("no template");
+
+  assert!(made.line.ends_with("and so on"), "{}", made.line);
+  assert!(made.left.iter().any(|left| left.readings.len() == 2), "{:?}", made.left);
+}
+
+#[test]
 fn the_language_of_a_line_is_its_writing_systems_then_its_voices() {
   let off = Languages::default().spelled_by(Some(icu()));
   let on = Languages::shipped().spelled_by(Some(icu()));

@@ -498,7 +498,8 @@ pub fn converted(
   if !language.has_rules() {
     made.left = convert::as_written(&made.line, language).left;
   } else if made.line != before {
-    made.left.retain(|left| made.line.contains(&left.written));
+    // A figure left with two readings is already said in the line, so it stands no more as written.
+    made.left.retain(|left| !left.readings.is_empty() || made.line.contains(&left.written));
   }
 
   Ok(made)

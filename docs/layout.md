@@ -6,7 +6,7 @@ How the repository is laid out, what each part is, and where it runs. Read this 
 
 | Folder | What it holds |
 |---|---|
-| `data/` | Language material the code reads by language: the language packs, `data/packs/<language>.yaml` (`docs/voice-plan.md`, 「Language settings」), and under `data/ko/` the Korean the script studio stores in its records and the lines a voice is trained on |
+| `data/` | Language material the code reads by language: the language packs, `data/packs/<language>.yaml` (`docs/languages.md`), and under `data/ko/` the Korean the script studio stores in its records and the lines a voice is trained on |
 | `deploy/` | The units the testbed's deployment keeps on the operations machine |
 | `docs/` | The documents, which come before the code |
 | `plugin/` | The harness plugin's skill, `plugin/skills/bmo-voice/`, saying how the hosted voice tools and the MCP server are used |
