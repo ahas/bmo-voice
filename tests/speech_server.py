@@ -180,6 +180,7 @@ gain_db = 0
 SUPERTONIC = """
 import json
 import os
+import threading
 import time
 
 import numpy as np
@@ -222,7 +223,7 @@ class TTS:
         if card and os.path.exists("reader-full"):
             raise RuntimeError("BFCArena: Failed to allocate memory for requested buffer of size 1")
 
-        said(read=text, card=card, speed=speed, lang=lang)
+        said(read=text, card=card, speed=speed, lang=lang, on=threading.get_native_id())
 
         if "wait" in text:
             while not os.path.exists(os.environ["STOOD_IN_RELEASE"]):
@@ -256,6 +257,7 @@ class Supertonic:
 ONNXRUNTIME = """
 import json
 import os
+import threading
 import time
 
 
@@ -274,19 +276,24 @@ class InferenceSession:
             said(held=path.name)
             time.sleep(0.01)
 
+        # An end no `except Exception` catches, once.
+        if os.path.exists("session-exit"):
+            os.remove("session-exit")
+            raise SystemExit("stood-in")
+
         self.name = path.name
         self.providers = [one if isinstance(one, str) else one[0] for one in providers]
 
         if os.path.exists("no-cuda"):
             self.providers = ["CPUExecutionProvider"]
 
-        said(session=self.name, options=providers[0][1])
+        said(session=self.name, options=providers[0][1], on=threading.get_native_id())
 
     def get_providers(self):
         return self.providers
 
     def __del__(self):
-        said(gone=self.name)
+        said(gone=self.name, on=threading.get_native_id())
 """
 
 TORCH = """
@@ -2506,12 +2513,32 @@ class CardSpeechTest(ServerCase):
             self.assertEqual(self.call("/v1/card", {"use": True})[0], 200)
             self.assertTrue(until(lambda: sum("the card hearer stands" in line for line in self.lines) == turn + 1))
             self.assertTrue(until(lambda: self.moved().count(("net_g", "cuda")) == turn))
+            self.assertTrue(until(lambda: sum("the card reader stands" in line for line in self.lines) == turn + 1))
             self.wait_turn(rests=turn + 1)
+            # Every session but the ones standing now has been let go.
+            self.assertEqual(len(self.logged("session")) - len(self.logged("gone")), 4)
 
         self.assertEqual(len(self.logged("host_bytes")), copied)
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "card")
         self.assertEqual(self.speak(input="One.")[0], 200)
         self.assertEqual([one["card"] for one in self.converts()], [True])
+        on_card = [one for one in self.asked() if {"session", "gone"} & set(one) or one.get("card") and "read" in one]
+        self.assertEqual(len(self.logged("session")), 4 * 31)
+        self.assertEqual(len({one["on"] for one in on_card}), 1)
+
+    def test_a_card_handover_that_ends_in_a_failure_leaves_the_next_to_stand(self) -> None:
+        (self.applio / "session-exit").touch()
+        self.start()
+        self.wait_card()
+        self.assertTrue(until(lambda: not (self.applio / "session-exit").exists()))
+
+        self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
+        self.assertEqual(self.call("/v1/card", {"use": True})[0], 200)
+        self.assertTrue(self.journalled("the card reader stands"), "the next handover did not stand")
+        self.wait_turn(rests=2)
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.read_on(), [("One.", True)])
 
     def test_a_card_the_queue_will_not_hand_over_sends_the_pieces_to_the_processor(self) -> None:
         self.start(turn=False)

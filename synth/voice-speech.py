@@ -85,6 +85,7 @@ import threading
 import time
 import tomllib
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1144,6 +1145,9 @@ class Service:
         self.card_reader = None
         # Held while the card reader stands up, reads or is dropped.
         self.reader_lock = threading.Lock()
+        # The one thread the card sessions are built, run and dropped on, since a new one at each handover grows the
+        # process's memory. A task's failure goes to its caller and the thread serves the next; no task takes a lock.
+        self.card_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="card-sessions")
         self.tts = None
         self.processor = None
         self._kept = None
@@ -1269,7 +1273,7 @@ class Service:
             self.narrator.leave()
 
         with self.reader_lock:
-            self.card_reader = None
+            self._drop_reader()
             self.hearer.park()
             self._park_converter()
 
@@ -1287,7 +1291,7 @@ class Service:
         """Called with the card lock held. The reader takes the room Supertonic's sessions would; the converter stays
         until it stands."""
         with self.reader_lock:
-            self.card_reader = None
+            self._drop_reader()
 
         self.narrator.load(narrated(voice))
 
@@ -1314,7 +1318,7 @@ class Service:
         with self.card.card_lock:
             if self.narrator.ready():
                 with self.reader_lock:
-                    self.card_reader = None
+                    self._drop_reader()
                     self._park_converter()
 
         # Outside the card lock: the maker rests the turn under its own, which may wait for the card's.
@@ -1393,19 +1397,27 @@ class Service:
             if self.narrator is not None and self.narrator.holds_card():
                 return
 
-            try:
-                reader = self._new_reader()
-                warm = self._warm_voice()
+            self.card_thread.submit(self._build_reader).result()
 
-                if warm is not None:
-                    reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.conversion.language,
-                                      speed=warm.conversion.speed)
+    def _build_reader(self) -> None:
+        """On the card thread, so what a failed build had made is let go there too."""
+        try:
+            reader = self._new_reader()
+            warm = self._warm_voice()
 
-                self.card_reader = reader
-                journal("the card reader stands")
-            except Exception as failure:
-                journal(f"the card reader did not stand up, so lines are read on the processor: "
-                        f"{type(failure).__name__}: {failure}")
+            if warm is not None:
+                reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.conversion.language,
+                                  speed=warm.conversion.speed)
+
+            self.card_reader = reader
+            journal("the card reader stands")
+        except Exception as failure:
+            journal(f"the card reader did not stand up, so lines are read on the processor: "
+                    f"{type(failure).__name__}: {failure}")
+
+    def _drop_reader(self) -> None:
+        """Called with the reader lock held."""
+        self.card_thread.submit(setattr, self, "card_reader", None).result()
 
     def _new_reader(self):
         """Supertonic as `tts` is, its four models in sessions on the card."""
@@ -1509,8 +1521,8 @@ class Service:
             if self.card_reader is None or not self.card.ready():
                 return None
 
-            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=lang,
-                                               speed=voice.conversion.speed)[0]
+            return self.card_thread.submit(self.card_reader.synthesize, piece, voice_style=self.style(voice),
+                                           lang=lang, speed=voice.conversion.speed).result()[0]
         except Exception as failure:
             if not out_of_card_memory(failure):
                 raise

@@ -486,9 +486,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   model, Qwen3-ASR-1.7B, in two copies, the
   processor's and the card's, the latter with its copy in host memory. While the node's card turn is held
   the hearing model's card copy stands on the card, and beside it, where a voice is converted, a card copy of the
-  converter and Supertonic's card sessions: an utterance is
-  heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A piece is read and converted there
-  where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
+  converter and Supertonic's card sessions, which one long-lived thread builds, runs and drops at every handover: an
+  utterance is heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A piece
+  is read and converted there where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
   memory over is done on the processor for that piece alone. The converter's and the hearing model's
   card copies each keep one copy in host memory, made once and held while they stand on the card too: a card let go drops
