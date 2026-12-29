@@ -30,7 +30,7 @@ bmo-app-testing = { path = "../../../../base/app-sdk/crates/testing" }
 # The engine standing in on the loopback for the generate entry's tests.
 axum.workspace = true
 # The manifest and the deployment's declaration read in the tests.
-toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+toml = "1.2.3"
 
 [[test]]
 name = "main"
