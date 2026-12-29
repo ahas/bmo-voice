@@ -902,7 +902,9 @@ async fn a_short_sound_goes_after_its_own_voices_last_sure_line_alone() {
     let part = next(&mut socket, "part").await;
     let asked = heard_after(&stand.server);
 
-    assert_eq!((&part["text"], &part["languageSure"]), (&json!(says), &json!(sure)), "{part}");
+    let written = if sure == Some(false) { "" } else { says };
+
+    assert_eq!((&part["text"], &part["languageSure"]), (&json!(written), &json!(sure)), "{part}");
     assert!(
       asked[before..].iter().all(|(_, sent)| sent.as_ref() == Some(&lines)),
       "{says} {asked:?}"
@@ -919,6 +921,69 @@ async fn a_short_sound_goes_after_its_own_voices_last_sure_line_alone() {
       .all(|(_, query, _)| !query.contains("lantern")),
     "a line stood in a URL"
   );
+}
+
+// Says `ms` of the first voice and answers the events up to the silence after it.
+async fn said_alone(socket: &mut Socket, ms: usize) -> Vec<Value> {
+  sound(socket, ms, FIRST).await;
+  sound(socket, 1_600, NOBODY).await;
+
+  until_silent(socket).await
+}
+
+#[tokio::test]
+async fn a_short_part_after_lines_in_an_unsure_language_is_told_without_its_words() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  *stand.server.says.lock().unwrap() = vec![(0, "Maybe later.")];
+  *stand.server.language_sure.lock().unwrap() = Some(false);
+  said_before(&mut socket, &["The kettle is on."]).await;
+
+  let events = said_alone(&mut socket, 400).await;
+  let parts = of(&events, "part");
+
+  assert_eq!(parts.len(), 1, "{events:?}");
+  assert_eq!((&parts[0]["text"], &parts[0]["wordsSure"]), (&json!(""), &json!(false)), "{events:?}");
+  assert!(parts[0].get("pauses").is_none(), "{events:?}");
+  assert!(of(&events, "partial").is_empty(), "{events:?}");
+
+  let events = said_alone(&mut socket, 3_400).await;
+  let part = of(&events, "part")[0];
+
+  assert_eq!((&part["text"], part.get("wordsSure")), (&json!("Maybe later."), None), "{events:?}");
+
+  // A sound the speech server hears no words in is still no part.
+  *stand.server.says.lock().unwrap() = vec![(0, "")];
+
+  let events = said_alone(&mut socket, 400).await;
+
+  assert!(of(&events, "part").is_empty(), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_short_part_heard_after_nothing_keeps_its_words_however_unsure() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  *stand.server.says.lock().unwrap() = vec![(0, "Maybe later.")];
+  *stand.server.language_sure.lock().unwrap() = Some(false);
+
+  // No lines told, then lines the speech server refuses, so none go with the part.
+  for (talk, lines, refused) in [("7-1", &[][..], false), ("7-2", &["The kettle is on."][..], true)] {
+    stand.server.takes_no_lines.store(refused, Ordering::SeqCst);
+
+    let path = UNNAMED.replace("talk=7-1", &format!("talk={talk}"));
+    let mut socket = open(stand.engine, &path, TOKEN, None).await.expect("the socket opens");
+
+    said_before(&mut socket, lines).await;
+
+    let events = said_alone(&mut socket, 400).await;
+    let part = of(&events, "part")[0];
+
+    assert_eq!((&part["text"], part.get("wordsSure")), (&json!("Maybe later."), None), "{events:?}");
+  }
 }
 
 #[tokio::test]

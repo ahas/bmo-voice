@@ -781,7 +781,7 @@ a written line as it is made. A fourth times the words of a kept sound.
 - **Whether a device is being heard** is told as `{"type":"background","on"}`: true as a device's voice speaks, false
   once none has for `gone_ms`.
 - **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","speaksOn",
-  "afterMs","beganMs","quietMs","languageSure","timings","speaker","pauses"}`, in the order said.
+  "afterMs","beganMs","quietMs","languageSure","wordsSure","timings","speaker","pauses"}`, in the order said.
 - **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
   speech no number is given to included; a later hearing does not take that last word back. Where another number in it
   spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
@@ -799,8 +799,10 @@ a written line as it is made. A fourth times the words of a kept sound.
   pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already, which
   `speaksOn` says by itself. `afterMs` is the silence between the part told before and this one, absent from the
   first; `beganMs` is the time since its voice began it and `quietMs` the time since its voice stopped, both counted
-  back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
-  `languageSure` is a hearing's, absent where the ear does not say.
+  back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words heard is not told.
+  `languageSure` is a hearing's, absent where the ear does not say. `wordsSure` is false where a sound of up to 3 s,
+  heard by the speech server after lines or names, has a `languageSure` of false: the part is told with an empty
+  `text` and no `pauses`. Absent counts as true.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
   `behindMs`, the sound received that the talk had not yet taken in at the cut.
 - **A part's `pauses`** are `[{"from","at"}]`, the lulls its speaker went on after, absent where none is told: `from`
@@ -818,7 +820,8 @@ a written line as it is made. A fourth times the words of a kept sound.
   or scores `sure_threshold` against them.
 - **The words so far** are told as `{"type":"partial","text","speaker"}`, `speaker` who the voice now speaking seems
   to be, which writes nothing down and has no `utterance`: the part is heard again once `partial_new_ms` of new
-  sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A stream
+  sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. Words
+  whose part would be told with `wordsSure` false are not told. A stream
   that names no `language` goes on from words only where they were heard in a sound of over 3 s whose language the
   speech server named, and hands that language with them; otherwise the part is heard afresh. A talk
   whose service cannot go on from words is told no partial, and hears each part whole once it ends.

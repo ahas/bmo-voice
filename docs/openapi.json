@@ -4844,6 +4844,13 @@
                 ],
                 "description": "Whether the language it was heard in can be relied on, where the speech server says; absent counts as true."
               },
+              "wordsSure": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Whether its words are passed on: false with an empty `text` where they were doubted; absent counts as true."
+              },
               "timings": true,
               "speaker": {
                 "anyOf": [

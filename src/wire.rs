@@ -472,6 +472,9 @@ pub enum HearingEvent {
     /// Whether the language it was heard in can be relied on, where the speech server says; absent counts as true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     language_sure: Option<bool>,
+    /// Whether its words are passed on: false with an empty `text` where they were doubted; absent counts as true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words_sure: Option<bool>,
     timings: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     speaker: Option<Speaker>,

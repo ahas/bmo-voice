@@ -199,6 +199,8 @@ struct Words {
   language: Option<String>,
   /// Whether that language can be relied on, where the ear says.
   language_sure: Option<bool>,
+  /// Whether the words can be passed on: not those of a short sound heard after lines or names in an unsure language.
+  words_sure: bool,
   timings: Value,
 }
 
@@ -495,6 +497,8 @@ impl<'a> Talk<'a> {
           };
           let mut onward = onward.as_ref();
           let mut heard = hear(onward, &names, &lines).await;
+          // Whether lines or names went with the hearing that answered.
+          let mut after_context = !names.is_empty() || !lines.is_empty();
 
           // A node whose speech server is not up to date refuses `heard`, `lines` or `names`, and the part is still to
           // be heard.
@@ -510,11 +514,13 @@ impl<'a> Talk<'a> {
           if !lines.is_empty() && refused(&heard) {
             eprintln!("voice: the speech server on {} refused the lines, so none go with the part", granted.node);
             heard = hear(onward, &names, &[]).await;
+            after_context = !names.is_empty();
           }
 
           if !names.is_empty() && refused(&heard) {
             eprintln!("voice: the speech server on {} refused the names, so none are listened for", granted.node);
             heard = hear(onward, &[], &[]).await;
+            after_context = false;
           }
 
           let heard = heard.map_err(|why| Unheard::from(speech_api::refused(&granted.node, why)))?;
@@ -528,10 +534,13 @@ impl<'a> Talk<'a> {
             timings.insert("node".to_owned(), json!(granted.node));
           }
 
+          let doubted = samples as u64 <= MOST_SHORT && after_context && heard.language_sure == Some(false);
+
           Ok(Words {
             text: heard.text,
             language: heard.language,
             language_sure: heard.language_sure,
+            words_sure: !doubted,
             timings: heard.timings,
           })
         }
@@ -554,6 +563,7 @@ impl<'a> Talk<'a> {
             text: text.trim().to_owned(),
             language: None,
             language_sure: None,
+            words_sure: true,
             timings: json!({ "hearMs": called.elapsed().as_millis() as u64, "service": id, "provider": form }),
           })
         }
@@ -1258,7 +1268,8 @@ async fn talk(
             Ok(words) if to >= talk.said.heard_to => {
               talk.said.text = words.text.clone();
               talk.said.language = words.language.filter(|_| to - from > MOST_SHORT);
-              (!words.text.is_empty()
+              (words.words_sure
+                && !words.text.is_empty()
                 && !matches!(&talk.ear, Ear::Service(_, reached) if !reached.provider.hears_partials()))
               .then(|| HearingEvent::Partial { text: words.text, speaker: talk.said.speaker.clone() })
             }
@@ -1339,7 +1350,14 @@ async fn talk(
               let id = talk.number();
               let speaks_on = talk.parts.openings(settled.owner) > settled.opening;
               let more = settled.unfinished || speaks_on;
-              let pauses = placed(&text, &settled.pauses);
+              // Doubted words are not passed on; the part still tells that something was said.
+              let (text, pauses) = if words.words_sure {
+                let pauses = placed(&text, &settled.pauses);
+
+                (text, pauses)
+              } else {
+                (String::new(), Vec::new())
+              };
 
               talk.resting = more.then_some((id, settled.ended));
               // A line whose language is in doubt would lead the next short sound of its voice the same way.
@@ -1358,6 +1376,7 @@ async fn talk(
                 began_ms: talk.ago(settled.began),
                 quiet_ms: talk.ago(settled.ended),
                 language_sure: words.language_sure,
+                words_sure: (!words.words_sure).then_some(false),
                 timings: words.timings,
                 speaker,
                 pauses,
