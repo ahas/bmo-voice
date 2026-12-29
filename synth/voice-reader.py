@@ -506,6 +506,8 @@ class Mouth:
 
     def change(self, voice: dict) -> Iterator[None]:
         """Another voice put into the standing model."""
+        import torch
+
         adapter = self.adapter_of(voice)
         self.key = self.owner = None
 
@@ -518,6 +520,8 @@ class Mouth:
                 written(linears[name].weight, weight)
                 yield
 
+            # What quantizing took is given back, or the card holds more with every change.
+            torch.cuda.empty_cache()
             self.folded = adapter
 
         self.hear(voice)
