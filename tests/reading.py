@@ -6,13 +6,16 @@ an answer's later sentence among them waiting for the one before it alone;
 the end of a reading is carried on from at a pause near where its words are counted to start; the last four answers are
 carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
 its blocks small until 0.5 s of it has gone out; a bundle that
-made no sound is read again, its end barred until something is heard. What `synth/stray.py` judges of the sound, on made tones and noise: a
+made no sound is read again, its end barred until something is heard. How the reader (`synth/voice-reader.py`), on a
+stood-in mouth, changes voice between lines a step at a time. What `synth/stray.py` judges of the sound, on made tones and noise: a
 breath that rings high, a long breath and a syllable far above the voice are found, a plain breath, a rising voice and a
 soft ending go out as they came, and a place read three times over is muted or goes out in its lowest reading.
 
 Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/reading.rs` runs it.
 """
 
+import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -373,6 +376,99 @@ class ReaderTest(unittest.TestCase):
         ran = subprocess.run([sys.executable, str(script), *words], stdin=subprocess.DEVNULL, capture_output=True)
 
         self.assertEqual(ran.returncode, 0, ran.stderr.decode())
+
+
+def reader_module():
+    spec = importlib.util.spec_from_file_location("voice_reader", Path(__file__).resolve().parent.parent
+                                                  / "synth" / "voice-reader.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    return module
+
+
+class SteppedMouth:
+    """A mouth that takes three steps to stand on a voice, told by its name."""
+
+    def __init__(self, module) -> None:
+        self.module = module
+        self.key = "alder"
+        self.owner = None
+        self.steps: list = []
+
+    def key_of(self, voice: dict) -> str:
+        return voice["name"]
+
+    def check(self, voice: dict) -> None:
+        pass
+
+    def standing(self, voice: dict):
+        if self.key == voice["name"]:
+            return
+
+        self.key = None
+
+        for step in range(3):
+            self.steps.append((voice["name"], step))
+            yield
+
+        self.key = voice["name"]
+
+    def park(self, lines: list) -> None:
+        pass
+
+    def line(self, id: int, voice: dict, text: str, strand):
+        return self.module.Line(id, voice, [[text]], strand, key=voice["name"])
+
+    def block(self, line, ahead_of_playing):
+        return np.zeros(0, dtype=np.float32), True
+
+
+class VoiceChangeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        module = reader_module()
+        self.mouth = SteppedMouth(module)
+        self.out = io.BytesIO()
+        self.reader = module.Reader(self.mouth, self.out, 1)
+        self.reader.standing = True
+
+    def say(self, id: int, name: str) -> None:
+        self.reader.obey({"do": "say", "id": id, "text": "A grey heron waits.", "passage": None, "live": None,
+                          "voice": {"name": name}})
+
+    def read(self) -> None:
+        for _ in range(20):
+            if self.reader.lines:
+                self.reader.read_one()
+
+    def ended(self) -> list:
+        return [said["id"] for said in map(json.loads, self.out.getvalue().splitlines()) if said["did"] == "end"]
+
+    def test_a_voice_on_its_way_is_finished_before_a_line_of_another(self) -> None:
+        self.say(1, "birch")
+        self.reader.read_one()
+        self.say(2, "alder")
+        self.read()
+
+        self.assertEqual(self.mouth.steps[:3], [("birch", 0), ("birch", 1), ("birch", 2)])
+        self.assertEqual(self.ended(), [1, 2])
+
+    def test_a_voice_left_halfway_starts_anew(self) -> None:
+        for leaving in ({"do": "drop", "id": 1}, {"do": "park"}):
+            with self.subTest(leaving=leaving):
+                self.setUp()
+                self.say(1, "birch")
+                self.reader.read_one()
+                self.reader.obey(leaving)
+                self.reader.standing = True
+
+                if not self.reader.lines:
+                    self.say(2, "birch")
+
+                self.read()
+
+                self.assertEqual(self.mouth.steps, [("birch", 0), ("birch", 0), ("birch", 1), ("birch", 2)])
 
 
 class AdapterTest(unittest.TestCase):

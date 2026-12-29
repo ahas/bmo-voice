@@ -5,7 +5,8 @@ says when the card may be used.
 
 The server writes one JSON object a line on standard input:
 
-- `{do: "load", voice}`: stand on the card for this voice, loading it or coming back to it; answered `ready`;
+- `{do: "load", voice}`: stand on the card for this voice, loading it, coming back to it or writing it into the model
+  that stands; answered `ready`;
 - `{do: "say", id, text, passage, live, voice}`: read a line; `passage` names the answer it is a sentence of, or is null;
   `live` is `{talk, line, ahead_of}` for a line of a live talk and else null (`reading.Turns`);
 - `{do: "drop", id}`: leave the line;
@@ -27,6 +28,8 @@ import queue
 import sys
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,31 +74,58 @@ def read_adapter(adapter: Path) -> tuple[dict, float]:
     return load_file(adapter, device="cpu"), scale
 
 
-def fold(model, adapter: Path) -> None:
-    """The adapter added into the weights of the layers it names."""
+def linears_of(model) -> dict:
+    """The model's Linear layers by name."""
     import torch
 
-    state, scale = read_adapter(adapter)
+    return {name: module for name, module in model.named_modules() if isinstance(module, torch.nn.Linear)}
 
-    for name in sorted({key.rsplit(".", 1)[0] for key in state}):
-        linear = model.get_submodule(name)
-        a = state[f"{name}.lora_A"].float()
-        b = state[f"{name}.lora_B"].float()
 
-        if not isinstance(linear, torch.nn.Linear) or (b.shape[0], a.shape[1]) != tuple(linear.weight.shape):
+def adapter_layers(state: dict, linears: dict) -> list:
+    """The names of the layers the adapter's pairs are for, each a Linear the pair fits."""
+    names = sorted({key.rsplit(".", 1)[0] for key in state})
+
+    for name in names:
+        a, b = state[f"{name}.lora_A"], state[f"{name}.lora_B"]
+
+        if name not in linears or (b.shape[0], a.shape[1]) != tuple(linears[name].weight.shape):
             raise ValueError(f"the adapter's {name} does not fit the model's layer")
 
-        linear.weight.data = (linear.weight.data.float() + scale * (b @ a)).to(linear.weight.dtype)
+    return names
+
+
+def adapted(weight, state: dict, scale: float, name: str):
+    """A layer's weight with the adapter's pair for it added in."""
+    a = state[f"{name}.lora_A"].float()
+    b = state[f"{name}.lora_B"].float()
+
+    return (weight.float() + scale * (b @ a)).to(weight.dtype)
+
+
+def fold(model, adapter: Path) -> None:
+    """The adapter added into the weights of the layers it names."""
+    state, scale = read_adapter(adapter)
+    linears = linears_of(model)
+
+    for name in adapter_layers(state, linears):
+        linears[name].weight.data = adapted(linears[name].weight.data, state, scale, name)
+
+
+def quantizations() -> dict:
+    """How the layers are quantized, by the prefix of their names: the slow model's to int4 in groups of 32, the fast
+    model's to int8."""
+    from torchao.quantization import Int4WeightOnlyConfig, Int8WeightOnlyConfig
+
+    return {"layers.": Int4WeightOnlyConfig(group_size=32, version=1), "fast_layers.": Int8WeightOnlyConfig()}
 
 
 def build_model(base: Path, adapter: Path):
-    """The two autoregressive models with the adapter folded in, quantized a layer at a time onto the card: the slow
-    model's layers to int4 in groups of 32, the fast model's to int8."""
+    """The two autoregressive models with the adapter folded in, quantized a layer at a time onto the card."""
     import torch
     from fish_speech.models.text2semantic.llama import DualARTransformer, precompute_freqs_cis
     # Imported before the meta device is entered: the tokenizer's library cannot be imported inside it.
     from fish_speech.tokenizer import FishTokenizer  # noqa: F401
-    from torchao.quantization import Int4WeightOnlyConfig, Int8WeightOnlyConfig, quantize_
+    from torchao.quantization import quantize_
 
     with torch.device("meta"):
         model = DualARTransformer.from_pretrained(str(base), load_weights=True, max_length=CONTEXT)
@@ -117,10 +147,52 @@ def build_model(base: Path, adapter: Path):
     def linear_of(prefix: str):
         return lambda module, name: isinstance(module, torch.nn.Linear) and name.startswith(prefix)
 
-    quantize_(model, Int4WeightOnlyConfig(group_size=32, version=1), filter_fn=linear_of("layers."), device="cuda")
-    quantize_(model, Int8WeightOnlyConfig(), filter_fn=linear_of("fast_layers."), device="cuda")
+    for prefix, quantization in quantizations().items():
+        quantize_(model, quantization, filter_fn=linear_of(prefix), device="cuda")
 
     return model.to(device="cuda")
+
+
+def quantized(weight, name: str):
+    """A layer's weight as `build_model` holds it: quantized by its name's prefix, or as it is where none names it."""
+    import torch
+    from torchao.quantization import quantize_
+
+    quantization = next((how for prefix, how in quantizations().items() if name.startswith(prefix)), None)
+
+    if quantization is None:
+        return weight
+
+    # torchao quantizes the children of a module, so the layer stands alone in one.
+    holder = torch.nn.Module()
+    holder.linear = torch.nn.Linear(weight.shape[1], weight.shape[0], bias=False, device="meta")
+    holder.linear.weight = torch.nn.Parameter(weight, requires_grad=False)
+    quantize_(holder, quantization, device="cuda")
+
+    return holder.linear.weight
+
+
+def layer_weights(base: Path, adapter: Path, linears: dict) -> Iterator[tuple]:
+    """`(name, weight)` for each of `linears`, each weight as `build_model` makes it with this adapter, one layer in
+    memory at a time. An adapter that does not fit is refused before the first."""
+    from fish_speech.models.text2semantic.llama import _remap_fish_qwen3_omni_keys
+    from safetensors import safe_open
+
+    state, scale = read_adapter(adapter) if adapter.is_file() else ({}, 0.0)
+    paired = set(adapter_layers(state, linears))
+    shards = json.loads((base / "model.safetensors.index.json").read_text())["weight_map"]
+    stored = _remap_fish_qwen3_omni_keys(OrderedDict((name, name) for name in shards))
+
+    for name in linears:
+        kept = stored[f"{name}.weight"]
+
+        with safe_open(base / shards[kept], framework="pt", device="cpu") as file:
+            weight = file.get_tensor(kept)
+
+        if name in paired:
+            weight = adapted(weight, state, scale, name)
+
+        yield name, quantized(weight, name)
 
 
 def build_codec(base: Path, device: str = "cuda", dtype=None):
@@ -177,6 +249,15 @@ def leaves(tensor):
 
     for name in tensor.__tensor_flatten__()[0]:
         yield from leaves(getattr(tensor, name))
+
+
+def written(into, given) -> None:
+    """`given` copied into the tensors `into` already holds, so nothing that reads them moves."""
+    import torch
+
+    with torch.no_grad():
+        for held, made in zip(leaves(into), leaves(given), strict=True):
+            held.copy_(made)
 
 
 def card_storages(modules) -> list:
@@ -365,8 +446,10 @@ class Mouth:
         self.codec = None
         self.step = None
         self.key = None
-        # The adapter folded into the model, as `adapter_of` tells it.
-        self.folded = None
+        # The adapter folded into the model, as `adapter_of` tells it; `()` while its weights are no adapter's.
+        self.folded: tuple | None = ()
+        # Each voice's encoded clip and what its sound is judged against, by its `key_of`.
+        self.clips: dict[tuple, tuple] = {}
         self.parked: list | None = None
         self.lines_parked: list = []
         # The strand whose rows the card's cache holds past the clip's.
@@ -393,35 +476,51 @@ class Mouth:
         if adapter.suffix == ".safetensors" and adapter.is_file():
             checked_scale(adapter)
 
-    def stand(self, voice: dict) -> None:
-        """The voice on the card, ready to read: parked weights put back where they are this voice's, and else loaded."""
+    def standing(self, voice: dict) -> Iterator[None]:
+        """The voice on the card, ready to read, in steps: parked weights put back, another adapter's written into the
+        standing model a layer to a step, and a model loaded where none stands. `key` is None until it is whole."""
         key = self.key_of(voice)
 
         if self.key == key and self.parked is None:
             return
 
-        if self.key == key:
+        if self.parked is not None:
             self.unpark()
-        elif self.model is not None and self.folded == self.adapter_of(voice):
-            if self.parked is not None:
-                self.unpark()
 
-            self.key = self.owner = None
-            self.hear(voice)
-            self.key = key
-        else:
-            self.release()
-
+        if self.key != key:
             try:
-                self.load(voice)
+                if self.model is None:
+                    self.load(voice)
+                else:
+                    yield from self.change(voice)
             except Exception:
-                # A model loaded halfway is not one the next voice of this adapter may keep.
+                # A model loaded or written halfway is none to keep.
                 self.release()
                 raise
 
             self.key = key
 
-        self.warm(voice)
+        # A captured graph reads the weights where they stand, so one that stands holds for every voice.
+        if self.step.graph is None:
+            self.warm(voice)
+
+    def change(self, voice: dict) -> Iterator[None]:
+        """Another voice put into the standing model."""
+        adapter = self.adapter_of(voice)
+        self.key = self.owner = None
+
+        if self.folded != adapter:
+            self.folded = ()
+            linears = linears_of(self.model)
+
+            # Every layer, since the last adapter may have touched ones this one does not.
+            for name, weight in layer_weights(self.base, Path(voice["adapter"]), linears):
+                written(linears[name].weight, weight)
+                yield
+
+            self.folded = adapter
+
+        self.hear(voice)
 
     def load(self, voice: dict) -> None:
         import torch
@@ -450,7 +549,24 @@ class Mouth:
         self.hear(voice)
 
     def hear(self, voice: dict) -> None:
-        """The voice's clip encoded and its part of the cache written, read once for every line."""
+        """The voice's part of the cache written from its clip, which is encoded once and kept."""
+        import torch
+
+        key = self.key_of(voice)
+
+        if key not in self.clips:
+            self.clips[key] = self.encoded_clip(voice)
+
+        self.reference, self.clip_reference = self.clips[key]
+        clip = self.encoded([], None)
+        self.clip = clip.shape[1]
+
+        with torch.inference_mode():
+            self.random_from(SEED)
+            self.fill(clip, 0, *self.sampling_of(voice), self.bias)
+
+    def encoded_clip(self, voice: dict) -> tuple:
+        """The clip's words and codes, and the reference a line's sound is judged against."""
         import torch
         import torchaudio
         import soundfile as sf
@@ -458,19 +574,13 @@ class Mouth:
         audio, rate = sf.read(Path(voice["folder"]) / "reference.wav", dtype="float32", always_2d=True)
         mono = torchaudio.functional.resample(torch.from_numpy(audio.mean(axis=1))[None], rate, self.codec.sample_rate)
 
-        self.clip_reference = stray.Reference.of_clip(mono[0].numpy())
-
         with torch.inference_mode():
             heard = mono[None].to(device="cuda", dtype=torch.bfloat16)
             codes, _ = self.codec.encode(heard, torch.tensor([heard.shape[2]], device="cuda", dtype=torch.long))
 
-        self.reference = (voice["reference_words"], (codes[0] if codes.ndim == 3 else codes).cpu())
-        clip = self.encoded([], None)
-        self.clip = clip.shape[1]
+        words = (voice["reference_words"], (codes[0] if codes.ndim == 3 else codes).cpu())
 
-        with torch.inference_mode():
-            self.random_from(SEED)
-            self.fill(clip, 0, *self.sampling_of(voice), self.bias)
+        return words, stray.Reference.of_clip(mono[0].numpy())
 
     def warm(self, voice: dict) -> None:
         """A short line read and thrown away, so the step is compiled and captured before the reader says it is ready."""
@@ -533,6 +643,7 @@ class Mouth:
             self.step.forget()
 
         self.model = self.codec = self.parked = self.owner = self.key = None
+        self.folded = ()
         self.lines_parked = []
         gc.collect()
 
@@ -864,6 +975,8 @@ class Reader:
         self.turns = reading.Turns(at_once)
         self.answers = reading.Answers()
         self.standing = False
+        # The voice being stood a step at a time, by its lines' key, and the steps left of it.
+        self.build: tuple[tuple, Iterator[None]] | None = None
 
     def say_back(self, message: dict, sound: bytes = b"") -> None:
         self.out.write(json.dumps(message).encode() + b"\n" + sound)
@@ -888,8 +1001,11 @@ class Reader:
     def obey(self, command: dict) -> None:
         match command["do"]:
             case "load":
+                self.build = None
+
                 try:
-                    self.stand(command["voice"])
+                    for _ in self.steps_to(command["voice"]):
+                        pass
                 except Exception as failure:
                     journal(f"the reader could not stand up: {type(failure).__name__}: {failure}")
                     self.say_back({"did": "failed", "id": None, "why": str(failure)[:300]})
@@ -898,6 +1014,8 @@ class Reader:
                 self.standing = True
                 self.say_back({"did": "ready"})
             case "park":
+                # Its steps go on anew once back; dropped first, so the card holds nothing of theirs.
+                self.build = None
                 self.mouth.park(self.lines)
                 self.standing = False
                 self.say_back({"did": "parked"})
@@ -915,12 +1033,40 @@ class Reader:
             case other:
                 raise ValueError(f"no command {other}")
 
-    def stand(self, voice: dict) -> None:
-        if self.mouth.key is not None and self.mouth.key != self.mouth.key_of(voice):
+    def steps_to(self, voice: dict) -> Iterator[None]:
+        """The steps that stand the mouth on `voice`; a change of voice forgets what was carried before the first."""
+        if self.mouth.key != self.mouth.key_of(voice):
             self.mouth.check(voice)
-            self.forget()
 
-        self.mouth.stand(voice)
+            if self.mouth.key is not None:
+                self.forget()
+
+        return self.mouth.standing(voice)
+
+    def stood(self, line: Line) -> bool:
+        """One step of standing the mouth on the line's voice; true once it stands, every line that waited for it then
+        read in it."""
+        if self.build is None:
+            steps = self.steps_to(line.voice)
+
+            if line not in self.lines:
+                return False
+
+            self.build = (line.key, steps)
+
+        key, steps = self.build
+
+        # A step yields None.
+        if next(steps, True) is None:
+            return False
+
+        self.build = None
+
+        for waiting in self.lines:
+            if waiting.key == key:
+                waiting.key = self.mouth.key
+
+        return True
 
     def forget(self) -> None:
         """What was carried is of another voice. A line that has sounded cannot go on in it and fails; the rest start
@@ -938,6 +1084,10 @@ class Reader:
         self.lines.remove(line)
         self.turns.drop(line.id)
 
+        # A voice no line waits for any more is left halfway.
+        if self.build is not None and all(other.key != self.build[0] for other in self.lines):
+            self.build = None
+
     def fail(self, line: Line, why: str) -> None:
         self.leave(line)
 
@@ -949,23 +1099,27 @@ class Reader:
         self.say_back({"did": "failed", "id": line.id, "why": why[:300]})
 
     def read_one(self) -> None:
-        # A line in another voice waits for those in the one that stands.
-        ready = {line.id: line for line in self.lines if line.key == self.mouth.key} \
-            or {line.id: line for line in self.lines}
-        chosen = self.turns.next(time.monotonic(), among=ready)
+        if self.build is None:
+            # A line in another voice waits for those in the one that stands.
+            ready = {line.id: line for line in self.lines if line.key == self.mouth.key} \
+                or {line.id: line for line in self.lines}
+            chosen = self.turns.next(time.monotonic(), among=ready)
 
-        if chosen is None:
-            return
+            if chosen is None:
+                return
 
-        line = ready[chosen]
+            line = ready[chosen]
+        else:
+            # A voice on its way is finished before the turns are asked again, or two would undo each other's.
+            line = next(line for line in self.lines if line.key == self.build[0])
 
         try:
-            if self.mouth.key != line.key:
-                self.stand(line.voice)
-                line.key = self.mouth.key
+            if self.mouth.key != line.key and not self.stood(line):
+                return
 
             sound, done = self.mouth.block(line, lambda: self.turns.ahead(line.id, time.monotonic()))
         except Exception as failure:
+            self.build = None
             journal(f"a line could not be read: {type(failure).__name__}: {failure}")
 
             # A change of voice may already have failed it.
