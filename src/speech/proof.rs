@@ -50,7 +50,7 @@ impl Proofs {
 
     let mut grown = Vec::new();
 
-    for (sound, voices) in sound.chunks_exact(FRAME_SAMPLES).zip(frames) {
+    for (sound, voices) in sound.as_chunks::<FRAME_SAMPLES>().0.iter().zip(frames) {
       let &[number] = voices.as_slice() else {
         continue;
       };
