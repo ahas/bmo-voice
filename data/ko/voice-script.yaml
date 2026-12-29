@@ -36,10 +36,15 @@ spoken:
   address_words:
     - 주소
     - 링크
-  # The endings that make a line polite where they close a sentence or a line.
+  # The endings that make a sentence polite where they close it.
   polite_endings:
     - 요
+    - 죠
+    - 시오
+  # Those that do only after a syllable closed by ㅂ, as in the formal speech level.
+  polite_formal_endings:
     - 니다
+    - 니까
   # The one sentence closing a script its web addresses were taken out of: in a casual line, in a polite
   # line, and in a line holding English and no Korean.
   attached: "주소는 첨부했어."
@@ -195,6 +200,8 @@ figures:
   months_counted: 개월
   # The word an item number is said with, unless the line writes it after the number already.
   item: 번
+  # What follows the item word in a word of its own, before which a figure is no item number or count of times.
+  item_compounds: [째, 지, 호]
   # The words a name standing right before an item number is said as, by the name in small letters; the name
   # anywhere else is the voice name table's to say.
   item_names:

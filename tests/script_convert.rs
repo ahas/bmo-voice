@@ -400,27 +400,45 @@ fn an_identifier_is_said_by_its_first_four_characters() {
 }
 
 #[test]
-fn a_figure_with_several_readings_right_is_left() {
-  let conversion = convert::convert("42를 불렀어요", Language::Ko, &[], &Noises::default())
-    .expect("the figure templates fill");
+fn a_figure_nothing_asks_a_reading_of_is_said_in_sino_korean_and_checked_as_written() {
+  for (written, said) in [
+    ("0초", "영초"),
+    ("5초가", "오초가"),
+    ("42를 불렀어", "사십이를 불렀어"),
+    ("5820 Teams에", "오천팔백 이십 Teams에"),
+    ("Qwen 3이 나왔어", "Qwen 삼이 나왔어"),
+  ] {
+    let conversion =
+      convert::convert(written, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
 
-  assert_eq!(conversion.line, "42를 불렀어요");
-  assert_eq!(
-    left(&conversion),
-    vec!["42를:several"],
-    "a count, an hour and a number read whole are all right for it, and the line alone decides"
-  );
-  assert_eq!(changed(&conversion), Vec::<String>::new());
+    assert_eq!(conversion.line, said, "{written}");
+    assert_eq!(conversion.basis, written, "its other right readings stay the caller's");
+    assert!(conversion.left.iter().all(|left| left.reason == Reason::NoRule), "{written}");
+  }
+}
 
-  let beside = convert::convert("Qwen 3이 나왔어요", Language::Ko, &[], &Noises::default())
-    .expect("the figure templates fill");
+#[test]
+fn a_short_figure_before_the_item_word_is_said_as_a_number_and_left_with_both_readings() {
+  for (written, said, readings) in [
+    ("3번을 눌러", "삼번을 눌러", ["세번", "삼번"]),
+    ("12 번 울렸어", "십이 번 울렸어", ["열두번", "십이번"]),
+  ] {
+    let conversion =
+      convert::convert(written, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
 
-  assert_eq!(beside.line, "Qwen 3이 나왔어요");
-  assert_eq!(
-    left(&beside),
-    vec!["Qwen:no-rule", "3이:no-rule"],
-    "a figure only spaces away from a roman word belongs to that word"
-  );
+    assert_eq!(conversion.line, said);
+    assert_eq!(conversion.basis, written);
+    assert_eq!(conversion.left.len(), 1, "{written}");
+    assert_eq!(conversion.left[0].reason, Reason::Several);
+    assert_eq!(conversion.left[0].readings, readings);
+  }
+
+  for written in ["3번째", "3번지", "3번호", "0번", "123번", "#3번"] {
+    let conversion =
+      convert::convert(written, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
+
+    assert_eq!(left(&conversion), Vec::<String>::new(), "{written}");
+  }
 }
 
 #[test]
@@ -678,8 +696,8 @@ fn a_day_is_read_only_written_onto_its_figure() {
   let spaced = convert::convert("3 일정", Language::Ko, &voices::seeds(), &Noises::default())
     .expect("the figure templates fill");
 
-  assert_eq!(spaced.line, "3 일정");
-  assert_eq!(left(&spaced), vec!["3:several"]);
+  assert_eq!(spaced.line, "삼 일정");
+  assert_eq!(spaced.basis, "3 일정", "it is no day, so its reading is the default");
 }
 
 #[test]

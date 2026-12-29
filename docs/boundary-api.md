@@ -947,9 +947,11 @@ off. A `language` that is no language code is answered 400 `bad-request`.
 - **A conversion** is what a line is made into before it is spoken, as a briefing's script is made: `language`, the
   line's `converted` words, `changed` (each `written`, `said` and the `rule` that said it: `name`, `particle`,
   `figure`, `letters` or `laughter`, whose `said` is empty), `left` (each `written` and the `reason` it was left: `no_rule`, `partial`, `no_reading`,
-  `refused`, `several` or `mark`), `found` (the first thing the check finds in the converted words, null where it finds
+  `refused`, `several` or `mark`, and, for a figure the converted line says as an item number and the sentence alone
+  tells from a count of times, its two `readings`), `found` (the first thing the check finds in the converted words, null where it finds
   nothing) and `spoken`, the words the voice would be handed: the caller's own `spoken` held to the check as a
-  synthesis's is, else the converted words. It speaks nothing, takes no card and keeps nothing. In a language with no
+  synthesis's is, else the converted words, and `closings` (for each Korean sentence of `text`, the `word` it closes on
+  and whether it is `polite`; empty for any other language). It speaks nothing, takes no card and keeps nothing. In a language with no
   reading rules the line is converted unchanged: with a `spoken`, `left` names what it had to write out; with none,
   a line holding such parts is refused 422 `spoken-needed`. A `spoken` that fails the check is 422 `unconverted-run`. `voiceName` names the
   voice that would say the line: a language it cannot sound is 422 `unspoken-language`, an unknown voice 404

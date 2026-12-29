@@ -282,4 +282,25 @@ async fn the_conversion_route_shows_what_is_changed_what_is_left_and_what_would_
   )
   .await;
   assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+  let text = "## 점검 결과\n\n백업 끝났어. 확인해 주세요! 이건 로그가 아니다. 결과를 보냅니다.\n\
+              자세한 건 https://example.test/log 봐.";
+  let (_, made) = call(&engine, "POST", "/spoken-conversions", Some(json!({ "text": text }))).await;
+
+  assert_eq!(
+    made["closings"],
+    json!([
+      { "word": "끝났어", "polite": false },
+      { "word": "주세요", "polite": true },
+      { "word": "아니다", "polite": false },
+      { "word": "보냅니다", "polite": true },
+      { "word": "봐", "polite": false },
+    ]),
+    "the sentences the text itself writes, with nothing for its heading or for what is said of its address"
+  );
+
+  let english = json!({ "text": "The backup finished." });
+  let (_, made) = call(&engine, "POST", "/spoken-conversions", Some(english)).await;
+
+  assert_eq!(made["closings"], json!([]));
 }

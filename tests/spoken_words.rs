@@ -390,6 +390,7 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
     line: line.to_owned(),
     changed: vec![],
     left: vec![],
+    basis: line.to_owned(),
   };
   let most = spoken::MOST_SPOKEN;
 
@@ -403,6 +404,7 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
     line: "백업이 끝났습니다.".to_owned(),
     changed: vec![change("Qwen", "퀜", Rule::Name)],
     left: vec![],
+    basis: String::new(),
   };
 
   assert_eq!(spoken::mechanical(&changed, Language::Ko).expect("spoken").words, "백업이 끝났습니다.");
@@ -410,7 +412,9 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
   let left = convert::Converted {
     line: "백업이 Qwen 끝났습니다.".to_owned(),
     changed: vec![],
+    basis: String::new(),
     left: vec![Left {
+      readings: vec![],
       written: "Qwen".to_owned(),
       reason: Reason::NoRule,
     }],
@@ -433,6 +437,23 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
       .words,
     "The backup finished."
   );
+}
+
+#[tokio::test]
+async fn a_figure_said_by_default_takes_a_callers_other_right_reading_and_no_other_number() {
+  let scratch = Scratch::new().await;
+  let engine = engine(&scratch).await;
+
+  for (spoken, status) in [
+    ("세 단계를 했어", StatusCode::OK),
+    ("삼 단계를 했어", StatusCode::OK),
+    ("네 단계를 했어", StatusCode::UNPROCESSABLE_ENTITY),
+  ] {
+    let asked = json!({ "text": "3단계를 했어", "spoken": spoken });
+    let (answered, made) = call(&engine, "POST", "/spoken-conversions", Some(asked)).await;
+
+    assert_eq!(answered, status, "{spoken}: {made}");
+  }
 }
 
 #[tokio::test]

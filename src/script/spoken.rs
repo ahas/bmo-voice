@@ -129,17 +129,31 @@ static STANDING_ADDRESS: LazyLock<Regex> = LazyLock::new(|| pattern(r"[ \t]*\x{E
 static STRANDED_COLON: LazyLock<Regex> =
   LazyLock::new(|| pattern(r"[ \t]*[:\x{FF1A}][ \t]*([.!?\x{2026}]*)$"));
 
-// A line that speaks politely, by the endings that close its sentences.
-static POLITE: LazyLock<Regex> = LazyLock::new(|| {
-  let endings = VOICE_SCRIPT
-    .spoken
-    .polite_endings
-    .iter()
-    .map(|ending| regex::escape(ending))
-    .collect::<Vec<_>>();
+// The endings that make a sentence polite, as one pattern: the plain ones, and the formal ones after a syllable
+// closed by ㅂ.
+static POLITE_ENDING: LazyLock<String> = LazyLock::new(|| {
+  let words = &VOICE_SCRIPT.spoken;
+  let either =
+    |endings: &[String]| endings.iter().map(|ending| regex::escape(ending)).collect::<Vec<_>>().join("|");
+  let closed_by_bieup: String =
+    ('가'..='힣').filter(|&syllable| final_consonant(syllable) == Some(BIEUP)).collect();
 
-  pattern(&format!(r"(?m)(?:{})(?:[.?!\x{{2026}}~]+|$)", endings.join("|")))
+  format!(
+    "(?:{}|[{closed_by_bieup}](?:{}))",
+    either(&words.polite_endings),
+    either(&words.polite_formal_endings)
+  )
 });
+
+// A line that speaks politely, by the endings that close its sentences.
+static POLITE: LazyLock<Regex> =
+  LazyLock::new(|| pattern(&format!(r"(?m){}(?:[.?!\x{{2026}}~]+|$)", *POLITE_ENDING)));
+static POLITE_WORD: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("{}$", *POLITE_ENDING)));
+
+/// Whether a sentence closing on this word speaks politely.
+pub(crate) fn closes_politely(word: &str) -> bool {
+  POLITE_WORD.is_match(word)
+}
 
 /// The ordinal a numbered item opens with, said as a word; past the pack's ordinals, the figure with its
 /// ordinal counter, for the figure rule to say.
@@ -585,6 +599,11 @@ pub fn script_in(text: &str, named: Option<Language>, voice: Option<Language>) -
   script(text, language.is_some_and(|language| !language.has_rules()))
 }
 
+/// A text's markup unfolded with its figures, addresses and code as written, so nothing is added to its sentences.
+pub(crate) fn unfolded(text: &str) -> String {
+  script(text, true).replace([CODE_OPEN, CODE_CLOSE], "")
+}
+
 fn script(text: &str, as_written: bool) -> String {
   let text = text.replace("\r\n", "\n").replace('\r', "\n");
   let lines = text.split('\n').map(|line| QUOTE.replace(line, "").into_owned()).collect::<Vec<_>>();
@@ -702,8 +721,9 @@ static FORMS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
   forms
 });
 
-// The final consonant index of the liquid final.
+// The final consonant index of the liquid final, and of ㅂ.
 const LIQUID: u32 = 8;
+const BIEUP: u32 = 17;
 
 // The final consonant a Hangul syllable or a figure closes on, as its index among the finals, 0 for none;
 // none for any other character. A figure closes as its Sino-Korean reading does: zero, three and six on

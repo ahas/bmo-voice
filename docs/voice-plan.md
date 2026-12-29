@@ -180,10 +180,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 ## How figures are said
 
 - **These rules say a word of figures whole, or not at all.** The mechanical conversion puts what they say into a
-  line's words where they settle one reading (`「The mechanical conversion」`); a word they cannot say whole is left
-  for the caller to read, and never half-said. The check holds a line's spoken words to these rules, so a word they settled
-  that its spoken words do not say is refused (`docs/boundary-api.md`, 「The spoken words」). The rules are the
-  reading table's, kept with it.
+  line's words (`「The mechanical conversion」`); a word they cannot say whole is left for the caller to read, and never
+  half-said. The check holds a line's spoken words to these rules, so a number they do not give a reading of is
+  refused (`docs/boundary-api.md`, 「The spoken words」). The rules are the reading table's, kept with it.
 - **The check reads the figures with the same words.** Every number of the written words is looked for in the
   spoken words in each reading the language's words give it: Sino-Korean; figure by figure, zero said either way,
   or as a name's figures are said in English; native, as a count alone; an hour on a twelve-hour clock; a decimal
@@ -195,9 +194,12 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   spelling and its Korean reading, and every derivation applies it as it stands (`docs/store.md`). The months and
   days of a date are seeded there, so a month and its counter are read as one word every time.
 - **What it reads:** a figure with the marks it is written with (`#`, a thousands comma, a decimal point, a colon, a
-  slash, a tilde, `%`, a currency sign), not a figure in or only spaces away from a run holding a roman letter
-  unless a counter follows it, and not a figure inside code. A `#` number is no name's figure, so it is read beside a
-  roman word too, and a point, comma or colon closing it is the sentence's.
+  slash, a tilde, `%`, a currency sign), not a figure written together with roman letters, which is the name's, and
+  not a figure inside code. A point, comma or colon closing a figure is the sentence's.
+- **A figure nothing asks a reading of is said in Sino-Korean,** the default reading: one of one or two digits with no
+  counter or mark, and a figure only spaces away from a roman word with no counter. The check takes a caller's other
+  right readings of it. Before the item word, a figure of one or two digits is a count of times or an item number as
+  the sentence means: it is said as the item number and left too, with both readings.
 - **How each is said** is the reading table's (`data/ko/voice-script.yaml`): whole numbers in Sino-Korean grouped by
   ten-thousands; an item number with its counter; a count before a native counter in native Korean up to 99; a
   day (`일` written onto its figure) in Sino-Korean; a month by its own words; a decimal as its whole part and its figures one by one, three parts or more as a version;
@@ -227,12 +229,9 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   long as an abbreviated commit hash and holding a figure, which names one commit or one digest. The four are said
   as one run, each by its letter name or its figure word, and the rest of the run is left out; the word beside it
   that says what it is stays. In an English line an identifier is left for the caller, as its figures are.
-- **Where several readings are right the rules say none of them.** A figure with nothing about it to decide its
-  reading — one or two digits with no counter, no unit and no mark that gives one — may be a native count, an hour
-  or a number read whole, and is left rather than guessed. A figure of three digits or more, or one a counter, a
-  unit, a point, a colon, a slash, a tilde, a sign, a thousands comma or `#` decides, has one reading. A figure
-  written onto a name, or only spaces away from a run of roman letters, belongs to that name and is left for the caller,
-  save a `#` number.
+- **One rule reads a figure where several readings are right** (the default reading above). A figure of three digits
+  or more, or one a counter, a unit, a point, a colon, a slash, a tilde, a sign, a thousands comma or `#` decides, has
+  one reading. A figure written onto a name belongs to that name and is left for the caller.
 
 ## The mechanical conversion
 
@@ -279,8 +278,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   (`data/ko/voice-script.yaml`). It is a change of its own, told by its own rule.
 - **A word of figures the engine's rules settle is said by them,** in the runs one breath asks, and an identifier
   that is no word is said by its first four characters (`「How figures are said」`). What they do not settle they leave
-  as written: a figure with nothing about it to decide its reading is one of several readings that are all right,
-  and a figure written onto a name belongs to that name. In an English line the table's English readings are put in
+  as written: a figure written onto a name belongs to that name. In an English line the table's English readings are put in
   and its figures are left for the caller to read in English, save an item number written onto a name or following a
   word of `item_names`: it is said in English words without its `#`, and the name before it as its row says it, or as
   written where no English reading is given.
@@ -288,7 +286,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   different readings give more than one reading at that place, and the conversion takes neither: which is right is
   the line's to say, and a row is read the same way in every line.
 - **Every word it leaves stays in the converted line exactly as the line wrote it,** once, and is named once in the
-  list of what was left. Nothing is copied, nothing is said twice, and nothing left is answered with a part of itself.
+  list of what was left, save a figure left with two readings (`「How figures are said」`). Nothing is copied, nothing is said twice, and nothing left is answered with a part of itself.
 - **What it leaves, and why,** is one of: no row of the table and no rule here says how the word is read; the row
   that holds it says nothing in the language the line is said in; the row's own reading is one the check refuses;
   more than one reading is right; a row says only part of the word; or the word holds a mark nothing here says how to

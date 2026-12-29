@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::script::closings::Closing;
 pub use crate::script::convert::{Change, Left};
 pub use crate::script::reading::VoiceName;
 
@@ -730,6 +731,9 @@ pub struct SpokenConversion {
   pub found: Option<String>,
   /// The words the voice is handed: the caller's own where it gave a checked line, else the converted words.
   pub spoken: String,
+  /// How each Korean sentence of the written text closes, in order; empty for a line of any other language.
+  #[serde(default)]
+  pub closings: Vec<Closing>,
 }
 
 /// One word or phrase the transcriber mishears, and what was said.

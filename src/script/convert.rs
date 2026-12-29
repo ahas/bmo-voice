@@ -5,6 +5,7 @@
 //! here speaks a line.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use bmo_text::js;
 use schemars::JsonSchema;
@@ -70,6 +71,10 @@ pub struct Change {
 pub struct Left {
   pub written: String,
   pub reason: Reason,
+  /// Both readings of a figure only the sentence tells apart, the counted one first; the converted line holds the
+  /// second. Empty for every other word.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub readings: Vec<String>,
 }
 
 /// A line as the conversion gave it back: the converted words, every word it changed and every word it left, each in
@@ -79,6 +84,9 @@ pub struct Converted {
   pub line: String,
   pub changed: Vec<Change>,
   pub left: Vec<Left>,
+  /// The line a caller's spoken words are checked against: `line` with every figure said by the default reading
+  /// standing as written, since its other right readings are the caller's to choose.
+  pub basis: String,
 }
 
 // What the table agrees for one spelling: the one reading it says in this language, more than one, or none at all.
@@ -297,6 +305,8 @@ pub fn convert(
   let mut left = vec![];
   let mut at = 0;
   let mut previous = String::new();
+  // The words of `out` said by the default reading, each with the word as written.
+  let mut by_default: Vec<(Range<usize>, String)> = vec![];
   // Whether the word before names what an item number standing here is a number of.
   let mut names_number = false;
   // How many changes stood before the word before this one was said.
@@ -382,13 +392,25 @@ pub fn convert(
           out.push_str(&said);
           continue;
         }
-        Settled::Several => {
-          previous = written.clone();
-          out.push_str(&written);
-          left.push(Left {
-            written,
-            reason: Reason::Several,
+        Settled::ByDefault { said, readings } => {
+          changed.push(Change {
+            written: written.clone(),
+            said: said.clone(),
+            rule: Rule::Figure,
           });
+
+          if !readings.is_empty() {
+            left.push(Left {
+              written: written.clone(),
+              reason: Reason::Several,
+              readings,
+            });
+          }
+
+          part_from_name(&characters, &word, &mut out);
+          by_default.push((out.len()..out.len() + said.len(), written.clone()));
+          out.push_str(&said);
+          previous = written;
           continue;
         }
         Settled::Unsayable => {
@@ -430,7 +452,11 @@ pub fn convert(
         let written = js::text(&characters[word.start..word.end]);
 
         out.push_str(&written);
-        left.push(Left { written, reason });
+        left.push(Left {
+          written,
+          reason,
+          readings: vec![],
+        });
       }
     }
   }
@@ -438,10 +464,17 @@ pub fn convert(
   between(&mut out, at, characters.len());
   changed.extend(removed.map(unsaid_noise));
 
+  let mut basis = out.clone();
+
+  for (said, written) in by_default.into_iter().rev() {
+    basis.replace_range(said, &written);
+  }
+
   Ok(Converted {
     line: out,
     changed,
     left,
+    basis,
   })
 }
 
@@ -451,6 +484,7 @@ fn as_written(line: &str) -> Converted {
     .map(|part| Left {
       written: part.to_owned(),
       reason: if part.chars().any(is_mark) { Reason::Mark } else { Reason::NoRule },
+      readings: vec![],
     })
     .collect();
 
@@ -458,6 +492,7 @@ fn as_written(line: &str) -> Converted {
     line: line.to_owned(),
     changed: vec![],
     left,
+    basis: line.to_owned(),
   }
 }
 

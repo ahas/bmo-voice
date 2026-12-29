@@ -54,6 +54,7 @@ fn change(written: &str, said: &str, rule: Rule) -> Change {
 
 fn left(written: &str, reason: Reason) -> Left {
   Left {
+    readings: vec![],
     written: written.to_owned(),
     reason,
   }

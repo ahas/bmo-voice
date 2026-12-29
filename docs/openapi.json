@@ -4158,6 +4158,14 @@
           "spoken": {
             "type": "string",
             "description": "The words the voice is handed: the caller's own where it gave a checked line, else the converted words."
+          },
+          "closings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Closing"
+            },
+            "description": "How each Korean sentence of the written text closes, in order; empty for a line of any other language.",
+            "default": []
           }
         },
         "required": [
@@ -4227,6 +4235,13 @@
           },
           "reason": {
             "$ref": "#/components/schemas/Reason"
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Both readings of a figure only the sentence tells apart, the counted one first; the converted line holds the\nsecond. Empty for every other word."
           }
         },
         "required": [
@@ -4269,6 +4284,23 @@
           }
         ],
         "description": "Why the conversion left a word as the line wrote it."
+      },
+      "Closing": {
+        "type": "object",
+        "properties": {
+          "word": {
+            "type": "string",
+            "description": "The Korean letters of the sentence's last word."
+          },
+          "polite": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "word",
+          "polite"
+        ],
+        "description": "One Korean sentence's close."
       },
       "VoiceNamePage": {
         "type": "object",

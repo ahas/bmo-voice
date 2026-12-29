@@ -677,10 +677,11 @@ const PIECES: [PieceReader; 11] =
 pub enum Settled {
   /// One reading, and the whole of the word said.
   Said(String),
-  /// More than one reading is right where the word stands, so none of it is written.
-  Several,
-  /// Nothing here says the word: a letter or a mark the rules do not say, a figure belonging to a name, or no figure
-  /// at all.
+  /// The word said by the default reading, where nothing about the figure asks for one: a short figure with no counter
+  /// or mark, or a figure beside a name. `readings` holds both readings of a short figure before the item word, which
+  /// only the sentence tells apart, and is empty for every other figure.
+  ByDefault { said: String, readings: Vec<String> },
+  /// Nothing here says the word: a letter or a mark the rules do not say, or no figure at all.
   Unsayable,
 }
 
@@ -700,19 +701,20 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Result<Settled, Unfil
   let counted = format!("{tail}{after}");
 
   // A run that is no word, a commit hash among them, is said by the names of its first four characters. The figures
-  // of a name are the name's: whatever roman letters stand in the word, or only spaces away from it, and a figure
-  // beside a name is read with it, save an item number, which its mark tells apart.
-  let said = match said_identifier(&run) {
+  // written together with roman letters are the name's own.
+  let identifier = said_identifier(&run);
+
+  if identifier.is_none() && is_roman(word) {
+    return Ok(Settled::Unsayable);
+  }
+
+  let readings = item_readings(&run, &counted);
+  let by_default = identifier.is_none()
+    && !run.starts_with('#')
+    && counter_reading(&counted).is_none()
+    && (beside_a_name(before, after) || !shaped(&run));
+  let said = match identifier {
     Some(four) => four,
-    None
-      if is_roman(word)
-        || (!run.starts_with('#')
-          && beside_a_name(before, after)
-          && counter_reading(&counted).is_none()) =>
-    {
-      return Ok(Settled::Unsayable);
-    }
-    None if !decided(&run, &counted) => return Ok(Settled::Several),
     None => match read_run(&run.chars().collect::<Vec<_>>(), &counted)? {
       Some(said) => said,
       None => return Ok(Settled::Unsayable),
@@ -723,8 +725,32 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Result<Settled, Unfil
   let rest = standing_particle(&tail).map_or(tail.clone(), |particle| {
     format!("{}{}", fitted_particle(&said, particle), &tail[particle.len()..])
   });
+  let said = format!("{lead}{said}{rest}");
 
-  Ok(Settled::Said(format!("{lead}{said}{rest}")))
+  Ok(if by_default { Settled::ByDefault { said, readings } } else { Settled::Said(said) })
+}
+
+// Both readings of a figure of one or two digits standing before the item word, the counted one first: a count of
+// times and an item number mean different things. None where the two are one, or the word only opens like it.
+fn item_readings(run: &str, after: &str) -> Vec<String> {
+  let word = &words().item;
+  let before_item = after
+    .strip_prefix(' ')
+    .unwrap_or(after)
+    .strip_prefix(word.as_str())
+    .is_some_and(|rest| !words().item_compounds.iter().any(|ending| rest.starts_with(ending.as_str())));
+
+  if !before_item || run.len() > 2 || !run.chars().all(|figure| figure.is_ascii_digit()) {
+    return vec![];
+  }
+
+  let (counted, numbered) = (native(run), sino_korean(run));
+
+  if counted == numbered {
+    return vec![];
+  }
+
+  vec![format!("{counted}{word}"), format!("{numbered}{word}")]
 }
 
 // Where a word's figures stand: what leads them, the run of figures with the marks they are written with, and what
@@ -766,11 +792,10 @@ fn beside_a_name(before: &str, after: &str) -> bool {
   is_roman(before) || after.split_whitespace().next().is_some_and(is_roman)
 }
 
-// Whether the shape of a run and what follows it leaves one reading: a counter or a unit after it, a mark that gives
-// it a reading of its own, or enough figures that no native count and no hour is right for it.
-fn decided(run: &str, after: &str) -> bool {
-  counter_reading(after).is_some()
-    || run.chars().any(|character| DECIDING.contains(&character))
+// Whether the shape of a run asks for a reading: a mark that gives it one of its own, or enough figures that no
+// native count and no hour is right for it.
+fn shaped(run: &str) -> bool {
+  run.chars().any(|character| DECIDING.contains(&character))
     || run.chars().filter(|character| character.is_ascii_digit()).count() >= THREE_FIGURES
 }
 

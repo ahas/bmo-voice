@@ -277,7 +277,7 @@ pub(super) fn checked_spoken(
   let given = said.line.as_str();
   let written = noises.stripped(written).line;
   let written = written.as_str();
-  let basis = conversion.map_or(written, |held| held.line.as_str());
+  let basis = conversion.map_or(written, |held| held.basis.as_str());
   let failed = match unconverted::found(basis, given, language).map_err(Refused::failed)? {
     None => return Ok(given.trim().to_owned()),
     Some(found) => found,

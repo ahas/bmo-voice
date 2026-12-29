@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 
 use super::syntheses::{asked_voice, checked_spoken, sounded_by, unspeakable};
 use super::{Refused, Served, body_of, page, page_size, query_of};
+use crate::script::closings::closings_of;
 use crate::script::laughter::Noises;
 use crate::script::reading::Language;
 use crate::script::sentences::sentences_of;
@@ -65,7 +66,13 @@ pub(super) async fn create_spoken_conversion(
       (Err(why), _) => return Err(unspeakable(why)),
     };
 
+  let closings = match language {
+    Language::Ko => closings_of(&asked.text, &noises),
+    _ => vec![],
+  };
+
   Ok(Json(SpokenConversion {
+    closings,
     language: language.code().to_owned(),
     converted: conversion.line,
     changed: conversion.changed,
