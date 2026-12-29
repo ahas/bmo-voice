@@ -506,6 +506,8 @@ class Mouth:
 
     def change(self, voice: dict) -> Iterator[None]:
         """Another voice put into the standing model."""
+        import gc
+
         import torch
 
         adapter = self.adapter_of(voice)
@@ -525,6 +527,9 @@ class Mouth:
             self.folded = adapter
 
         self.hear(voice)
+        # And what encoding the clip and reading it in took.
+        gc.collect()
+        torch.cuda.empty_cache()
 
     def load(self, voice: dict) -> None:
         import torch
