@@ -21,6 +21,7 @@ import json
 import subprocess
 import sys
 import unittest
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -524,6 +525,10 @@ class VoiceChangeTest(unittest.TestCase):
                 self.assertEqual(self.mouth.steps, [("birch", 0), ("birch", 0), ("birch", 1), ("birch", 2)])
 
 
+class Layers:
+    """What a change holds of the model while it writes it."""
+
+
 class FailedChangeTest(unittest.TestCase):
     def test_after_a_failed_change_no_copy_is_made_and_the_voice_before_it_is_read(self) -> None:
         module = reader_module()
@@ -531,7 +536,10 @@ class FailedChangeTest(unittest.TestCase):
         out = io.BytesIO()
         reader = module.Reader(mouth, out, 1)
         reader.standing = True
-        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+        # The layers the failed change had in hand, and whether they were gone as the card was emptied.
+        in_hand, freed = [], []
+        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True,
+                                                     empty_cache=lambda: freed.append(in_hand[0]() is None)))
         alder, birch = ({"name": name, "folder": name, "reference_words": "", "adapter": f"{name}/adapter"}
                         for name in ("alder", "birch"))
 
@@ -539,6 +547,8 @@ class FailedChangeTest(unittest.TestCase):
             mouth.model = object()
 
         def change(voice: dict):
+            layers = Layers()
+            in_hand.append(weakref.ref(layers))
             raise RuntimeError("a layer of another size")
             yield
 
@@ -557,6 +567,7 @@ class FailedChangeTest(unittest.TestCase):
                 block=lambda line, ahead_of_playing: (np.zeros(0, dtype=np.float32), True)):
             say(1, alder)
             say(2, birch)
+            self.assertEqual(freed, [True])
             self.assertFalse(mouth.prepare())
             say(3, alder)
 

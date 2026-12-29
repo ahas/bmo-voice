@@ -31,6 +31,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -661,8 +662,9 @@ class Mouth:
                     self.load(voice)
                 else:
                     yield from self.change(voice)
-            except Exception:
-                # A model loaded or written halfway is none to keep.
+            except Exception as failure:
+                # A model loaded or written halfway is none to keep, and the failed frames hold its layers on the card.
+                traceback.clear_frames(failure.__traceback__)
                 self.release()
                 raise
 
