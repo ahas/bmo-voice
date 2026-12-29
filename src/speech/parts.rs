@@ -74,8 +74,6 @@ pub struct Cut {
   pub spoken: Vec<i16>,
   /// Those of them in which no voice taken out speaks too.
   pub alone: Vec<i16>,
-  /// Those of them in which no other voice speaks.
-  pub solo: Vec<i16>,
   /// Whether it ended because its voice is no longer one of those kept, its sound left for the others.
   pub taken: bool,
   /// How many parts that voice had opened.
@@ -314,7 +312,6 @@ impl Parts {
           owner: open.owner,
           spoken,
           alone: self.alone_of(open.owner, from, to, |voices| voices.len() == 1),
-          solo: self.alone_of(open.owner, from, to, |voices| voices.len() == 1),
           taken: true,
           opening,
           began: open.began.clamp(from, to),
@@ -599,7 +596,6 @@ impl Parts {
     let from = self.from;
     let own = self.spoken(open.owner, at);
     let alone = self.alone_of(open.owner, from, at, |_| true);
-    let solo = self.alone_of(open.owner, from, at, |voices| voices.len() == 1);
     let mut samples = self.samples();
 
     samples.truncate(self.frame(at) * FRAME_SAMPLES);
@@ -615,7 +611,6 @@ impl Parts {
       owner: open.owner,
       spoken: own,
       alone,
-      solo,
       taken: false,
       opening: self.openings(open.owner),
       began: open.began,

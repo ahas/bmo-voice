@@ -18,6 +18,7 @@ pub mod node;
 pub mod parts;
 pub mod passages;
 pub mod pauses;
+pub mod proof;
 pub mod runtime;
 pub mod services;
 pub mod sounds;

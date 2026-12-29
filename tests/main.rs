@@ -19,6 +19,7 @@ mod narration_owner;
 mod node_target;
 mod other_languages;
 mod parts;
+mod proof;
 mod reading;
 mod retry;
 mod road;

@@ -116,8 +116,11 @@ pub struct BackgroundPolicy {
   /// The share of a voice's speech around and within an utterance, in percent, spoken along with the utterance's
   /// speaker from which that utterance says nothing of it.
   pub same_voice_percent: u64,
-  /// The least sound a voice said alone whose print proves it a person's.
+  /// The sound a voice said alone from which it is checked for a registered person's, the latest of it heard in that
+  /// check, and the further sound after which it is checked again.
   pub proof_ms: u64,
+  pub proof_window_ms: u64,
+  pub proof_again_ms: u64,
   /// The most sound one telling of a device's speech holds.
   pub sound_most_ms: u64,
   /// How long after a device's voice was last heard the talk is told it is gone.

@@ -30,6 +30,7 @@ use crate::script::reading::Language;
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
 use crate::speech::pauses;
+use crate::speech::proof::Proofs;
 use crate::speech::sounds::Sounds;
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked, registered};
 use crate::speech::tracker::{Cost, Heard as Voices, Rules};
@@ -237,8 +238,6 @@ struct Settled<'a> {
   words: Result<Words, Unheard>,
   /// The embedding of what its voice said, how long that ran, and how long embedding it took in milliseconds.
   print: Result<Option<Vec<f32>>, String>,
-  /// That of what it said while no other voice spoke, where that was enough to prove it anyone's.
-  solo: Result<Option<Vec<f32>>, String>,
   seconds: f64,
   print_ms: u64,
   voice: Tracked,
@@ -307,6 +306,9 @@ struct Talk<'a> {
   told_background: bool,
   /// The devices' parts whose speaker is being checked, and where each begins.
   sorting: FuturesOrdered<Sorted<'a>>,
+  proofs: Proofs,
+  /// Each check under way of whether a voice is a registered person's.
+  proving: FuturesUnordered<BoxFuture<'a, (Tracked, bool)>>,
   sorting_from: VecDeque<u64>,
   /// The devices' parts to be told as sounds.
   device_told: VecDeque<Cut>,
@@ -425,7 +427,6 @@ impl<'a> Talk<'a> {
         enrolled: &enrolled,
         expected: &expected,
         print: print.as_deref(),
-        solo: None,
         seconds: seconds_of(&spoken),
       };
       let named = context.speakers.guess(&talk, voice, said, Naming::policy(), Instant::now());
@@ -678,6 +679,10 @@ impl<'a> Talk<'a> {
 
   fn hear(&mut self, sound: &[i16], heard: &Voices, mut devices: BTreeSet<u32>) {
     self.tracker = heard.tracker;
+
+    for (voice, solo) in self.proofs.hear(heard.tracker, sound, &heard.frames[heard.before..]) {
+      self.prove(voice, solo);
+    }
     devices.retain(|voice| !self.restored.contains(voice));
 
     if heard.frames.iter().skip(heard.before).flatten().any(|voice| !devices.contains(voice)) {
@@ -755,6 +760,39 @@ impl<'a> Talk<'a> {
       }
       .boxed(),
     );
+  }
+
+  // Whether `solo`, what a voice said alone, is a registered person's.
+  fn prove(&mut self, voice: Tracked, solo: Vec<i16>) {
+    let context = &self.served.context;
+
+    self.proving.push(
+      async move {
+        let person = async {
+          let enrolled = enrolled_people(context).await?;
+          let print = print_of(context, &solo).await?;
+
+          Ok::<_, String>(print.is_some_and(|print| registered(&enrolled, &print, Naming::policy())))
+        }
+        .await;
+        let person = person.unwrap_or_else(|why| {
+          eprintln!("voice: whether a voice of a talk is a person's was not checked: {why}");
+          false
+        });
+
+        (voice, person)
+      }
+      .boxed(),
+    );
+  }
+
+  fn proved(&mut self, voice: Tracked) {
+    self.proofs.proven(voice);
+    self
+      .served
+      .context
+      .speakers
+      .prove(&self.asked.talk, voice, Naming::policy(), Instant::now());
   }
 
   // A registered person's words are heard as a part, anything else is told as a sound.
@@ -899,7 +937,6 @@ impl<'a> Talk<'a> {
       to,
       unfinished,
       spoken,
-      solo,
       owner,
       opening,
       began,
@@ -916,17 +953,9 @@ impl<'a> Talk<'a> {
         let printing = async {
           let called = Instant::now();
           let print = print_of(context, &spoken).await;
-          let solo = if seconds_of(&solo) * 1000.0 < POLICY.background.proof_ms as f64 {
-            Ok(None)
-          } else if solo.len() == spoken.len() {
-            print.clone()
-          } else {
-            print_of(context, &solo).await
-          };
-
-          (print, solo, called.elapsed().as_millis() as u64)
+          (print, called.elapsed().as_millis() as u64)
         };
-        let (words, (print, solo, print_ms)) = tokio::join!(hearing, printing);
+        let (words, (print, print_ms)) = tokio::join!(hearing, printing);
 
         Settled {
           from,
@@ -934,7 +963,6 @@ impl<'a> Talk<'a> {
           unfinished,
           words,
           print,
-          solo,
           seconds: seconds_of(&spoken),
           print_ms,
           voice,
@@ -1081,13 +1109,11 @@ async fn named(
 ) -> Result<Speaker, String> {
   let context = &served.context;
   let print = settled.print.as_ref().map_err(Clone::clone)?;
-  let solo = settled.solo.as_ref().map_err(Clone::clone)?;
   let enrolled = enrolled_people(context).await?;
   let said = Spoken {
     enrolled: &enrolled,
     expected,
     print: print.as_deref(),
-    solo: solo.as_deref(),
     seconds: settled.seconds,
   };
   let named = context.speakers.name(talk, settled.voice, said, Naming::policy(), Instant::now());
@@ -1140,6 +1166,8 @@ async fn talk(
     device_heard: None,
     told_background: false,
     sorting: FuturesOrdered::new(),
+    proofs: Proofs::new(POLICY.background),
+    proving: FuturesUnordered::new(),
     sorting_from: VecDeque::new(),
     device_told: VecDeque::new(),
     sounds: Sounds::new(POLICY.live),
@@ -1266,6 +1294,13 @@ async fn talk(
         None
       }
       Some(_) = talk.cards.next() => None,
+      Some((voice, person)) = talk.proving.next() => {
+        if person {
+          talk.proved(voice);
+        }
+
+        None
+      }
       Some((cut, person)) = talk.sorting.next() => {
         talk.sorted(cut, person);
         None

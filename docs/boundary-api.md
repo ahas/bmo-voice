@@ -1428,7 +1428,9 @@ The same table holds how a talk's other sounds are told (「Spoken talk」): `so
 `sound_again_after_seconds` and `sounds_most`.
 A voice of a live talk is a device's where it goes on speaking while a known person does: every voice's utterances
 are held against every other voice heard around them, and only those of a known person are counted: a voice whose
-print of `background.proof_ms` or more, said while no other voice spoke, cleared the registration rule in the talk. Such a person, and a voice the caller holds to be a person's, is never a
+latest `background.proof_window_ms` said while no other voice spoke cleared the registration rule, checked once it
+has `background.proof_ms` of such sound and after each further `background.proof_again_ms`.
+Such a person, and a voice the caller holds to be a person's, is never a
 device's, and in a talk where nobody is known none is.
 No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.

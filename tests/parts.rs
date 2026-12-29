@@ -60,8 +60,6 @@ fn a_part_whose_voice_is_taken_out_ends_and_the_words_said_over_it_open_one_of_t
 
   assert_eq!((device.owner, device.taken, device.from, device.to), (DEVICE, true, 0, 32_000));
   assert_eq!(device.alone.len(), 100 * FRAME_SAMPLES);
-  // The stretch the other voice spoke over is no sound of it alone.
-  assert!(device.solo.len() == 100 * FRAME_SAMPLES && device.solo.iter().all(|&sample| sample != 9));
   assert_eq!(parts.owner(), Some(PERSON));
 
   let cuts = hear(&mut parts, 200, &[DEVICE], 7, &[DEVICE]);

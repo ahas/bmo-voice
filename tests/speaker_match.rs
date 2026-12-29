@@ -303,7 +303,6 @@ fn said<'a>(enrolled: &'a [Enrolled], expected: &'a [String], print: &'a [f32], 
     enrolled,
     expected,
     print: Some(print),
-    solo: Some(print),
     seconds,
   }
 }
@@ -399,36 +398,14 @@ fn a_new_trackers_numbers_are_not_the_voices_of_the_one_before() {
 }
 
 #[test]
-fn only_a_voice_over_the_registration_threshold_by_what_it_said_alone_is_proven_a_persons() {
+fn a_voice_is_a_known_person_of_the_talk_once_proven_and_only_under_its_trackers_number() {
   let speakers = Speakers::default();
   let now = Instant::now();
-  let enrolled = [person("7", at(0.0))];
-  let expected = ["7".to_owned()];
-  let name = |number, print: &[f32]| {
-    let voice = Tracked { number, ..VOICE };
 
-    speakers.name("talk", voice, said(&enrolled, &expected, print, 4.0), RULES, now)
-  };
+  speakers.name("talk", VOICE, said(&[person("7", at(0.0))], &[], &at(10.0), 4.0), RULES, now);
+  assert!(speakers.proven("talk", VOICE.tracker, RULES, now).is_empty());
 
-  name(1, &at(10.0));
-  // Named as expected alone.
-  assert_eq!(name(2, &at(55.0)).key.as_deref(), Some("7"));
-  // Bound by learning alone.
-  let learned = name(3, &elsewhere()).utterance.expect("an utterance");
-
-  speakers.learned("talk", "7", &numbers(&[learned]), now);
-  // A later part under the threshold takes nothing back.
-  name(1, &at(55.0));
-
-  // Over the threshold with another voice in it, and nothing said alone.
-  let mixed = at(10.0);
-  let said_over = Said {
-    solo: None,
-    ..said(&enrolled, &expected, &mixed, 4.0)
-  };
-
-  speakers.name("talk", Tracked { number: 4, ..VOICE }, said_over, RULES, now);
-
+  speakers.prove("talk", VOICE, RULES, now);
   assert_eq!(speakers.proven("talk", VOICE.tracker, RULES, now), BTreeSet::from([1]));
   assert!(speakers.proven("talk", 2, RULES, now).is_empty());
 }

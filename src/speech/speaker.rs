@@ -107,8 +107,6 @@ pub struct Said<'a> {
   pub expected: &'a [String],
   /// The embedding of what the voice itself said, none where that was too short to make one.
   pub print: Option<&'a [f32]>,
-  /// The embedding of what it said while no other voice spoke, none where too little of it was said so.
-  pub solo: Option<&'a [f32]>,
   pub seconds: f64,
 }
 
@@ -189,14 +187,13 @@ fn add(sum: &mut Vec<f32>, embedding: &[f32], weight: f32) {
 }
 
 // One voice a talk has heard: the running sum of its embeddings, the key it is bound to once an utterance of it was
-// judged or learned as a person's, whether what it said alone reached the registration threshold, its number while it
+// judged or learned as a person's, its number while it
 // was nobody's, and for a voice a tracker tells apart the tracker's number and the seconds it has spoken.
 #[derive(Debug)]
 struct Voice {
   id: u32,
   sum: Vec<f32>,
   key: Option<String>,
-  proven: bool,
   unknown: Option<u32>,
   tracked: Option<u32>,
   seconds: f64,
@@ -221,6 +218,8 @@ struct Talk {
   unknowns_made: u32,
   /// The tracker whose numbers the tracked voices hold.
   tracker: u64,
+  /// Those of its numbers proven a registered person's.
+  proven: BTreeSet<u32>,
 }
 
 // Who a voice is judged to be by one part, before anything is written down.
@@ -261,7 +260,6 @@ impl Talk {
 
     if let Some(key) = printed {
       voice.key = Some(key.to_owned());
-      voice.proven = true;
     }
 
     let who = match &voice.key {
@@ -297,7 +295,6 @@ impl Talk {
       id: self.voices_made,
       sum: Vec::new(),
       key: None,
-      proven: false,
       unknown: None,
       tracked: None,
       seconds: 0.0,
@@ -359,10 +356,7 @@ impl Talk {
   fn name(&mut self, voice: Tracked, said: Said<'_>, number: u64, rules: Rules, now: Instant) -> Named {
     self.used = Some(now);
 
-    if self.tracker != voice.tracker {
-      self.tracker = voice.tracker;
-      self.voices.iter_mut().for_each(|one| one.tracked = None);
-    }
+    self.follow(voice.tracker);
 
     let held = self.tracked(voice);
     let naming = self.naming(held.map(|at| &self.voices[at]), said, rules);
@@ -370,7 +364,6 @@ impl Talk {
     let one = &mut self.voices[at];
 
     one.tracked = Some(voice.number);
-    one.proven |= said.solo.is_some_and(|solo| registered(said.enrolled, solo, rules));
 
     if let Some(print) = said.print {
       add(&mut one.sum, print, said.seconds as f32);
@@ -403,18 +396,13 @@ impl Talk {
     }
   }
 
-  // The numbers `tracker` gave the voices proven a registered person's by what they said alone.
-  fn proven(&self, tracker: u64) -> BTreeSet<u32> {
+  // Lets go of another tracker's numbers, which say nothing of this one's.
+  fn follow(&mut self, tracker: u64) {
     if self.tracker != tracker {
-      return BTreeSet::new();
+      self.tracker = tracker;
+      self.voices.iter_mut().for_each(|one| one.tracked = None);
+      self.proven.clear();
     }
-
-    self
-      .voices
-      .iter()
-      .filter(|voice| voice.proven)
-      .filter_map(|voice| voice.tracked)
-      .collect()
   }
 
   // Who a tracked voice seems to be while it speaks, nothing written down.
@@ -657,10 +645,23 @@ impl Speakers {
     talks.entry(talk.to_owned()).or_default().name(voice, said, number, rules, now)
   }
 
-  /// The numbers, of those the tracker `tracker` gave, whose voices reached the registration threshold in the talk: a
-  /// voice named only as one expected, or only learned, is none of them.
+  /// Holds the tracked voice a registered person's, as what it said alone proved.
+  pub fn prove(&self, talk: &str, voice: Tracked, rules: Rules, now: Instant) {
+    let mut talks = self.talks(rules, now);
+    let held = talks.entry(talk.to_owned()).or_default();
+
+    held.used = Some(now);
+    held.follow(voice.tracker);
+    held.proven.insert(voice.number);
+  }
+
+  /// The numbers of the tracker `tracker` proven a registered person's in the talk.
   pub fn proven(&self, talk: &str, tracker: u64, rules: Rules, now: Instant) -> BTreeSet<u32> {
-    self.talks(rules, now).get(talk).map_or_else(BTreeSet::new, |held| held.proven(tracker))
+    self
+      .talks(rules, now)
+      .get(talk)
+      .filter(|held| held.tracker == tracker)
+      .map_or_else(BTreeSet::new, |held| held.proven.clone())
   }
 
   /// Who the tracked voice seems to be while it speaks; the talk stays as it was.
