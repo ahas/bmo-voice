@@ -299,11 +299,11 @@ const placed = computed(() => {
 
   const at = position.value;
 
-  if (at.side === "left" || at.side === "right") {
-    return { [at.side]: "var(--bmo-gutter)", top: restingTop(at.top) };
+  if ("along" in at) {
+    return { left: restingLeft(at.along), top: at.side === "top" ? highest.value : restingTop(null) };
   }
 
-  return { left: restingLeft(at.along), top: at.side === "top" ? highest.value : restingTop(null) };
+  return { [at.side]: "var(--bmo-gutter)", top: restingTop(at.top) };
 });
 
 // The edges it may be dragged between, read off the panel it stands in as the drag begins: the
