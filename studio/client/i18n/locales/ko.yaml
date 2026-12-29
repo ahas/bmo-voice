@@ -208,10 +208,12 @@ common:
     increase: 늘리기
     member_permission: "{name} 권한"
     more_notices: "알림 {n}개 더"
+    move_named: "{name} 옮기기"
     others_count: "외 {n}명"
     pinned_named: "{name}, 고정됨"
     play_named: "{name} 재생"
     player_named: "{name} 플레이어"
+    refused_tab: 저장하지 못한 항목 있음
     share_address: 공유 주소
     speed_named: "재생 속도 {speed}"
     window_move: 창 이동 · 방향키
@@ -226,6 +228,7 @@ common:
     member_search_failed: 사람을 검색하지 못했습니다.
     member_share_failed: 공유하지 못했습니다.
     members_read_failed: 공유 대상을 읽지 못했습니다.
+    not_saved_named: "{name} 저장 안 됨"
     picture_failed: 그림을 불러오지 못했습니다.
     share_create_failed: 링크를 만들지 못했습니다.
     share_read_failed: 링크를 읽지 못했습니다.
@@ -288,6 +291,11 @@ common:
   status:
     brightness: "밝기 {n}%"
     copied: 복사함
+    item_joined: "{name}, {onto}에 겹쳐 놓음"
+    item_moved: "{name}, {count}개 중 {place}번째"
+    item_picked: "{name} 선택됨"
+    item_put_back: "{name} 이동 취소됨"
+    item_set_down: "{name} {place}번째로 이동됨"
     loading: 불러오는 중…
     members_loading: 공유 대상 불러오는 중…
     muted: 음소거됨

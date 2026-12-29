@@ -208,10 +208,12 @@ common:
     increase: 増やす
     member_permission: "{name} の権限"
     more_notices: "他 {n} 件の通知"
+    move_named: "{name}を移動"
     others_count: "他 {n} 人"
     pinned_named: "{name}、固定済み"
     play_named: "{name} を再生"
     player_named: "{name} プレーヤー"
+    refused_tab: 保存できなかった項目があります
     share_address: 共有アドレス
     speed_named: "再生速度 {speed}"
     window_move: ウィンドウを移動 · 矢印キー
@@ -226,6 +228,7 @@ common:
     member_search_failed: ユーザーを検索できませんでした。
     member_share_failed: 共有できませんでした。
     members_read_failed: 共有先を読み込めませんでした。
+    not_saved_named: "{name}は保存されていません"
     picture_failed: 画像を読み込めませんでした。
     share_create_failed: リンクを作成できませんでした。
     share_read_failed: リンクを読み込めませんでした。
@@ -288,6 +291,11 @@ common:
   status:
     brightness: "明るさ {n}%"
     copied: コピーしました
+    item_joined: "{name}を{onto}に重ねて置きました"
+    item_moved: "{name}、{count}件中{place}番目"
+    item_picked: "{name}を持ち上げました"
+    item_put_back: "{name}を元の位置に戻しました"
+    item_set_down: "{name}を{place}番目に置きました"
     loading: 読み込み中…
     members_loading: 共有先を読み込み中…
     muted: ミュート中

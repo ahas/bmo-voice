@@ -208,10 +208,12 @@ common:
     increase: Increase
     member_permission: "Permission of {name}"
     more_notices: "{n} more notices"
+    move_named: Move {name}
     others_count: "{n} others"
     pinned_named: "{name}, pinned"
     play_named: "Play {name}"
     player_named: "{name} player"
+    refused_tab: Has a field that was not saved
     share_address: Share address
     speed_named: "Playback speed {speed}"
     window_move: Move the window · arrow keys
@@ -226,6 +228,7 @@ common:
     member_search_failed: People could not be searched.
     member_share_failed: It could not be shared.
     members_read_failed: The members could not be read.
+    not_saved_named: "{name} not saved"
     picture_failed: The picture could not be loaded.
     share_create_failed: The link could not be made.
     share_read_failed: The link could not be read.
@@ -288,6 +291,11 @@ common:
   status:
     brightness: "Brightness {n}%"
     copied: Copied
+    item_joined: "{name} set down on {onto}"
+    item_moved: "{name}, place {place} of {count}"
+    item_picked: "{name} picked up"
+    item_put_back: "{name} put back"
+    item_set_down: "{name} set down at place {place}"
     loading: Loading…
     members_loading: Loading the members…
     muted: Muted

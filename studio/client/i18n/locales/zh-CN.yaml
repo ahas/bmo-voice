@@ -208,10 +208,12 @@ common:
     increase: 增加
     member_permission: "{name} 的权限"
     more_notices: "还有 {n} 条通知"
+    move_named: "移动 {name}"
     others_count: "等 {n} 人"
     pinned_named: "{name}，已置顶"
     play_named: "播放 {name}"
     player_named: "{name} 播放器"
+    refused_tab: 有未能保存的项目
     share_address: 共享地址
     speed_named: "播放速度 {speed}"
     window_move: 移动窗口 · 方向键
@@ -226,6 +228,7 @@ common:
     member_search_failed: 无法搜索用户。
     member_share_failed: 无法共享。
     members_read_failed: 无法读取共享对象。
+    not_saved_named: "{name}未保存"
     picture_failed: 无法加载图片。
     share_create_failed: 无法创建链接。
     share_read_failed: 无法读取链接。
@@ -288,6 +291,11 @@ common:
   status:
     brightness: "亮度 {n}%"
     copied: 已复制
+    item_joined: "{name} 已放到 {onto} 上"
+    item_moved: "{name}，第 {place} 个，共 {count} 个"
+    item_picked: "已拿起 {name}"
+    item_put_back: "{name} 已放回原处"
+    item_set_down: "{name} 已放到第 {place} 个"
     loading: 正在加载…
     members_loading: 正在加载共享对象…
     muted: 已静音
