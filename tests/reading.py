@@ -396,6 +396,24 @@ class SteppedMouth:
         self.key = "alder"
         self.owner = None
         self.steps: list = []
+        # The copies still to be taken a step of, and the voices whose weights are held.
+        self.left = 0
+        self.copied: set = set()
+
+    def hold(self, voices: list) -> None:
+        pass
+
+    def turning(self, voice: dict) -> bool:
+        return voice["name"] not in self.copied
+
+    def prepare(self) -> bool:
+        if not self.left:
+            return False
+
+        self.left -= 1
+        self.steps.append(("copy", self.left))
+
+        return True
 
     def key_of(self, voice: dict) -> str:
         return voice["name"]
@@ -442,8 +460,40 @@ class VoiceChangeTest(unittest.TestCase):
             if self.reader.lines:
                 self.reader.read_one()
 
+    def said(self) -> list:
+        return [said["did"] for said in map(json.loads, self.out.getvalue().splitlines())]
+
     def ended(self) -> list:
         return [said["id"] for said in map(json.loads, self.out.getvalue().splitlines()) if said["did"] == "end"]
+
+    def test_copies_are_taken_a_step_at_a_time_while_no_command_or_line_waits(self) -> None:
+        self.mouth.left = 3
+        self.reader.turn()
+        self.reader.commands.put({"do": "say", "id": 1, "text": "A grey heron waits.", "passage": None, "live": None,
+                                  "voice": {"name": "alder"}})
+        self.reader.turn()
+        self.reader.turn()
+        self.reader.turn()
+
+        self.assertEqual(self.mouth.steps, [("copy", 2), ("copy", 1)])
+        self.assertEqual(self.ended(), [1])
+
+    def test_weights_made_for_a_waiting_line_are_said_until_made_or_left(self) -> None:
+        self.say(1, "birch")
+        self.read()
+        self.assertEqual(self.said(), ["building", "built", "end"])
+
+        self.setUp()
+        self.say(1, "birch")
+        self.reader.read_one()
+        self.reader.obey({"do": "drop", "id": 1})
+        self.assertEqual(self.said(), ["building", "built"])
+
+        self.setUp()
+        self.mouth.copied = {"birch"}
+        self.say(1, "birch")
+        self.read()
+        self.assertEqual(self.said(), ["end"])
 
     def test_a_voice_on_its_way_is_finished_before_a_line_of_another(self) -> None:
         self.say(1, "birch")
@@ -469,6 +519,49 @@ class VoiceChangeTest(unittest.TestCase):
                 self.read()
 
                 self.assertEqual(self.mouth.steps, [("birch", 0), ("birch", 0), ("birch", 1), ("birch", 2)])
+
+
+class CopiesTest(unittest.TestCase):
+    SIZE = 5 * 1024 ** 3
+    ROOMY = reading.SPARE_BYTES + 4 * SIZE
+    SHORT = reading.SPARE_BYTES - 1
+    ORDER = ["alder", "birch", "cedar"]
+
+    def held_after(self, held: set, number: int, available: int, order: list = ORDER) -> set:
+        """The copies held once no more is let go or made, memory staying as given."""
+        for _ in range(10):
+            let_go, make = reading.copies(order, held, number, self.SIZE, available)
+
+            if not let_go and not make:
+                return held
+
+            held = held - set(let_go) | set(make)
+
+        self.fail("the copies never settle")
+
+    def test_the_default_and_the_latest_used_are_held_up_to_the_number_asked(self) -> None:
+        self.assertEqual(reading.copies(self.ORDER, set(), 2, self.SIZE, self.ROOMY), ([], ["alder"]))
+        self.assertEqual(self.held_after(set(), 2, self.ROOMY), {"alder", "birch"})
+        self.assertEqual(self.held_after({"alder", "birch"}, 2, self.ROOMY, ["alder", "cedar", "birch"]),
+                         {"alder", "cedar"})
+
+    def test_one_voice_or_a_number_of_one_holds_nothing(self) -> None:
+        self.assertEqual(self.held_after(set(), 2, self.ROOMY, ["alder"]), set())
+        self.assertEqual(self.held_after({"alder"}, 1, self.ROOMY), set())
+
+    def test_memory_running_short_lets_the_least_recently_used_go_first_and_the_default_last(self) -> None:
+        held = {"alder", "birch", "cedar"}
+
+        for gone in ("cedar", "birch", "alder"):
+            let_go, make = reading.copies(self.ORDER, held, 3, self.SIZE, self.SHORT)
+
+            self.assertEqual((let_go, make), ([gone], []))
+            held.remove(gone)
+
+    def test_a_copy_is_made_only_where_room_stays_after_it(self) -> None:
+        for available in (reading.SPARE_BYTES, reading.SPARE_BYTES + self.SIZE - 1):
+            with self.subTest(available=available):
+                self.assertEqual(reading.copies(self.ORDER, {"alder"}, 2, self.SIZE, available), ([], []))
 
 
 class AdapterTest(unittest.TestCase):

@@ -35,6 +35,8 @@ ANSWERS_KEPT = 4
 AHEAD_S, OTHERS_S, FIRST_WAIT_S = 3.0, 5.0, 10.0
 # The longest a line standing in line goes without sound, well inside what its callers bear of a silent line.
 KEEP_SOUND_S = 180.0
+# What stays free of the node's memory beside the copies of voices' weights.
+SPARE_BYTES = 6 * 1024 ** 3
 # A sentence is breathed in before once this many characters have been said since the last breath.
 BREATH_AFTER, BREATH_AFTER_LATIN = 20, 40
 BREATH = "[inhale]"
@@ -64,6 +66,25 @@ LEAD = 2 * WINDOW
 HELD_WINDOWS = 20
 # The times a bundle that ends with nothing audible is read again.
 REREADINGS = 3
+
+
+def copies(order: list, held, number: int, size: int, available: int) -> tuple[list, list]:
+    """Which of the `held` copies of adapters' weights to let go, or else the one to make next, as a list of one.
+    `order` is every adapter, the default's first, then by last use, then as installed; `number` of them are held
+    ready, `size` bytes each, and `available` bytes of memory are free, read anew once any is let go."""
+    wanted = order[:number] if len(order) > 1 and number > 1 else []
+    unwanted = [one for one in held if one not in wanted]
+
+    if unwanted:
+        return unwanted, []
+
+    if available < SPARE_BYTES:
+        return [one for one in wanted if one in held][-1:], []
+
+    # Only with room to spare after it, so a copy let go is not made again at once.
+    missing = [one for one in wanted if one not in held]
+
+    return [], missing[:1] if available - size >= SPARE_BYTES else []
 
 
 def adapter_scale(shapes: dict, metadata: dict | None) -> float:

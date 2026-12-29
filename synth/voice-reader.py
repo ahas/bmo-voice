@@ -5,8 +5,9 @@ says when the card may be used.
 
 The server writes one JSON object a line on standard input:
 
-- `{do: "load", voice}`: stand on the card for this voice, loading it, coming back to it or writing it into the model
-  that stands; answered `ready`;
+- `{do: "load", voice, voices?}`: stand on the card for this voice, loading it, coming back to it or writing it into
+  the model that stands; answered `ready`. `voices` is every voice it may be asked for, the default first: between
+  lines the weights of `--voices-ready` of their adapters are copied to host memory, so a change to one is short;
 - `{do: "say", id, text, passage, live, voice}`: read a line; `passage` names the answer it is a sentence of, or is null;
   `live` is `{talk, line, ahead_of}` for a line of a live talk and else null (`reading.Turns`);
 - `{do: "drop", id}`: leave the line;
@@ -15,10 +16,12 @@ The server writes one JSON object a line on standard input:
 A `voice` is `{folder, adapter, reference_words, temperature, top_p, breaths, names?}`, `adapter` the file folded into
 the model where it stands: a `.safetensors` one is read as that alone (`reading.adapter_scale`). Each answer on standard output is a JSON object a
 line: `{did: "ready"}`, `{did: "parked"}`, `{did: "block", id, bytes}` followed by that many bytes of 32-bit float mono
-samples at 44.1 kHz, `{did: "end", id}` and `{did: "failed", id, why}`, the id null where the load failed. A closed
-standard input ends the process.
+samples at 44.1 kHz, `{did: "end", id}` and `{did: "failed", id, why}`, the id null where the load failed.
+`{did: "building"}` and `{did: "built"}` stand around weights made from the checkpoint that a line or a load waits
+for. A closed standard input ends the process.
 
 usage: <fish-speech>/.venv/bin/python voice-reader.py --fish <dir> --base <dir> --compiled <dir> --lines-at-once <n>
+       [--voices-ready <n>]
 """
 
 import argparse
@@ -251,13 +254,33 @@ def leaves(tensor):
         yield from leaves(getattr(tensor, name))
 
 
-def written(into, given) -> None:
-    """`given` copied into the tensors `into` already holds, so nothing that reads them moves."""
+def written(into, made: list) -> None:
+    """`made`, the inner tensors of a weight, copied into those `into` already holds, so nothing that reads them
+    moves."""
     import torch
 
     with torch.no_grad():
-        for held, made in zip(leaves(into), leaves(given), strict=True):
-            held.copy_(made)
+        for held, given in zip(leaves(into), made, strict=True):
+            held.copy_(given, non_blocking=True)
+
+
+def pinned(tensor):
+    """`tensor` copied into page-locked host memory, which is never swapped out."""
+    import torch
+
+    copy = torch.empty(tensor.shape, dtype=tensor.dtype, pin_memory=True)
+
+    with torch.no_grad():
+        copy.copy_(tensor)
+
+    return copy
+
+
+def available_memory() -> int:
+    """The host memory a process can take without swapping, in bytes."""
+    rows = Path("/proc/meminfo").read_text().splitlines()
+
+    return next(int(row.split()[1]) * 1024 for row in rows if row.startswith("MemAvailable:"))
 
 
 def card_storages(modules) -> list:
@@ -440,8 +463,20 @@ class Line:
 class Mouth:
     """The model and the codec for one voice, on the card or parked in host memory, and the reading of lines."""
 
-    def __init__(self, base: Path) -> None:
+    def __init__(self, base: Path, voices_ready: int) -> None:
         self.base = base
+        self.voices_ready = voices_ready
+        # Every voice it may be asked for, the default first, and the adapters stood on, the latest first.
+        self.voices: list[dict] = []
+        self.used: list = []
+        # The copies of adapters' weights, by `adapter_of`: each layer's inner tensors. An adapter that could not be
+        # read is not tried again, and after memory ran short none is made until the voice changes.
+        self.copies: dict = {}
+        self.unreadable: set = set()
+        self.short = False
+        # The copy being made, a layer to a step.
+        self.making: Iterator[None] | None = None
+        self.copy_bytes = 0
         self.model = None
         self.codec = None
         self.step = None
@@ -475,6 +510,127 @@ class Mouth:
 
         if adapter.suffix == ".safetensors" and adapter.is_file():
             checked_scale(adapter)
+
+    def hold(self, voices: list) -> None:
+        """The voices there are now: what is kept of any other goes."""
+        self.voices = voices
+        self.making = None
+
+        if voices:
+            keys = {self.key_of(voice) for voice in voices}
+            self.clips = {key: clip for key, clip in self.clips.items() if key in keys}
+
+    def turning(self, voice: dict) -> bool:
+        """A change to `voice` noted and the copies looked over; whether its weights are to be made from the
+        checkpoint."""
+        adapter = self.adapter_of(voice)
+        self.used = [adapter, *(one for one in self.used if one != adapter)]
+        self.making, self.short = None, False
+
+        if self.model is not None:
+            self.review()
+
+        return self.model is None or self.folded != adapter and adapter not in self.copies
+
+    def review(self) -> list:
+        """The copies not to be held let go, and then `(adapter, voice)` of the one to make next, as a list of one."""
+        import torch
+
+        listed = {}
+
+        for voice in self.voices:
+            adapter = self.adapter_of(voice)
+
+            if adapter not in self.unreadable:
+                listed.setdefault(adapter, voice)
+
+        default = list(listed)[:1]
+        latest = [one for one in self.used if one in listed and one not in default]
+        order = list(dict.fromkeys([*default, *latest, *listed]))
+
+        while True:
+            let_go, make = reading.copies(order, self.copies, self.voices_ready, self.copy_bytes, available_memory())
+
+            if not let_go:
+                return [] if self.short else [(adapter, listed[adapter]) for adapter in make]
+
+            for adapter in let_go:
+                del self.copies[adapter]
+
+            # Page-locked memory is cached once freed, so it is handed back for the next reading of what is free.
+            torch._C._host_emptyCache()
+            journal(f"let {len(let_go)} copies of voices' weights go, {len(self.copies)} held")
+
+    def prepare(self) -> bool:
+        """One step of the copies kept ready, taken while no line waits; false once none is left to take."""
+        if self.making is None:
+            make = self.review()
+
+            if not make:
+                return False
+
+            self.making = self.copying(*make[0])
+
+        if next(self.making, True) is not None:
+            self.making = None
+
+        return True
+
+    def copying(self, adapter: tuple | None, voice: dict) -> Iterator[None]:
+        """A copy of the adapter's weights made a layer to a step: the standing one's taken off the card, another's
+        built from the checkpoint."""
+        import gc
+
+        import torch
+
+        linears = linears_of(self.model)
+        standing = self.folded == adapter
+        made = ((name, linears[name].weight) for name in linears) if standing \
+            else layer_weights(self.base, Path(voice["adapter"]), linears)
+        copy = {}
+        started = time.monotonic()
+        longest = 0.0
+
+        try:
+            while True:
+                began = time.monotonic()
+                layer = next(made, None)
+
+                if layer is None:
+                    break
+
+                try:
+                    copy[layer[0]] = [pinned(leaf) for leaf in leaves(layer[1])]
+                except (RuntimeError, MemoryError) as failure:
+                    self.short = True
+                    journal(f"no memory for a copy of a voice's weights: {type(failure).__name__}: {failure}")
+
+                    return
+
+                longest = max(longest, time.monotonic() - began)
+                yield
+
+            self.copies[adapter] = copy
+            size = sum(leaf.nbytes for held in copy.values() for leaf in held)
+            journal(f"copied a voice's weights: {size} bytes in {time.monotonic() - started:.1f} s, "
+                    f"the longest step {longest:.2f} s")
+        except torch.cuda.OutOfMemoryError as failure:
+            self.short = True
+            journal(f"no card memory to make a copy of a voice's weights: {failure}")
+        except Exception as failure:
+            self.unreadable.add(adapter)
+            journal(f"a voice's adapter could not be read, so no copy of it is made: "
+                    f"{type(failure).__name__}: {failure}")
+        finally:
+            layer = made = None
+
+            if adapter not in self.copies:
+                copy.clear()
+                torch._C._host_emptyCache()
+
+            # What quantizing took is given back.
+            gc.collect()
+            torch.cuda.empty_cache()
 
     def standing(self, voice: dict) -> Iterator[None]:
         """The voice on the card, ready to read, in steps: parked weights put back, another adapter's written into the
@@ -516,9 +672,13 @@ class Mouth:
         if self.folded != adapter:
             self.folded = ()
             linears = linears_of(self.model)
+            copy = self.copies.get(adapter)
+            made = copy.items() if copy is not None else \
+                ((name, list(leaves(weight))) for name, weight in
+                 layer_weights(self.base, Path(voice["adapter"]), linears))
 
             # Every layer, since the last adapter may have touched ones this one does not.
-            for name, weight in layer_weights(self.base, Path(voice["adapter"]), linears):
+            for name, weight in made:
                 written(linears[name].weight, weight)
                 yield
 
@@ -537,6 +697,8 @@ class Mouth:
         folded = self.adapter_of(voice)
         self.model = build_model(self.base, Path(voice["adapter"]))
         self.folded = folded
+        self.copy_bytes = sum(leaf.nbytes for linear in linears_of(self.model).values()
+                              for leaf in leaves(linear.weight))
         self.codec = build_codec(self.base)
 
         with torch.device("cuda"):
@@ -593,6 +755,8 @@ class Mouth:
 
     def warm(self, voice: dict) -> None:
         """A short line read and thrown away, so the step is compiled and captured before the reader says it is ready."""
+        import gc
+
         line = self.line(0, voice, "Ready.", Strand())
 
         for made_s in (0.0, reading.FIRST_S):
@@ -602,6 +766,11 @@ class Mouth:
         self.owner = None
         journal(f"the frame step was captured in {self.step.captured_s:.1f} s")
 
+        # What is made by now stays to the end: left out of collecting, a change's own collecting is short.
+        if not gc.get_freeze_count():
+            gc.collect()
+            gc.freeze()
+
     def park(self, lines: list) -> None:
         """Everything off the card: the graph let go, each storage copied to host memory and emptied in place, so every
         tensor stays the object the compiled step knows."""
@@ -610,6 +779,7 @@ class Mouth:
         if self.model is None or self.parked is not None:
             return
 
+        self.making = None
         self.step.forget()
         torch.cuda.synchronize()
 
@@ -620,14 +790,31 @@ class Mouth:
         self.bias, self.barred_bias = self.bias.cpu(), self.barred_bias.cpu()
         self.parked = []
 
+        copied = self.copied_storages()
+
         for storage in card_storages([self.model, self.codec]):
-            self.parked.append((storage, storage.cpu(), storage.nbytes()))
+            held = copied.get(storage.data_ptr())
+            self.parked.append((storage, storage.cpu() if held is None else held, storage.nbytes()))
             storage.resize_(0)
 
         torch.cuda.empty_cache()
         journal(f"parked; {torch.cuda.memory_allocated() >> 20} MiB left allocated on the card, "
                 f"{torch.cuda.memory_reserved() >> 20} MiB reserved")
         self.lines_parked = list(lines)
+
+    def copied_storages(self) -> dict:
+        """By the address of a card storage, the storage of the copy that holds the same bytes."""
+        copy = self.copies.get(self.folded)
+
+        if copy is None:
+            return {}
+
+        linears = linears_of(self.model)
+
+        return {leaf.untyped_storage().data_ptr(): held.untyped_storage()
+                for name, held_leaves in copy.items()
+                for leaf, held in zip(leaves(linears[name].weight), held_leaves, strict=True)
+                if leaf.is_contiguous() and leaf.untyped_storage().nbytes() == leaf.nbytes}
 
     def unpark(self) -> None:
         for storage, held, size in self.parked:
@@ -651,9 +838,10 @@ class Mouth:
         if self.step is not None:
             self.step.forget()
 
-        self.model = self.codec = self.parked = self.owner = self.key = None
+        self.model = self.codec = self.parked = self.owner = self.key = self.making = None
         self.folded = ()
         self.lines_parked = []
+        gc.unfreeze()
         gc.collect()
 
         if torch.cuda.is_available():
@@ -986,6 +1174,8 @@ class Reader:
         self.standing = False
         # The voice being stood a step at a time, by its lines' key, and the steps left of it.
         self.build: tuple[tuple, Iterator[None]] | None = None
+        # Whether `building` was said and `built` is owed.
+        self.building = False
 
     def say_back(self, message: dict, sound: bytes = b"") -> None:
         self.out.write(json.dumps(message).encode() + b"\n" + sound)
@@ -1002,19 +1192,40 @@ class Reader:
         threading.Thread(target=self.listen, daemon=True, name="commands").start()
 
         while True:
-            while not (self.standing and self.lines) or not self.commands.empty():
-                self.obey(self.commands.get())
+            self.turn()
 
-            self.read_one()
+    def turn(self) -> None:
+        """A command obeyed where one is in, else a block of a line made, else a step of the copies, else the next
+        command waited for."""
+        if self.commands.empty() and self.standing:
+            if self.lines:
+                self.read_one()
+
+                return
+
+            if self.mouth.prepare():
+                return
+
+        self.obey(self.commands.get())
+
+    def built(self) -> None:
+        if self.building:
+            self.building = False
+            self.say_back({"did": "built"})
 
     def obey(self, command: dict) -> None:
         match command["do"]:
             case "load":
                 self.build = None
+                self.built()
 
                 try:
+                    self.mouth.hold(command.get("voices", []))
+
                     for _ in self.steps_to(command["voice"]):
                         pass
+
+                    self.built()
                 except Exception as failure:
                     journal(f"the reader could not stand up: {type(failure).__name__}: {failure}")
                     self.say_back({"did": "failed", "id": None, "why": str(failure)[:300]})
@@ -1025,6 +1236,7 @@ class Reader:
             case "park":
                 # Its steps go on anew once back; dropped first, so the card holds nothing of theirs.
                 self.build = None
+                self.built()
                 self.mouth.park(self.lines)
                 self.standing = False
                 self.say_back({"did": "parked"})
@@ -1050,6 +1262,10 @@ class Reader:
             if self.mouth.key is not None:
                 self.forget()
 
+            if self.mouth.turning(voice) and not self.building:
+                self.building = True
+                self.say_back({"did": "building"})
+
         return self.mouth.standing(voice)
 
     def stood(self, line: Line) -> bool:
@@ -1059,6 +1275,8 @@ class Reader:
             steps = self.steps_to(line.voice)
 
             if line not in self.lines:
+                self.built()
+
                 return False
 
             self.build = (line.key, steps)
@@ -1070,6 +1288,7 @@ class Reader:
             return False
 
         self.build = None
+        self.built()
 
         for waiting in self.lines:
             if waiting.key == key:
@@ -1096,6 +1315,7 @@ class Reader:
         # A voice no line waits for any more is left halfway.
         if self.build is not None and all(other.key != self.build[0] for other in self.lines):
             self.build = None
+            self.built()
 
     def fail(self, line: Line, why: str) -> None:
         self.leave(line)
@@ -1129,6 +1349,7 @@ class Reader:
             sound, done = self.mouth.block(line, lambda: self.turns.ahead(line.id, time.monotonic()))
         except Exception as failure:
             self.build = None
+            self.built()
             journal(f"a line could not be read: {type(failure).__name__}: {failure}")
 
             # A change of voice may already have failed it.
@@ -1155,6 +1376,7 @@ def main() -> None:
     parser.add_argument("--base", required=True)
     parser.add_argument("--compiled", required=True)
     parser.add_argument("--lines-at-once", type=int, required=True)
+    parser.add_argument("--voices-ready", type=int, default=1)
     args = parser.parse_args()
 
     # Both are read as torch is imported and first touches the card.
@@ -1166,7 +1388,7 @@ def main() -> None:
     out = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
 
-    Reader(Mouth(Path(args.base).resolve()), out, args.lines_at_once).run()
+    Reader(Mouth(Path(args.base).resolve(), args.voices_ready), out, args.lines_at_once).run()
 
 
 if __name__ == "__main__":
