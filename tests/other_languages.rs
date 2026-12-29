@@ -137,8 +137,8 @@ fn a_replacement_in_a_korean_line_keeps_the_two_readings_left_for_its_caller() {
   std::fs::remove_dir_all(&folder).expect("the folder is taken down");
 
   let language = languages.parse("ko").expect("a code");
-  let made =
-    converted("Test 3\u{bc88} etc.", language, &[], &Noises::default(), &languages).expect("no template");
+  let made = converted(text(&lines(), "countedItem"), language, &[], &Noises::default(), &languages)
+    .expect("no template");
 
   assert!(made.line.ends_with("and so on"), "{}", made.line);
   assert!(made.left.iter().any(|left| left.readings.len() == 2), "{:?}", made.left);
