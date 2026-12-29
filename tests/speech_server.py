@@ -3162,7 +3162,7 @@ class AlignmentTest(ServerCase):
 GROUPS = {
     "speaking": ("StandingServerTest", "SpeakingTest", "StreamedSoundTest", "LevelTest", "IntonationTest"),
     "reading": ("ReadingVoiceTest",),
-    "card": ("CardTurnTest", "CardSpeechTest"),
+    "card": ("CardTurnTest", "CardMoveTest", "CardSpeechTest"),
     "hearing": ("HearingTest",),
     "aligning": ("AlignmentTest",),
 }
