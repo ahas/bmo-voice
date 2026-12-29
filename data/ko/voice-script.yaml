@@ -185,7 +185,7 @@ figures:
     - 모금
   # The syllables a particle or an ending may open with after a counter, for the counter to be a word of
   # its own: so 1달러 is not a month counted, nor 3대학 machines.
-  counter_ends: 이가을를은는에의도만까부로으와과째씩나쯤마밖보처였인라랑께뿐요야지다면며고든치짜동정반전후간내당들한예네거하경말초중
+  counter_ends: 이가을를은는에의도만까부로으와과째씩나쯤마밖보처였인라랑께뿐요야지다면며고든치짜동정반전후간내당들한예네거하경말초중입임일냐니래여엔죠
   # The hour counter, whose figure is native from 1 to 12.
   hour: 시
   # The ordinal counter, whose figure is native and opens on figures.first.

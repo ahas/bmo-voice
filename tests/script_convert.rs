@@ -418,9 +418,20 @@ fn a_figure_nothing_asks_a_reading_of_is_said_in_sino_korean_and_checked_as_writ
 }
 
 #[test]
+fn a_counter_is_known_before_the_copula_and_the_short_endings_written_onto_it() {
+  said_and_held("3개입니다", "세개입니다");
+  said_and_held("5명일 때", "다섯명일 때");
+  said_and_held("7시입니다", "일곱시입니다");
+  said_and_held("3시엔", "세시엔");
+  said_and_held("2명이죠", "두명이죠");
+  said_and_held("2명임", "두명임");
+}
+
+#[test]
 fn a_short_figure_before_the_item_word_is_said_as_a_number_and_left_with_both_readings() {
   for (written, said, readings) in [
     ("3번을 눌러", "삼번을 눌러", ["세번", "삼번"]),
+    ("3번입니다", "삼번입니다", ["세번", "삼번"]),
     ("12 번 울렸어", "십이 번 울렸어", ["열두번", "십이번"]),
   ] {
     let conversion =
@@ -433,7 +444,7 @@ fn a_short_figure_before_the_item_word_is_said_as_a_number_and_left_with_both_re
     assert_eq!(conversion.left[0].readings, readings);
   }
 
-  for written in ["3번째", "3번지", "3번호", "0번", "123번", "#3번"] {
+  for written in ["3번째", "3번지", "3번호", "0번", "123번", "#3번", "3 번역"] {
     let conversion =
       convert::convert(written, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
 

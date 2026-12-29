@@ -734,11 +734,12 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Result<Settled, Unfil
 // times and an item number mean different things. None where the two are one, or the word only opens like it.
 fn item_readings(run: &str, after: &str) -> Vec<String> {
   let word = &words().item;
-  let before_item = after
-    .strip_prefix(' ')
-    .unwrap_or(after)
-    .strip_prefix(word.as_str())
-    .is_some_and(|rest| !words().item_compounds.iter().any(|ending| rest.starts_with(ending.as_str())));
+  let spaced = after.strip_prefix(' ');
+  // Apart from its figure, the item word must end its own word, since other words open on it.
+  let before_item = spaced.unwrap_or(after).strip_prefix(word.as_str()).is_some_and(|rest| {
+    (spaced.is_none() || ends_counter(rest))
+      && !words().item_compounds.iter().any(|ending| rest.starts_with(ending.as_str()))
+  });
 
   if !before_item || run.len() > 2 || !run.chars().all(|figure| figure.is_ascii_digit()) {
     return vec![];
