@@ -14,11 +14,12 @@
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
-//       the folder's `voice.toml`, `model.pth` and `model.index`, with a reading voice's `reference.wav` and `lora.pt`,
-//       kept as the voice `<name>`, the nodes set up where they lack what it needs, and pushed
+//       the folder's voice kept as `<name>`, the nodes set up where they lack what it needs, and pushed: a converted
+//       voice's `voice.toml`, `model.pth` and `model.index`, with a `[reading]` table's `reference.wav` and `lora.pt`;
+//       a voice the reader alone speaks, its `voice.toml`, `reference.wav` and `adapter.safetensors` where it has one
 //   bun scripts/voice-speech.ts export <name> --to <folder> [--node <name>]
 //       the reading voice `<name>` written into `<folder>` as a voice a repository carries: `reference.wav`, its
-//       `lora.pt` turned into `adapter.safetensors` on a voice node, and a `voice.toml` draft to be completed
+//       `adapter.safetensors`, or its `lora.pt` turned into one on a voice node, and a `voice.toml` draft to be completed
 //
 // Every verb but nodes and adapter acts on every node of the voice node list, side by side, unless `--node` names
 // one, and export works on one node. The server listens on the address `[speech_server]` names, on each node's own
@@ -64,8 +65,10 @@ const synthFiles = (names: string[]): Uint8Array[] => names.map((name) => readFi
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
-// The model a voice's `voice.toml` names for this server, and the files a voice is made of.
+// The engines a voice's `voice.toml` names for this server, the converter's and the reader alone, and the files a
+// converted voice is made of.
 const engine = "supertonic-rvc";
+const readerEngine = "s2-pro";
 const voiceFiles = ["voice.toml", "model.pth", "model.index"];
 // What a repository carries of a voice's adapter.
 const safeAdapterFile = "adapter.safetensors";
@@ -238,15 +241,32 @@ async function setCard(node: Node, use: boolean): Promise<void> {
   await mustRun(node.shell, `printf 'header = "Authorization: Bearer %s"\\n' "$(cat ~/${tokenPlace})" | curl -sS -f --max-time ${cardAskMs / 1000} -K - -X POST --data ${shellWord(JSON.stringify({ use }))} ${url}`);
 }
 
-// How many lines each engine of the server makes at once.
-function linesAtOnce(): number {
-  const lines = settings().speech_server?.lines_at_once ?? 1;
+// A count `[speech_server]` names, `otherwise` where it names none.
+function atLeastOne(name: "lines_at_once" | "voices_ready" | "default_voice_after_seconds", otherwise: number): number {
+  const count = settings().speech_server?.[name] ?? otherwise;
 
-  if (!Number.isInteger(lines) || lines < 1) {
-    throw new Error("[speech_server].lines_at_once must be a whole number of 1 or more");
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`[speech_server].${name} must be a whole number of 1 or more`);
   }
 
-  return lines;
+  return count;
+}
+
+// One argument of a unit's `ExecStart`, whole whatever it holds: systemd reads `%` and `$` there as its own.
+const unitWord = (word: string): string => `"${word.replace(/[\\"]/g, "\\$&").replaceAll("%", "%%").replaceAll("$", () => "$$")}"`;
+
+function defaultVoiceArgument(): string {
+  const name = settings().speech_server?.default_voice;
+
+  if (name === undefined) {
+    return "";
+  }
+
+  if (typeof name !== "string" || name === "" || /\p{Cc}/u.test(name)) {
+    throw new Error("[speech_server].default_voice must be a voice's name");
+  }
+
+  return ` ${unitWord(`--default-voice=${name}`)}`;
 }
 
 function unitText(): string {
@@ -260,7 +280,7 @@ function unitText(): string {
     "",
     "[Service]",
     `WorkingDirectory=%h/${VOICE_PLACE}`,
-    `ExecStart=%h/${applioPlace}/.venv/bin/python %h/${VOICE_PLACE}/voice-speech.py --voices %h/${voicesPlace} --applio %h/${applioPlace} --token-file %h/${tokenPlace} --listen ${url.hostname} --port ${url.port || "80"} --reader %h/${readerPlace} --weights %h/${weightsPlace} --compiled %h/${VOICE_PLACE}/compiled --lines-at-once ${linesAtOnce()}`,
+    `ExecStart=%h/${applioPlace}/.venv/bin/python %h/${VOICE_PLACE}/voice-speech.py --voices %h/${voicesPlace} --applio %h/${applioPlace} --token-file %h/${tokenPlace} --listen ${url.hostname} --port ${url.port || "80"} --reader %h/${readerPlace} --weights %h/${weightsPlace} --compiled %h/${VOICE_PLACE}/compiled --lines-at-once ${atLeastOne("lines_at_once", 1)} --voices-ready ${atLeastOne("voices_ready", 2)}${defaultVoiceArgument()} --default-voice-after ${atLeastOne("default_voice_after_seconds", 20)}`,
     // Under WSL the driver's libraries are kept here; a directory that is not there is passed over.
     "Environment=LD_LIBRARY_PATH=/usr/lib/wsl/lib",
     "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib",
@@ -296,6 +316,15 @@ function reads(folder: string): boolean {
     return (Bun.TOML.parse(readFileSync(join(folder, "voice.toml"), "utf8")) as { reading?: unknown }).reading !== undefined;
   } catch {
     return false;
+  }
+}
+
+// The engine a voice folder's `voice.toml` names; none where it does not read.
+function engineOf(folder: string): unknown {
+  try {
+    return (Bun.TOML.parse(readFileSync(join(folder, "voice.toml"), "utf8")) as { engine?: unknown }).engine;
+  } catch {
+    return undefined;
   }
 }
 
@@ -454,19 +483,26 @@ async function install(): Promise<void> {
     fail("install takes a voice's name, one plain folder name, and --from <folder>");
   }
 
+  const named = engineOf(from);
+  const alone = named === readerEngine;
   const reading = reads(from);
-  const needed = reading ? [...voiceFiles, referenceFile] : voiceFiles;
+  const needed = alone ? ["voice.toml", referenceFile] : reading ? [...voiceFiles, referenceFile] : voiceFiles;
   const missing = needed.filter((file) => !existsSync(join(from, file)));
+
+  if (!alone && named !== engine && existsSync(join(from, "voice.toml"))) {
+    fail(`${from}/voice.toml does not name the engine ${engine} or ${readerEngine}`);
+  }
 
   if (missing.length > 0) {
     fail(`${from} holds no ${missing.join(" and no ")}`);
   }
 
-  if ((Bun.TOML.parse(readFileSync(join(from, "voice.toml"), "utf8")) as { engine?: unknown }).engine !== engine) {
-    fail(`${from}/voice.toml does not name the engine ${engine}`);
+  if (alone && !reading) {
+    fail(`${from}/voice.toml gives no [reading] table`);
   }
 
-  const files = reading && existsSync(join(from, adapterFile)) ? [...needed, adapterFile] : needed;
+  const adapter = alone ? safeAdapterFile : reading ? adapterFile : null;
+  const files = adapter !== null && existsSync(join(from, adapter)) ? [...needed, adapter] : needed;
 
   // Said before anything is kept: without the server's address the install could not be confirmed.
   address();
@@ -491,7 +527,10 @@ async function install(): Promise<void> {
     await push(node);
 
     if (!(await installedVoices(node)).includes(name)) {
-      throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect, and a speed or intonation it gives, and every value of its [reading] and [effect] tables, must be within range (the server's journal says which)`);
+      const needs = alone ? "takes no [effect], and every value of its [reading] table must be within range"
+        : "needs base_voice, language, f0_median_hz, index_rate and protect, and a speed or intonation it gives, and every value of its [reading] and [effect] tables, must be within range";
+
+      throw new Error(`the server does not list ${name}: its voice.toml ${needs} (the server's journal says which)`);
     }
 
     say(node, `${name} is installed and the server lists it`);
@@ -549,7 +588,9 @@ async function exportVoice(): Promise<void> {
   const said = Bun.TOML.parse(readFileSync(join(from, "voice.toml"), "utf8")) as { language?: string; reading: object };
   let adapter: Uint8Array | null = null;
 
-  if (existsSync(join(from, adapterFile))) {
+  if (existsSync(join(from, safeAdapterFile))) {
+    adapter = readFileSync(join(from, safeAdapterFile));
+  } else if (existsSync(join(from, adapterFile))) {
     const node = argValue("--node") ?? (await voiceNodeNames())[0];
 
     if (node === undefined) {
@@ -557,10 +598,10 @@ async function exportVoice(): Promise<void> {
     }
 
     adapter = await safeAdapter({ name: node, shell: await voiceNodeShell(node) }, join(from, adapterFile));
+  }
 
-    if (adapter.length > mostAdapterBytes) {
-      fail(`the adapter is ${adapter.length} bytes, and a repository voice carries ${mostAdapterBytes} at most`);
-    }
+  if (adapter !== null && adapter.length > mostAdapterBytes) {
+    fail(`the adapter is ${adapter.length} bytes, and a repository voice carries ${mostAdapterBytes} at most`);
   }
 
   const files = [{ name: referenceFile, bytes: readFileSync(join(from, referenceFile)) as Uint8Array }];

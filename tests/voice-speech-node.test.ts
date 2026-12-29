@@ -378,6 +378,64 @@ test("an install of a reading voice needs its clip, sets the node up and lays th
   expect(read(join(home("n1"), "bmo-voice/speech-voices/kept/lora.pt"))).toBe("adapter");
 });
 
+test("an install of a voice the reader alone speaks takes its clip and table, with an adapter or without", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  const from = join(scratch, "read alone");
+  const held = (name: string) => readdirSync(join(home("n1"), "bmo-voice/speech-voices", name)).sort();
+  write(join(from, "voice.toml"), `engine = "s2-pro"\n${reading}`);
+
+  const refused = await run("install", "alone", "--from", from);
+
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain("holds no reference.wav");
+  expect(readdirSync(join(scratch, "data/voice/speech-voices"))).toEqual(["kept"]);
+
+  write(join(from, "reference.wav"), "clip");
+
+  expect((await run("install", "plain", "--from", from)).stderr).toBe("");
+  expect(held("plain")).toEqual(["reference.wav", "voice.toml"]);
+
+  write(join(from, "adapter.safetensors"), "adapter");
+
+  expect((await run("install", "adapted", "--from", from)).stderr).toBe("");
+  expect(held("adapted")).toEqual(["adapter.safetensors", "reference.wav", "voice.toml"]);
+
+  const to = join(scratch, "exported");
+
+  expect((await run("export", "adapted", "--to", to)).stderr).toBe("");
+  expect(read(join(to, "adapter.safetensors"))).toBe("adapter");
+
+  write(join(from, "voice.toml"), `engine = "another"\n${reading}`);
+
+  expect((await run("install", "other", "--from", from)).stderr).toContain("does not name the engine");
+});
+
+test("a push tells the unit how many voices to keep ready and which to return to, and refuses a number below 1", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  const unit = () => read(join(home("n1"), ".config/systemd/user/bmo-voice-speech.service"));
+  const file = join(scratch, "settings.toml");
+  const plain = read(file);
+
+  expect((await run("push")).code).toBe(0);
+  expect(unit()).toContain("--voices-ready 2 --default-voice-after 20\n");
+
+  writeFileSync(file, `${plain}voices_ready = 3\ndefault_voice = 'a "quiet" 100% $voice'\ndefault_voice_after_seconds = 45\n`);
+
+  expect((await run("push")).code).toBe(0);
+  expect(unit()).toContain('--voices-ready 3 "--default-voice=a \\"quiet\\" 100%% $$voice" --default-voice-after 45\n');
+
+  for (const name of ["voices_ready", "default_voice_after_seconds"]) {
+    writeFileSync(file, `${plain}${name} = 0\n`);
+
+    const refused = await run("push");
+
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(`[speech_server].${name} must be a whole number of 1 or more`);
+  }
+});
+
 test("the reader's weights are carried only where the node's copy is missing or another one", async () => {
   const node = home("n1");
   const snapshot = join(scratch, "snapshot");

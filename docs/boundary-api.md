@@ -288,8 +288,8 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 
 - **A speech server on a node that is starting or getting ready** is waited for. A line whose connection it refuses is
   asked of it again every second for `server_restart_seconds`, 30. One with no first sound for 5 s has the node's
-  `GET /v1/card` asked every 5 s, and each answer that the reader is `preparing` starts the line clock again, within
-  the speech answer's clock.
+  `GET /v1/card` asked every 5 s, and each answer that the reader is `preparing`, getting ready or making the weights
+  of a line's voice, starts the line clock again, within the speech answer's clock.
 - **A line that does not sound on the line clock,** or that its speech API answers 503, fails with one English
   sentence: what happened, the moment with its UTC offset since which no line has sounded, and why the latest one did
   not, which is the reason its card was waited on, or that the card is granted and the voice's reader does not stand
@@ -1479,7 +1479,7 @@ tool」).
 | `synth` | optional, the folder of the engine's Python side, `synth/` where it is not in the release |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `voice_source` | optional, where an account's voice's files are fetched from in place of `https://raw.githubusercontent.com`; a test's own |
-| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」), and `lines_at_once?`, how many lines each of its engines makes at once, 1 where none is named and refused below 1 |
+| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」), `lines_at_once?`, how many lines each of its engines makes at once, 1 where none is named; `voices_ready?`, how many voices' weights its reader keeps ready, 2 where none is named; `default_voice?`, the voice its reader stands on with no line in hand; and `default_voice_after_seconds?`, how long after another voice's last line it returns to it, 20 where none is named (`docs/voice-plan.md`, 「The reader」); a number below 1 is refused |
 | `[units.receiver]` | optional, `address` of the receiver a screen's rooms are asked of |
 | `print_key_file` | optional, the file under the data root's `env/` whose token the voice prints are sealed under (「Voice prints」); where none is named, no print is kept |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |

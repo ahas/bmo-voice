@@ -42,6 +42,15 @@ pub struct SpeechServer {
   /// none is named.
   #[serde(default)]
   pub lines_at_once: Option<NonZeroU32>,
+  /// How many voices' weights its reader keeps ready, handed to it the same way: 2 where none is named.
+  #[serde(default)]
+  pub voices_ready: Option<NonZeroU32>,
+  /// The voice its reader stands on with no line in hand; where none is named the server picks one.
+  #[serde(default)]
+  pub default_voice: Option<String>,
+  /// How long after another voice's last line the reader returns to that voice: 20 where none is named.
+  #[serde(default)]
+  pub default_voice_after_seconds: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

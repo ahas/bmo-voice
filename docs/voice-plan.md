@@ -411,7 +411,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | `POST /v1/audio/alignments` with `audio`, a WAV or an OGG/Opus in base64, and `units`, the words said in it | `{marks: [{text, start_ms, end_ms}]}`, a mark a unit; 422 `unreadable-sound` or 503 `aligner-away` |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
-| `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty. The `GET` also answers `reader`: `preparing`, `prepared`, `failed`, or null where no reader is to stand |
+| `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty. The `GET` also answers `reader`: `preparing` while the reader gets onto the card or a line waits for a voice's weights to be made, `prepared`, `failed`, or null where no reader is to stand |
 
 - **Words are timed by Qwen3-ForcedAligner on the processor** (`synth/aligner.py`, its model in the child
   `synth/voice-aligner.py` at the lowest priority), so no hearing or line waits on it. The child stands from the
@@ -534,10 +534,11 @@ words the voice is handed, a caller's own `spoken` among them, do not.
     carries one, its files left, then does as `lay`. Every deployment runs it once the service answers
     (`docs/deploy.md`).
   - `export <name> --to <folder>` writes a voice with a `[reading]` table as one a repository carries: its
-    `reference.wav`, its `lora.pt` turned into `adapter.safetensors` in the Applio environment of a voice node
-    (`synth/adapter_export.py`), and a `voice.toml` draft whose description, source and license its maker fills in.
-  - `install <name> --from <folder>` keeps a voice's files in the data root's folder, builds on each node what it
-    lacks as `sync` does, pushes and asks each server to list the name; `voices` and `health` ask the running servers;
+    `reference.wav`, its `adapter.safetensors`, or its `lora.pt` turned into one in the Applio environment of a voice
+    node (`synth/adapter_export.py`), and a `voice.toml` draft whose description, source and license its maker fills in.
+  - `install <name> --from <folder>` keeps a voice's files in the data root's folder, a converted voice's or those of
+    a voice the reader alone speaks (`voice.toml` with its `[reading]` table, `reference.wav`, and
+    `adapter.safetensors` where it has one), builds on each node what it lacks as `sync` does, pushes and asks each server to list the name; `voices` and `health` ask the running servers;
     `nodes` shows the list.
   - `adapter` answers the card master: `install` puts the node last on the list, runs `sync` on it, enables its unit
     and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
@@ -560,8 +561,11 @@ stream as the reader makes it. A line, `pcm` or `opus`, waits up to 600 s for th
 the reader makes nothing of it, at once where the card is banned, the node has no place for the server or the server has
 no reader. A load under way is finished before the card is handed on, and ended after 300 s. While lines that have made
 no sound wait, the card is asked about with the longest of their waits. The reader is put up with
-the card for the voice of a waiting line, else for a reading voice of the engine `supertonic-rvc` ahead of one of
-`s2-pro`. The converter leaves the card once the reader stands, and the card hearer stays on it. A line that is the mark of
+the card for the voice of a waiting line, else for the default voice: the one `[speech_server].default_voice` names,
+and where none of the reading voices is so named, one of the engine `supertonic-rvc` ahead of one of `s2-pro`. With no
+line in hand the server returns the reader to the default voice `[speech_server].default_voice_after_seconds` seconds,
+20 where none is named, after the last line, where another voice was said since it last stood; and at once where the
+reading voices or their adapters on the node differ from those it was told of. The converter leaves the card once the reader stands, and the card hearer stays on it. A line that is the mark of
 laughter (「Written laughter and crying」) is the reader's in the same way, and is `reader-away` for a voice with no
 `[reading]` table.
 
@@ -571,8 +575,9 @@ A request's `passage` names the answer its line is a sentence of. `synth/voice-r
 environment, told over its standard input when it may use the card; its adapter is folded in, the slow model
 quantized to int4 and the fast one to int8. An `adapter.safetensors` is read as safetensors alone and holds nothing
 but `lora_A` and `lora_B` pairs of the slow model's layers, of rank 64 at most, with a finite `scale` in its metadata.
-A change of voice between two that fold the same adapter, none among them, reads the new clip alone and keeps the
-model. What it works out without torch is `synth/reading.py`, and `synth/stray.py` judges its sound.
+A change of voice keeps the model, the codec and the compiled frame step: where the two fold another adapter the new
+one's weights are written into the standing model a layer at a time, and each voice's clip is encoded once. What it
+works out without torch is `synth/reading.py`, and `synth/stray.py` judges its sound.
 
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
   one before; an abbreviation or an initial ends no sentence. With `breaths`, a sentence is breathed in before once 20
@@ -603,6 +608,13 @@ model. What it works out without torch is `synth/reading.py`, and `synth/stray.p
   the order they came, a talk's in the order they are played; the rest stand in line, each getting sound again once it has
   had none for 180 s, so that no caller gives it up as silent. A line of no talk that turn lines keep standing gets
   sound every 5 s.
+- **Voices' weights are kept ready in host memory,** pinned, for up to `[speech_server].voices_ready` adapters, 2
+  where none is named and refused below 1: the default voice's first, then those used last. With one adapter or a
+  number of 1 none is kept. They are made a layer at a time while no line or command waits. A voice with a copy changes
+  in a few seconds at most; one without has its weights made from the checkpoint, the reader meanwhile answering
+  `preparing`, so any number of voices is spoken.
+- **6 GiB of the node's memory is left available** (`MemAvailable`): a copy is made only where that much stays after
+  it, and the least recently used goes where less is left.
 - **Leaving the card** keeps the weights and every line in host memory, and coming back refills the same storage, so the
   compiled frame step stands; compiled kernels are kept in `bmo-voice/compiled`.
 

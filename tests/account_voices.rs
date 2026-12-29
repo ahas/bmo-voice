@@ -169,6 +169,9 @@ async fn engine(scratch: &Scratch) -> Engine {
   context.settings.address = format!("http://{speech_at}");
   context.settings.speech_server = Some(SpeechServer {
     lines_at_once: None,
+    voices_ready: None,
+    default_voice: None,
+    default_voice_after_seconds: None,
     address: "http://127.0.0.1:9".to_owned(),
   });
   context.shelf.lay = Arc::new(Layer(Arc::clone(&laid)));
