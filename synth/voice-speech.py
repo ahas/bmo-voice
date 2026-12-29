@@ -43,7 +43,9 @@ it is played before, so the line the talk is playing is made first.
 A voice with a `[reading]` table is spoken by the reader alone (`voice-reader.py`, run through `narrator.py`), which the
 server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. Its
 lines wait up to 600 s for the reader and are a `503 reader-away` where it makes nothing of them, at once where the card
-is banned or the node has no place for the server. A converted voice's line
+is banned or the node has no place for the server. With no line in hand the reader stands on the default voice: the one
+`--default-voice` names, returned to `--default-voice-after` seconds after another voice's last line, with up to
+`--voices-ready` voices' weights kept ready by the reader. A converted voice's line
 in a language Supertonic does not read is a `400 unspoken-language`.
 A line that is the mark of laughter alone is the reader's in the same way: it is a `503 reader-away` for a voice with no
 `[reading]` table.
@@ -61,6 +63,7 @@ beside which `reference.wav` stands (and `lora.pt` where the voice has an adapte
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
            [--reader <fish-speech> --weights <dir> --compiled <dir>] [--lines-at-once <n>]
+           [--voices-ready <n>] [--default-voice <name>] [--default-voice-after <seconds>]
 
 The aligner is told by `ALIGNER_WORD_CONFIDENCE` and `ALIGNER_LINE_CONFIDENCE`, the least the model's score of a word's
 time and of a whole line may be for it to be taken.
@@ -196,6 +199,8 @@ READ_RATE = 44_100
 READER_WAIT_S = float(os.environ.get("BMO_READER_WAIT_S", "600"))
 # How often the maker asks whether the turn carries on while the reader has lines in hand.
 KEEP_S = float(os.environ.get("BMO_READER_KEEP_S", "1"))
+# How often the reader is looked at for its return to the default voice.
+LOOK_S = float(os.environ.get("BMO_READER_LOOK_S", "1"))
 
 
 class Gone(Exception):
@@ -405,7 +410,7 @@ def voice_named(voices: Path, name: str) -> Voice:
         raise Refused(404, "voice-not-installed", f"there is no voice {name}: {why}") from None
 
 
-def installed(voices: Path) -> list[str]:
+def installed(voices: Path, told=journal) -> list[str]:
     names = []
 
     for folder in sorted(voices.iterdir()) if voices.is_dir() else []:
@@ -415,7 +420,7 @@ def installed(voices: Path) -> list[str]:
         try:
             voice_at(folder)
         except (OSError, ValueError) as why:
-            journal(f"{folder.name} is no voice: {why}")
+            told(f"{folder.name} is no voice: {why}")
             continue
 
         names.append(folder.name)
@@ -1168,13 +1173,19 @@ class Service:
         self.narrator = None
         self.narrating: list[Waiting] = []
         self.narrating_lock = threading.Lock()
+        self.default_voice = args.default_voice
+        self.default_voice_after = args.default_voice_after
+        # When the last line of the reader was done, and the voices it was last told there are.
+        self.quiet_since = time.monotonic()
+        self.reader_offered: list = []
 
         if args.reader is not None:
             fish = Path(args.reader).resolve()
             self.narrator = Narrator(
                 [str(fish / ".venv/bin/python"), str(Path(__file__).resolve().parent / "voice-reader.py"),
                  "--fish", str(fish), "--base", str(Path(args.weights).resolve()),
-                 "--compiled", str(Path(args.compiled).resolve()), "--lines-at-once", str(args.lines_at_once)],
+                 "--compiled", str(Path(args.compiled).resolve()), "--lines-at-once", str(args.lines_at_once),
+                 "--voices-ready", str(args.voices_ready)],
                 on_ready=self.narrator_stands, on_lost=self.narrator_lost, log=journal,
             )
 
@@ -1216,6 +1227,9 @@ class Service:
         self.producer.start()
         self.card.start()
 
+        if self.narrator is not None:
+            threading.Thread(target=self._keep_default, daemon=True, name="reader-default").start()
+
     def _widen(self, predictor) -> None:
         """Applio takes no intonation of its own, so the curve its pitch reader answers is widened before Applio
         shifts it. The class is wrapped, since a converter that changes voices makes its readers anew."""
@@ -1226,8 +1240,14 @@ class Service:
 
         predictor.get_f0 = get_f0
 
-    def _installed_voices(self) -> list[Voice]:
-        return [voice_at(self.voices / name) for name in installed(self.voices)]
+    def _installed_voices(self, told=journal) -> list[Voice]:
+        return [voice_at(self.voices / name) for name in installed(self.voices, told)]
+
+    def _reading_voices(self, told=journal) -> list[Voice]:
+        """The installed voices the reader speaks, the default first: the one named for it, and where none of them is,
+        one of the engine `supertonic-rvc` ahead of one of `s2-pro`."""
+        return sorted((voice for voice in self._installed_voices(told) if voice.reading is not None),
+                      key=lambda voice: (voice.folder.name != self.default_voice, voice.engine == READ_ENGINE))
 
     def _warm_voice(self) -> Voice | None:
         return next((voice for voice in self._installed_voices() if voice.conversion is not None), None)
@@ -1293,7 +1313,10 @@ class Service:
         with self.reader_lock:
             self._drop_reader()
 
-        self.narrator.load(narrated(voice))
+        voices = self._reading_voices()
+
+        if self.narrator.load(narrated(voice), [narrated(one) for one in voices]):
+            self.reader_offered = offered(voices)
 
     def _load_narrator_where_held(self, voice: Voice) -> None:
         with self.card.card_lock:
@@ -1301,15 +1324,49 @@ class Service:
                 self._load_narrator(voice)
 
     def _reading_voice(self) -> Voice | None:
-        """The voice the reader is put up for: that of the longest waiting line, and with no line one of the engine
-        `supertonic-rvc` ahead of one of `s2-pro`."""
+        """The voice the reader is put up for: that of the longest waiting line, and with no line the default."""
         with self.narrating_lock:
             if self.narrating:
                 return self.narrating[0].voice
 
-        reading = [voice for voice in self._installed_voices() if voice.reading is not None]
+        return next(iter(self._reading_voices()), None)
 
-        return min(reading, key=lambda voice: voice.engine == READ_ENGINE, default=None)
+    def _keep_default(self) -> None:
+        while True:
+            time.sleep(LOOK_S)
+
+            try:
+                self._turn_to_default()
+            except Exception as failure:
+                journal(f"the return to the default voice faulted: {type(failure).__name__}: {failure}")
+
+    def _turn_to_default(self) -> None:
+        """A reader that stands with no line in hand is turned to the default voice: after a quiet spell where another
+        voice may stand, and at once where the voices or their adapters are not those it was told of."""
+        with self.card.card_lock:
+            if not (self.card.ready() and self.narrator.ready()):
+                return
+
+            with self.narrating_lock:
+                if self.narrating:
+                    return
+
+                quiet = time.monotonic() - self.quiet_since >= self.default_voice_after
+
+            # A folder that is no voice is journalled where a line or the card asks, not at every look.
+            voices = self._reading_voices(told=lambda _: None)
+
+            if not voices:
+                return
+
+            now = offered(voices)
+            strayed = self.narrator.voiced != {str(voices[0].folder)}
+
+            if now == self.reader_offered and not (quiet and strayed):
+                return
+
+            if self.narrator.turn_to(narrated(voices[0]), [narrated(one) for one in voices]):
+                self.reader_offered = now
 
     def narrator_stands(self) -> None:
         """The reader is on the card: the converter leaves it to make the room."""
@@ -1368,6 +1425,7 @@ class Service:
     def narrated_line_done(self, waiting: Waiting) -> None:
         with self.narrating_lock:
             self.narrating.remove(waiting)
+            self.quiet_since = time.monotonic()
 
         self.producer.wake()
 
@@ -1725,6 +1783,12 @@ def narrated(voice: Voice, language: str | None = None) -> dict:
     return {"folder": str(voice.folder), "adapter": str(voice.adapter), "reference_words": reading.reference_words,
             "temperature": reading.temperature, "top_p": reading.top_p, "breaths": reading.breaths,
             "names": [] if language else list(reading.names)}
+
+
+def offered(voices: list[Voice]) -> list:
+    """What tells one set of the reader's voices from another: each one's folder, words and adapter file."""
+    return [(voice.folder, voice.reading.reference_words,
+             voice.adapter.stat().st_mtime_ns if voice.adapter.is_file() else None) for voice in voices]
 
 
 class OggWriter:
@@ -2182,6 +2246,15 @@ def one_or_more(said: str) -> int:
     return number
 
 
+def above_zero(said: str) -> float:
+    number = float(said)
+
+    if not number > 0:
+        raise argparse.ArgumentTypeError(f"{number} is not above 0")
+
+    return number
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--voices")
@@ -2194,6 +2267,9 @@ def main() -> int:
     parser.add_argument("--weights")
     parser.add_argument("--compiled")
     parser.add_argument("--lines-at-once", type=one_or_more, default=1)
+    parser.add_argument("--voices-ready", type=one_or_more, default=1)
+    parser.add_argument("--default-voice")
+    parser.add_argument("--default-voice-after", type=above_zero, default=20)
     args = parser.parse_args()
 
     if None in (args.voices, args.applio, args.token_file, args.listen, args.port):

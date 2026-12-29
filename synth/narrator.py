@@ -59,6 +59,10 @@ class Narrator:
         # Whether the process that runs has stood on the card, and whether the last one ended while loading.
         self.stood = False
         self.failed = False
+        # Whether weights are being made for something that waits, and the folders of the voices the reader has been
+        # told of since it was last stood on one: it stands on one of them.
+        self.building = False
+        self.voiced: set[str] = set()
 
     def ready(self) -> bool:
         with self.changed:
@@ -69,10 +73,10 @@ class Narrator:
             return self.state == LOADING
 
     def standing(self) -> str:
-        """`prepared` once the running process has stood on the card, on it or parked; `failed` where a load ended it
-        and none has begun since; `preparing` otherwise."""
+        """`prepared` once the running process has stood on the card, on it or parked, and makes no weights something
+        waits for; `failed` where a load ended it and none has begun since; `preparing` otherwise."""
         with self.changed:
-            if self.stood:
+            if self.stood and not self.building:
                 return "prepared"
 
             return "failed" if self.failed else "preparing"
@@ -81,11 +85,12 @@ class Narrator:
         with self.changed:
             return self.state in (LOADING, READY, PARKING)
 
-    def load(self, voice: dict) -> None:
-        """The reader started where none runs and told to stand on the card for `voice`; answered later."""
+    def load(self, voice: dict, voices: list[dict]) -> bool:
+        """The reader started where none runs and told to stand on the card for `voice`, `voices` being all there are,
+        the default first; answered later. Whether it was told."""
         with self.changed:
             if self.state in (LOADING, READY):
-                return
+                return False
 
             self.failed = False
 
@@ -99,16 +104,33 @@ class Narrator:
                     self.changed.notify_all()
                     threading.Thread(target=self.on_lost, daemon=True).start()
 
-                    return
+                    return False
 
                 threading.Thread(target=self._listen, args=(self.process,), daemon=True, name="reader-answers").start()
 
-            self.state = LOADING
-            self.loads += 1
-            watch = threading.Timer(LOAD_WAIT_S, self._overdue, (self.loads,))
-            watch.daemon = True
-            watch.start()
-            self._send({"do": "load", "voice": voice})
+            self._stand(voice, voices)
+
+            return True
+
+    def turn_to(self, voice: dict, voices: list[dict]) -> bool:
+        """A reader that stands ready with no line in hand loaded again, for `voice`. Whether it was told."""
+        with self.changed:
+            if self.state != READY or self.lines:
+                return False
+
+            self._stand(voice, voices)
+
+            return True
+
+    def _stand(self, voice: dict, voices: list[dict]) -> None:
+        # Lines still in the reader go on in their own voices after the load.
+        self.voiced = {voice["folder"]} | (self.voiced if self.lines else set())
+        self.state = LOADING
+        self.loads += 1
+        watch = threading.Timer(LOAD_WAIT_S, self._overdue, (self.loads,))
+        watch.daemon = True
+        watch.start()
+        self._send({"do": "load", "voice": voice, "voices": voices})
 
     def _overdue(self, load: int) -> None:
         with self.changed:
@@ -139,6 +161,7 @@ class Narrator:
             self.asked += 1
             line = Narration(self.asked)
             self.lines[line.id] = line
+            self.voiced.add(voice["folder"])
             self._send({"do": "say", "id": line.id, "text": text, "passage": passage, "live": live, "voice": voice})
 
             return line
@@ -192,9 +215,13 @@ class Narrator:
             if answer["did"] == "ready" and self.state == LOADING:
                 self.state = READY
                 self.stood = True
+                self.building = False
                 threading.Thread(target=self.on_ready, daemon=True).start()
             elif answer["did"] == "parked" and self.state == PARKING:
                 self.state = PARKED
+                self.building = False
+            elif answer["did"] in ("building", "built"):
+                self.building = answer["did"] == "building"
             elif answer["did"] == "failed" and answer["id"] is None:
                 self.log(f"the reader could not stand up: {answer.get('why')}")
 
@@ -220,6 +247,7 @@ class Narrator:
 
         self.failed = self.state == LOADING
         self.stood = False
+        self.building = False
         self.state = GONE
         self.losses += 1
 
