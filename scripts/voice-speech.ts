@@ -12,10 +12,6 @@
 //   bun scripts/voice-speech.ts lay    [--node <name>]   set up what the node lacks or holds another of, then bring what
 //                                                        differs from the last stamp: the voices alone with no restart,
 //                                                        anything else by a push
-//
-// A running server is restarted or stopped only while no live talk stands; `restart`, `stop`, `push`, `sync`, `lay` and
-// `install` go ahead without asking under `--urgent '<why>'`.
-//
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
@@ -29,6 +25,10 @@
 // Every verb but nodes and adapter acts on every node of the voice node list, side by side, unless `--node` names
 // one, and export works on one node. The server listens on the address `[speech_server]` names, on each node's own
 // loopback, and is asked only through that node's shell; with no such table `sync` and `lay` do nothing.
+//
+// A running server is restarted or stopped only while no live talk stands; `restart`, `stop`, `push`, `sync`, `lay` and
+// `install` go ahead without asking under `--urgent '<why>'`.
+
 
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";

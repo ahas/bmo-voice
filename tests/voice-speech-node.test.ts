@@ -124,7 +124,7 @@ function makeNode(node: string, built: boolean): void {
     "#!/bin/sh",
     'echo "$*" >> "$HOME/systemctl.log"',
     'case "$*" in',
-    '  *daemon-reload*) if [ -f "$XDG_RUNTIME_DIR/systemd/user/bmo-voice-speech.service.d/allow-stop.conf" ]; then touch "$HOME/stop-allowed"; else rm -f "$HOME/stop-allowed"; fi;;',
+    '  *daemon-reload*) if grep -Pzq "\\[Unit\\]\\nRefuseManualStop=no\\n" "$XDG_RUNTIME_DIR/systemd/user/bmo-voice-speech.service.d/allow-stop.conf" 2>/dev/null; then touch "$HOME/stop-allowed"; else rm -f "$HOME/stop-allowed"; fi;;',
     '  *ActiveState*--value*) cat "$HOME/unit-state" 2>/dev/null || echo inactive;;',
     '  "--user restart bmo-voice-speech.service") [ -f "$HOME/stop-allowed" ] || exit 4; echo active > "$HOME/unit-state";;',
     '  "--user stop bmo-voice-speech.service") [ -f "$HOME/stop-allowed" ] || exit 4; echo inactive > "$HOME/unit-state";;',
