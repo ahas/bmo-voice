@@ -237,6 +237,8 @@ struct Settled<'a> {
   words: Result<Words, Unheard>,
   /// The embedding of what its voice said, how long that ran, and how long embedding it took in milliseconds.
   print: Result<Option<Vec<f32>>, String>,
+  /// That of what it said while no other voice spoke, where that was enough to prove it anyone's.
+  solo: Result<Option<Vec<f32>>, String>,
   seconds: f64,
   print_ms: u64,
   voice: Tracked,
@@ -423,6 +425,7 @@ impl<'a> Talk<'a> {
         enrolled: &enrolled,
         expected: &expected,
         print: print.as_deref(),
+        solo: None,
         seconds: seconds_of(&spoken),
       };
       let named = context.speakers.guess(&talk, voice, said, Naming::policy(), Instant::now());
@@ -661,7 +664,7 @@ impl<'a> Talk<'a> {
           )
           .await
           .map(|heard| {
-            let people = context.speakers.printed(&talk, heard.tracker, Naming::policy(), now);
+            let people = context.speakers.proven(&talk, heard.tracker, Naming::policy(), now);
             let devices = tracker.tally().background(&people);
 
             (heard, devices, tracker.cost())
@@ -896,6 +899,7 @@ impl<'a> Talk<'a> {
       to,
       unfinished,
       spoken,
+      solo,
       owner,
       opening,
       began,
@@ -912,10 +916,17 @@ impl<'a> Talk<'a> {
         let printing = async {
           let called = Instant::now();
           let print = print_of(context, &spoken).await;
+          let solo = if seconds_of(&solo) * 1000.0 < POLICY.background.proof_ms as f64 {
+            Ok(None)
+          } else if solo.len() == spoken.len() {
+            print.clone()
+          } else {
+            print_of(context, &solo).await
+          };
 
-          (print, called.elapsed().as_millis() as u64)
+          (print, solo, called.elapsed().as_millis() as u64)
         };
-        let (words, (print, print_ms)) = tokio::join!(hearing, printing);
+        let (words, (print, solo, print_ms)) = tokio::join!(hearing, printing);
 
         Settled {
           from,
@@ -923,6 +934,7 @@ impl<'a> Talk<'a> {
           unfinished,
           words,
           print,
+          solo,
           seconds: seconds_of(&spoken),
           print_ms,
           voice,
@@ -1069,11 +1081,13 @@ async fn named(
 ) -> Result<Speaker, String> {
   let context = &served.context;
   let print = settled.print.as_ref().map_err(Clone::clone)?;
+  let solo = settled.solo.as_ref().map_err(Clone::clone)?;
   let enrolled = enrolled_people(context).await?;
   let said = Spoken {
     enrolled: &enrolled,
     expected,
     print: print.as_deref(),
+    solo: solo.as_deref(),
     seconds: settled.seconds,
   };
   let named = context.speakers.name(talk, settled.voice, said, Naming::policy(), Instant::now());

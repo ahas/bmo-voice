@@ -107,6 +107,8 @@ pub struct Said<'a> {
   pub expected: &'a [String],
   /// The embedding of what the voice itself said, none where that was too short to make one.
   pub print: Option<&'a [f32]>,
+  /// The embedding of what it said while no other voice spoke, none where too little of it was said so.
+  pub solo: Option<&'a [f32]>,
   pub seconds: f64,
 }
 
@@ -187,14 +189,14 @@ fn add(sum: &mut Vec<f32>, embedding: &[f32], weight: f32) {
 }
 
 // One voice a talk has heard: the running sum of its embeddings, the key it is bound to once an utterance of it was
-// judged or learned as a person's, whether an utterance of it reached the registration threshold, its number while it
+// judged or learned as a person's, whether what it said alone reached the registration threshold, its number while it
 // was nobody's, and for a voice a tracker tells apart the tracker's number and the seconds it has spoken.
 #[derive(Debug)]
 struct Voice {
   id: u32,
   sum: Vec<f32>,
   key: Option<String>,
-  printed: bool,
+  proven: bool,
   unknown: Option<u32>,
   tracked: Option<u32>,
   seconds: f64,
@@ -227,8 +229,6 @@ struct Naming {
   score: Option<f32>,
   settled: bool,
   sure: bool,
-  /// Whether this part's own score reached the registration threshold.
-  printed: bool,
 }
 
 impl Talk {
@@ -261,7 +261,7 @@ impl Talk {
 
     if let Some(key) = printed {
       voice.key = Some(key.to_owned());
-      voice.printed = true;
+      voice.proven = true;
     }
 
     let who = match &voice.key {
@@ -297,7 +297,7 @@ impl Talk {
       id: self.voices_made,
       sum: Vec::new(),
       key: None,
-      printed: false,
+      proven: false,
       unknown: None,
       tracked: None,
       seconds: 0.0,
@@ -352,7 +352,6 @@ impl Talk {
       score: scores.first().map(|(score, _)| *score),
       settled: key.is_some() || enough,
       sure,
-      printed: printed.is_some(),
     }
   }
 
@@ -371,7 +370,7 @@ impl Talk {
     let one = &mut self.voices[at];
 
     one.tracked = Some(voice.number);
-    one.printed |= naming.printed;
+    one.proven |= said.solo.is_some_and(|solo| registered(said.enrolled, solo, rules));
 
     if let Some(print) = said.print {
       add(&mut one.sum, print, said.seconds as f32);
@@ -404,8 +403,8 @@ impl Talk {
     }
   }
 
-  // The numbers `tracker` gave the voices that reached the registration threshold.
-  fn printed(&self, tracker: u64) -> BTreeSet<u32> {
+  // The numbers `tracker` gave the voices proven a registered person's by what they said alone.
+  fn proven(&self, tracker: u64) -> BTreeSet<u32> {
     if self.tracker != tracker {
       return BTreeSet::new();
     }
@@ -413,7 +412,7 @@ impl Talk {
     self
       .voices
       .iter()
-      .filter(|voice| voice.printed)
+      .filter(|voice| voice.proven)
       .filter_map(|voice| voice.tracked)
       .collect()
   }
@@ -660,11 +659,8 @@ impl Speakers {
 
   /// The numbers, of those the tracker `tracker` gave, whose voices reached the registration threshold in the talk: a
   /// voice named only as one expected, or only learned, is none of them.
-  pub fn printed(&self, talk: &str, tracker: u64, rules: Rules, now: Instant) -> BTreeSet<u32> {
-    self
-      .talks(rules, now)
-      .get(talk)
-      .map_or_else(BTreeSet::new, |held| held.printed(tracker))
+  pub fn proven(&self, talk: &str, tracker: u64, rules: Rules, now: Instant) -> BTreeSet<u32> {
+    self.talks(rules, now).get(talk).map_or_else(BTreeSet::new, |held| held.proven(tracker))
   }
 
   /// Who the tracked voice seems to be while it speaks; the talk stays as it was.

@@ -303,6 +303,7 @@ fn said<'a>(enrolled: &'a [Enrolled], expected: &'a [String], print: &'a [f32], 
     enrolled,
     expected,
     print: Some(print),
+    solo: Some(print),
     seconds,
   }
 }
@@ -398,7 +399,7 @@ fn a_new_trackers_numbers_are_not_the_voices_of_the_one_before() {
 }
 
 #[test]
-fn only_a_voice_over_the_registration_threshold_is_a_known_person_of_the_talk() {
+fn only_a_voice_over_the_registration_threshold_by_what_it_said_alone_is_proven_a_persons() {
   let speakers = Speakers::default();
   let now = Instant::now();
   let enrolled = [person("7", at(0.0))];
@@ -419,6 +420,15 @@ fn only_a_voice_over_the_registration_threshold_is_a_known_person_of_the_talk() 
   // A later part under the threshold takes nothing back.
   name(1, &at(55.0));
 
-  assert_eq!(speakers.printed("talk", VOICE.tracker, RULES, now), BTreeSet::from([1]));
-  assert!(speakers.printed("talk", 2, RULES, now).is_empty());
+  // Over the threshold with another voice in it, and nothing said alone.
+  let mixed = at(10.0);
+  let said_over = Said {
+    solo: None,
+    ..said(&enrolled, &expected, &mixed, 4.0)
+  };
+
+  speakers.name("talk", Tracked { number: 4, ..VOICE }, said_over, RULES, now);
+
+  assert_eq!(speakers.proven("talk", VOICE.tracker, RULES, now), BTreeSet::from([1]));
+  assert!(speakers.proven("talk", 2, RULES, now).is_empty());
 }

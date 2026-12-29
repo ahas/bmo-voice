@@ -116,7 +116,8 @@ sounds_most = 3
 # `utterance_ms` or longer, are counted against each voice heard from `near_ms` before them to their end, unless
 # `same_voice_percent` of what that voice said then was said along with the utterance's speaker. A voice that spoke over
 # `covered_percent` of `covered_least` of a known person's `latest` utterances, or `mostly_percent` of
-# `mostly_least`, is a device's, until a full count holds at most `released_most` it spoke over.
+# `mostly_least`, is a device's, until a full count holds at most `released_most` it spoke over. A known person is a
+# voice whose print of `proof_ms` or more, said while no other voice spoke, reached the registration threshold.
 [background]
 join_ms = 500
 utterance_ms = 1000
@@ -128,6 +129,7 @@ mostly_percent = 80
 mostly_least = 3
 released_most = 2
 same_voice_percent = 80
+proof_ms = 2000
 # A device's speech is told as a sound of at most `sound_most_ms`, within what a caller keeps of the sound sent, and
 # the talk is told the device is gone `gone_ms` after it last spoke.
 sound_most_ms = 20000

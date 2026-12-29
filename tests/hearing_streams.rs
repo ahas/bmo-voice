@@ -1190,7 +1190,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
 
   let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
-  sound(&mut socket, 1_200, FIRST).await;
+  sound(&mut socket, 2_400, FIRST).await;
   sound(&mut socket, 1_600, NOBODY).await;
   assert_eq!(next(&mut socket, "part").await["speaker"]["key"], "tester");
 
@@ -1203,7 +1203,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 4_000, SECOND).await;
   sound(&mut socket, 9_000, NOBODY).await;
   // Nothing is quiet past a device's speech still to be told.
-  events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(492_800))
+  events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(512_000))
     .await;
 
   // Told as a device's from here on: no part and nobody said to speak.
@@ -1211,7 +1211,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 9_000, NOBODY).await;
 
   let events =
-    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(684_800))
+    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(704_000))
       .await;
   let [told] = of(&events, "sound")[..] else {
     panic!("one sound: {events:?}");
@@ -1243,7 +1243,7 @@ async fn a_devices_speech_is_told_as_a_sound_and_the_words_said_over_it_as_parts
   sound(&mut socket, 9_000, NOBODY).await;
 
   let events =
-    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(974_400))
+    events_until(&mut socket, |event| event["type"] == "quiet" && event["to"].as_u64() >= Some(993_600))
       .await;
   let parts = of(&events, "part");
 
