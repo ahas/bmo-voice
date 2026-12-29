@@ -353,6 +353,7 @@ class Line:
     judged: bool = True
     judge: stray.Judge | None = None
     place: stray.Place | None = None
+    hearing: reading.Hearing | None = None
 
 
 class Mouth:
@@ -440,6 +441,8 @@ class Mouth:
         self.bias = torch.full((1, 1, config.vocab_size), float("-inf"), device="cuda", dtype=torch.bfloat16)
         self.bias[0, 0, config.semantic_begin_id:config.semantic_end_id + 1] = 0
         self.bias[0, 0, self.end] = 0
+        self.barred_bias = self.bias.clone()
+        self.barred_bias[0, 0, self.end] = float("-inf")
 
         if self.step is None:
             self.step = FrameStep()
@@ -467,7 +470,7 @@ class Mouth:
 
         with torch.inference_mode():
             self.random_from(SEED)
-            self.fill(clip, 0, *self.sampling_of(voice))
+            self.fill(clip, 0, *self.sampling_of(voice), self.bias)
 
     def warm(self, voice: dict) -> None:
         """A short line read and thrown away, so the step is compiled and captured before the reader says it is ready."""
@@ -495,7 +498,7 @@ class Mouth:
             if line.said is not None:
                 line.cur, line.position, line.previous = line.cur.cpu(), line.position.cpu(), line.previous.cpu()
 
-        self.bias = self.bias.cpu()
+        self.bias, self.barred_bias = self.bias.cpu(), self.barred_bias.cpu()
         self.parked = []
 
         for storage in card_storages([self.model, self.codec]):
@@ -513,7 +516,7 @@ class Mouth:
             storage.copy_(held)
 
         self.parked = None
-        self.bias = self.bias.cuda()
+        self.bias, self.barred_bias = self.bias.cuda(), self.barred_bias.cuda()
 
         for line in self.lines_parked:
             if line.said is not None:
@@ -575,7 +578,10 @@ class Mouth:
 
         torch.manual_seed(seed)
 
-    def fill(self, tokens: np.ndarray, start: int, temperature, top_p):
+    def bias_of(self, line: Line):
+        return self.barred_bias if line.hearing.end_barred else self.bias
+
+    def fill(self, tokens: np.ndarray, start: int, temperature, top_p, bias):
         """The positions of `tokens` from `start` on written into the cache; answers the frame sampled after them."""
         import torch
         from fish_speech.models.text2semantic.inference import decode_one_token_ar
@@ -584,7 +590,7 @@ class Mouth:
         end = tokens.shape[1]
 
         return decode_one_token_ar(self.model, asked, torch.arange(start, end, device="cuda"), temperature, top_p, TOP_K,
-                                   self.bias, None, None, kv_len=end).clone().view(1, self.rows, 1)
+                                   bias, None, None, kv_len=end).clone().view(1, self.rows, 1)
 
     def caches(self) -> list:
         return [layer.attention.kv_cache for layer in self.model.layers]
@@ -662,7 +668,8 @@ class Mouth:
         else:
             torch.cuda.set_rng_state(line.random)
 
-        line.cur = self.fill(tokens, start, *line.sampling)
+        line.hearing = reading.Hearing()
+        line.cur = self.fill(tokens, start, *line.sampling, self.bias_of(line))
         line.position = torch.tensor([tokens.shape[1]], device="cuda", dtype=torch.int)
         line.previous = torch.zeros((self.rows, self.ras()), dtype=torch.int, device="cuda")
         line.random = torch.cuda.get_rng_state()
@@ -683,7 +690,7 @@ class Mouth:
         strand = line.strand
         tokens = np.concatenate((line.prompt, kept), axis=1)
         start = min(reading.first_difference(strand.tokens, tokens), strand.fed, tokens.shape[1] - 1)
-        line.cur = self.fill(tokens, max(self.clip, start), *line.sampling)
+        line.cur = self.fill(tokens, max(self.clip, start), *line.sampling, self.bias_of(line))
         line.random = torch.cuda.get_rng_state()
         strand.fed = tokens.shape[1]
         strand.tokens = np.concatenate((tokens, line.cur[0].cpu().numpy()), axis=1)
@@ -703,6 +710,17 @@ class Mouth:
 
         del line.levels[frames:]
         line.made = min(line.made, frames)
+
+    def reread(self, line: Line) -> None:
+        """The bundle that made nothing audible taken back to its start, its judge with it."""
+        self.again(line, line.prompt[:, :0])
+
+        if line.judge is not None:
+            line.strand.reference.back(line.judge.first.mark)
+            line.judge = stray.Judge(line.strand.reference)
+
+        line.place = None
+        journal(f"a bundle made no sound, so it is read again, time {line.hearing.rereadings}")
 
     def judged(self, line: Line, sound: np.ndarray, ahead_of_playing) -> tuple[np.ndarray, bool]:
         """What of the sound may go out, and whether the bundle was taken back to be read again. A stray sound is read
@@ -782,7 +800,7 @@ class Mouth:
 
                     break
 
-                made = self.step(self.model, line.cur, line.position, *line.sampling, self.bias, line.previous)
+                made = self.step(self.model, line.cur, line.position, *line.sampling, self.bias_of(line), line.previous)
                 line.cur = made.clone().view(1, self.rows, 1)
                 strand.fed += 1
                 line.position += 1
@@ -814,6 +832,12 @@ class Mouth:
 
                 if ended:
                     sound = np.concatenate((sound, line.judge.finish()))
+
+            line.hearing.take(sound)
+
+            if ended and line.hearing.reread():
+                self.reread(line)
+                ended = False
 
             if ended:
                 if line.made:

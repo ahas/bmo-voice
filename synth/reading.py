@@ -1,6 +1,6 @@
 """What the reader (`voice-reader.py`) works out without torch: how a line is cut into the bundles read at once and
-where it breathes in, whose turn a block is, what of a reading is carried into the next, and where a line's sound
-starts."""
+where it breathes in, whose turn a block is, what of a reading is carried into the next, where a line's sound
+starts and whether a bundle that made none is read again."""
 
 import collections
 import math
@@ -62,6 +62,8 @@ WINDOW = RATE // 100
 AUDIBLE_RMS = 10 ** (-45 / 20)
 LEAD = 2 * WINDOW
 HELD_WINDOWS = 20
+# The times a bundle that ends with nothing audible is read again.
+REREADINGS = 3
 
 
 def adapter_scale(shapes: dict, metadata: dict | None) -> float:
@@ -469,6 +471,46 @@ class Turns:
         return turns
 
 
+def audible_windows(sound: np.ndarray) -> np.ndarray:
+    """Which of the sound's whole 10 ms windows can be heard."""
+    windows = sound[:len(sound) // WINDOW * WINDOW].reshape(-1, WINDOW)
+
+    return np.flatnonzero(np.sqrt(np.mean(windows.astype(np.float64) ** 2, axis=1)) > AUDIBLE_RMS)
+
+
+class Hearing:
+    """Whether anything of one bundle could be heard, and so whether it is read again, its end barred until then."""
+
+    def __init__(self) -> None:
+        self.heard = False
+        self.rereadings = 0
+        # The samples short of a window, heard with the sound that follows.
+        self.rest = np.zeros(0, dtype=np.float32)
+
+    def take(self, sound: np.ndarray) -> None:
+        """A block of the bundle's sound that may go out."""
+        if self.heard:
+            return
+
+        sound = np.concatenate((self.rest, sound))
+        self.heard = bool(audible_windows(sound).size)
+        self.rest = sound[len(sound) // WINDOW * WINDOW:]
+
+    def reread(self) -> bool:
+        """Whether the bundle that has ended is to be read again, that reading counted."""
+        if self.heard or self.rereadings >= REREADINGS:
+            return False
+
+        self.rereadings += 1
+        self.rest = np.zeros(0, dtype=np.float32)
+
+        return True
+
+    @property
+    def end_barred(self) -> bool:
+        return self.rereadings > 0 and not self.heard
+
+
 class Opening:
     """The start of a line's sound: the silence before it cut, and what follows held until enough of it can be heard
     that playing it does not run dry."""
@@ -483,7 +525,7 @@ class Opening:
             return audio
 
         self.held = np.concatenate((self.held, audio))
-        audible = self._audible()
+        audible = audible_windows(self.held)
 
         if audible.size == 0:
             self.held = self.held[max(0, len(self.held) // WINDOW * WINDOW - LEAD):]
@@ -504,10 +546,4 @@ class Opening:
         """What is still held at the line's end: all of it where any of it can be heard."""
         out, self.held = self.held, np.zeros(0, dtype=np.float32)
 
-        return out if self.open or self._audible(out).size else np.zeros(0, dtype=np.float32)
-
-    def _audible(self, sound: np.ndarray | None = None) -> np.ndarray:
-        sound = self.held if sound is None else sound
-        windows = sound[:len(sound) // WINDOW * WINDOW].reshape(-1, WINDOW)
-
-        return np.flatnonzero(np.sqrt(np.mean(windows.astype(np.float64) ** 2, axis=1)) > AUDIBLE_RMS)
+        return out if self.open or audible_windows(out).size else np.zeros(0, dtype=np.float32)

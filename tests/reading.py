@@ -5,7 +5,8 @@ and a live talk's playing line stays ahead of its playing while its other lines 
 an answer's later sentence among them waiting for the one before it alone;
 the end of a reading is carried on from at a pause near where its words are counted to start; the last four answers are
 carried; and a line's sound starts at its first audible window, held until 0.2 s of it can be heard,
-its blocks small until 0.5 s of it has gone out. What `synth/stray.py` judges of the sound, on made tones and noise: a
+its blocks small until 0.5 s of it has gone out; a bundle that
+made no sound is read again, its end barred until something is heard. What `synth/stray.py` judges of the sound, on made tones and noise: a
 breath that rings high, a long breath and a syllable far above the voice are found, a plain breath, a rising voice and a
 soft ending go out as they came, and a place read three times over is muted or goes out in its lowest reading.
 
@@ -419,6 +420,49 @@ class OpeningTest(unittest.TestCase):
 
     def test_a_line_is_read_in_small_blocks_until_enough_of_it_has_gone_out(self) -> None:
         self.assertEqual([reading.block_frames(sent) for sent in (0.0, 0.49, 0.5, 3.0)], [4, 4, 11, 11])
+
+
+class HearingTest(unittest.TestCase):
+    def test_a_bundle_that_made_no_sound_is_read_again_three_times_and_given_up(self) -> None:
+        for blocks in ([], [sound(1, 0.0), sound(1, 0.001)]):
+            hearing = reading.Hearing()
+            readings = []
+
+            for _ in range(4):
+                for block in blocks:
+                    hearing.take(block)
+
+                readings.append(hearing.reread())
+
+            self.assertEqual(readings, [True, True, True, False])
+
+    def test_a_bundle_that_sounded_is_never_read_again(self) -> None:
+        hearing = reading.Hearing()
+        hearing.take(sound(0.2))
+        hearing.take(sound(1, 0.0))
+
+        self.assertFalse(hearing.reread())
+
+    def test_the_end_is_barred_only_in_a_rereading_until_something_is_heard(self) -> None:
+        hearing = reading.Hearing()
+        self.assertFalse(hearing.end_barred)
+        hearing.take(sound(0.2, 0.0))
+        self.assertFalse(hearing.end_barred)
+        hearing.reread()
+        self.assertTrue(hearing.end_barred)
+        hearing.take(sound(0.2, 0.0))
+        self.assertTrue(hearing.end_barred)
+        hearing.take(sound(0.2))
+        self.assertFalse(hearing.end_barred)
+
+    def test_a_window_that_straddles_two_blocks_is_heard(self) -> None:
+        hearing = reading.Hearing()
+        whole = sound(3 * reading.WINDOW / reading.RATE, 0.0)
+        whole[reading.WINDOW:2 * reading.WINDOW] = 0.007
+        hearing.take(whole[:reading.WINDOW * 3 // 2])
+        hearing.take(whole[reading.WINDOW * 3 // 2:])
+
+        self.assertFalse(hearing.reread())
 
 
 def tone(pitch, seconds: float, level_db: float = -18.0) -> np.ndarray:
