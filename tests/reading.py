@@ -23,6 +23,8 @@ import sys
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -520,6 +522,26 @@ class VoiceChangeTest(unittest.TestCase):
                 self.read()
 
                 self.assertEqual(self.mouth.steps, [("birch", 0), ("birch", 0), ("birch", 1), ("birch", 2)])
+
+
+class FailedChangeTest(unittest.TestCase):
+    def test_no_copy_is_made_after_a_change_that_failed_let_the_model_go(self) -> None:
+        module = reader_module()
+        mouth = module.Mouth(Path("base"), 2)
+        voice = {"name": "birch", "folder": "birch", "reference_words": "", "adapter": "birch/adapter"}
+        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+        mouth.model = object()
+
+        def change(voice: dict):
+            raise RuntimeError("a layer of another size")
+            yield
+
+        with mock.patch.dict(sys.modules, {"torch": torch}), mock.patch.object(mouth, "change", change), \
+                mock.patch.object(mouth, "review", return_value=[(None, voice)]):
+            with self.assertRaisesRegex(RuntimeError, "another size"):
+                next(mouth.standing(voice))
+
+            self.assertFalse(mouth.prepare())
 
 
 class CopiesTest(unittest.TestCase):

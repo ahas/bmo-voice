@@ -569,6 +569,10 @@ class Mouth:
 
     def prepare(self) -> bool:
         """One step of the copies kept ready, taken while no line waits; false once none is left to take."""
+        # A change that failed let the model go, and a copy is made only beside one.
+        if self.model is None:
+            return False
+
         if self.making is None:
             make = self.review()
 
