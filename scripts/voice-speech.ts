@@ -29,7 +29,6 @@
 // A running server is restarted or stopped only while no live talk stands; `restart`, `stop`, `push`, `sync`, `lay` and
 // `install` go ahead without asking under `--urgent '<why>'`.
 
-
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
