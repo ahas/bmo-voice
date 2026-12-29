@@ -618,8 +618,7 @@ async fn relay(
   }
 
   let kind = body.map(|body| body.kind);
-  let mut command =
-    start_command(&call.id, method, url, kind, large.is_some(), &shell.clocks, again_on);
+  let mut command = start_command(&call.id, method, url, kind, large.is_some(), &shell.clocks, again_on);
   let mut input = body.filter(|_| large.is_none()).map(|body| body.bytes.as_slice());
   let mut offset = 0_u64;
   let mut timed = false;
