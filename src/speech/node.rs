@@ -437,9 +437,8 @@ fn end_command(id: &str, asker: bool) -> String {
   lines.join("\n")
 }
 
-// One call on a node, ended there however its speaking ends: where it is let go of before its asker ended, dropped by
-// a clock, a stop or a failure, the asker's process group is ended and the call's files removed, on a task of its
-// own, since nothing waits on that.
+// One call on a node, ended there as it is let go of, on a task of its own, since no answer waits on that: its files
+// are removed, and where its asker had not ended by itself, the asker's process group is ended first.
 struct Call {
   shell: NodeShell,
   id: String,
@@ -456,24 +455,18 @@ impl Call {
   }
 
   // The asker ended by itself: only its files are left to remove.
-  async fn end(mut self) {
+  fn end(mut self) {
     self.ended = true;
-
-    let _ = self.shell.run(&end_command(&self.id, false), None).await;
   }
 }
 
 impl Drop for Call {
   fn drop(&mut self) {
-    if self.ended {
-      return;
-    }
-
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
       return;
     };
     let shell = self.shell.clone();
-    let command = end_command(&self.id, true);
+    let command = end_command(&self.id, !self.ended);
 
     runtime.spawn(async move {
       let _ = shell.run(&command, None).await;
@@ -660,7 +653,7 @@ async fn relay(
           let _ = sender.send(Ok(Piece::Refused { status, said: text }));
         }
 
-        call.end().await;
+        call.end();
 
         return Ok(());
       }

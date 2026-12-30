@@ -420,6 +420,8 @@ pub(crate) struct ShellNode {
   inputs: Mutex<Vec<Vec<u8>>>,
   /// The paths written through the hub's upload.
   uploads: Mutex<Vec<String>>,
+  /// Where set, a command removing a call's files never answers.
+  holds_removals: AtomicBool,
 }
 
 async fn hub_upload(
@@ -463,7 +465,13 @@ async fn shell_exec(
     shell.env("BMO_NODE_INPUT", input);
   }
 
+  let held = removes(&command) && node.holds_removals.load(Ordering::SeqCst);
+
   node.commands.lock().unwrap().push((agent, command));
+
+  if held {
+    std::future::pending::<()>().await;
+  }
 
   let mut child = shell.spawn().expect("the shell runs");
   let stdout = child.stdout.take().expect("its output");
@@ -491,6 +499,11 @@ async fn shell_exec(
     })),
   )
     .into_response()
+}
+
+// Whether a command is the one that removes an ended call's files.
+fn removes(command: &str) -> bool {
+  command.lines().any(|line| line.starts_with(r#"rm -f "$d/""#) && line.ends_with(".*"))
 }
 
 /// What is left in the node's call folder.
@@ -530,6 +543,7 @@ pub(crate) async fn served_on_nodes_with(
     commands: Mutex::default(),
     inputs: Mutex::default(),
     uploads: Mutex::default(),
+    holds_removals: AtomicBool::default(),
   });
   let routes = Router::new()
     .route("/exec", post(shell_exec))
@@ -913,12 +927,12 @@ async fn the_first_sound_reaches_the_caller_before_the_line_is_spoken_to_its_end
   }
 
   assert_eq!(heard, sound());
+  until("the card was not given back", async || *stand.given.lock().unwrap() == [101]).await;
+  until("the call outlived its sound", async || left_on(&node).is_empty()).await;
   assert!(
     node.commands.lock().unwrap().len() >= 2,
     "the answer was followed a command after the first"
   );
-  until("the card was not given back", async || *stand.given.lock().unwrap() == [101]).await;
-  until("the call outlived its sound", async || left_on(&node).is_empty()).await;
 }
 
 #[tokio::test]
@@ -1114,6 +1128,30 @@ async fn a_sound_is_heard_on_the_node_of_the_card_granted_however_large_it_is() 
 
   until("a hearing kept its card", async || stand.given.lock().unwrap().len() == 3).await;
   until("a hearing left its files", async || left_on(&node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_hearing_is_answered_without_waiting_for_its_calls_files_to_be_removed() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (_stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+
+  node.holds_removals.store(true, Ordering::SeqCst);
+
+  let hearing = posted(&engine, "/hearings?language=ko", "audio/wav", vec![7]);
+  let answer = tokio::time::timeout(Duration::from_secs(10), hearing)
+    .await
+    .expect("the answer waited for the removal");
+
+  assert_eq!(answer.status(), StatusCode::OK);
+
+  let asked = || node.commands.lock().unwrap().iter().filter(|(_, command)| removes(command)).count();
+
+  until("the call's files were never removed", async || asked() > 0).await;
+  assert_eq!(asked(), 1, "the removal is asked once");
 }
 
 #[tokio::test]
