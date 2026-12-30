@@ -5,16 +5,14 @@ How a commit of this repository goes live. The testbed deploys it from the repos
 
 ## What a deployment does
 
-- **The release:** the testbed builds the crate's three binaries and the hosted tool's into a release's `bin/`,
-  runs the declaration's setup, which makes the Python tests' interpreter (README.md, 「Tests」) and installs the
-  Bun projects' packages (`scripts/`, `studio/` and `studio/client/`) from their lockfiles and the base libraries
-  packed in their `vendor/` folders (`docs/layout.md`, 「The rules the layout keeps」), and links the settings
-  from the data root's `env/voice.toml` as the release's `settings.toml`. Its build steps run on the building
-  machine and write into the release: the node scripts' packages, installed without their development ones, as
-  `scripts/node_modules`; the pinned ONNX runtime with its licence files, under `lib/onnxruntime/`, which the service
-  loads as it first opens a model; ICU, built from its pinned source once a machine and kept by its hash, with its
-  licence, under `lib/icu/`; and the script studio's screen, generated into `studio/client/.output/public`, where the
-  studio's server serves it from. The screen is generated in Korean, from the Korean one of the packs this
+- **The release:** the testbed builds the crate's three binaries and the hosted tool's into a release's `bin/` and
+  links the settings from the data root's `env/voice.toml` as the release's `settings.toml`. Its build steps run on
+  the building machine and write into the release: the node scripts' packages, installed without their development
+  ones from their lockfile and the base libraries packed in `scripts/vendor/` (`docs/layout.md`, 「The rules the layout
+  keeps」), as `scripts/node_modules`; the pinned ONNX runtime with its licence files, under `lib/onnxruntime/`, which
+  the service loads as it first opens a model; ICU, built from its pinned source once a machine and kept by its hash,
+  with its licence, under `lib/icu/`; and the script studio's screen, generated into `studio/client/.output/public`,
+  where the studio's server serves it from. The screen is generated in Korean, from the Korean one of the packs this
   repository holds, `studio/client/i18n/locales/ko.yaml`. No deploy step builds anything.
 - **The artifact:** the same release, packed for a machine that builds nothing (bmo-testbed's
   `docs/artifacts.md`), keeps beside the binaries the node scripts with their packages, the `synth/`, `weights/`,

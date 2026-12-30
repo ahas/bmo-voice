@@ -8,8 +8,7 @@ name = "bmo-voice"
 [test]
 languages = ["cargo", "bun"]
 # The Python tests' own interpreter, tests/.venv, made from tests/python-requirements.txt (README.md, 「Tests」),
-# and the Bun projects' packages, which their checks, the node scripts and the studio's tools and screen stand on; a
-# release runs them too.
+# and the Bun projects' packages, which their checks, the node scripts and the studio's tools and screen stand on.
 setup = [
   "uv venv --quiet --allow-existing --python 3.12 tests/.venv && uv pip install --quiet --python tests/.venv/bin/python -r tests/python-requirements.txt",
   "cd scripts && bun install --frozen-lockfile",
@@ -61,12 +60,11 @@ line = 'reqwest = { version = "0.13.5", features = ["json", "multipart", "query"
 # The service, the unit command, the script studio's server and the hosted tool, into the release's bin/.
 binaries = ["voice-server", "bmo-voice", "script-studio", "voice-servers-tool"]
 
-# The node scripts' packages, laid on the building machine from the lock and copied into the release, where the
-# deployment's node step, the card adapter and the scripts run by hand run them.
+# The node scripts' run-time packages, installed from the lock in the release itself, where the deployment's node
+# step, the card adapter and the scripts run by hand run them.
 [[build.step]]
 id = "scripts-packages"
-dir = "scripts"
-command = "bun install --frozen-lockfile --production && release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)/scripts\" && mkdir -p \"$release\" && rm -rf \"$release/node_modules\" && cp -r node_modules \"$release/\""
+command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && bun install --frozen-lockfile --production --cwd \"$release/scripts\""
 
 # The script studio's screen, generated in Korean on the building machine from its locked packages into the
 # release, where its server serves it from.
