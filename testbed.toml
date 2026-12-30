@@ -18,6 +18,8 @@ setup = [
   "sh scripts/onnx-runtime.sh tests/.onnxruntime",
   "sh scripts/icu.sh tests/.icu",
 ]
+# The tests that turn on a voice effect run the server, which filters the sound through ffmpeg.
+programs = ["ffmpeg"]
 
 # The store's tests make their own scratch databases on the suite's server, so no template is named.
 [test.database]
