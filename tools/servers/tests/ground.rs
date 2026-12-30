@@ -2,6 +2,7 @@
 //! the receiver answers for the account a call acts as, where an unnamed sound of that call's stands, and
 //! what a path beyond them is refused with.
 
+use bmo_app_testing::HeldPort;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -120,11 +121,7 @@ async fn receiver(answer: Value) -> (Seen, String) {
 
 /// An address nothing answers on.
 fn unanswered() -> String {
-  let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-  let at = held.local_addr().unwrap().to_string();
-  drop(held);
-
-  format!("http://{at}")
+  HeldPort::take().url()
 }
 
 /// The session record of a run: an account where one is acted for, the agent the run is, the room it
