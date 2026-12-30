@@ -237,6 +237,7 @@ async fn a_summary_is_taken_in_at_once_its_end_is_told_and_its_line_is_named_aft
   assert_eq!(briefing["plays"], false);
   assert_eq!(briefing["title"], "The backup");
   assert!(briefing["synthesisId"].is_i64());
+  assert_eq!(briefing["language"], "ko");
 
   let id = briefing["id"].as_i64().expect("an id");
   let over = ended(&engine, id).await;

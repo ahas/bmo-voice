@@ -866,6 +866,10 @@ pub struct Briefing {
   /// stand and on a briefing the engine did not speak.
   #[serde(default)]
   pub spoken: Option<String>,
+  /// The code of the language it is said in, `und` where nothing names one; null on a briefing the engine did not
+  /// speak.
+  #[serde(default)]
+  pub language: Option<String>,
   pub emotion: Option<String>,
   /// The synthesis that speaks it; null on a briefing the engine did not speak.
   pub synthesis_id: Option<i64>,

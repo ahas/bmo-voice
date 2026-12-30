@@ -9,7 +9,7 @@ use crate::wire::{Briefing, BriefingKind, BriefingQuery, SynthesisState};
 // Every column a briefing is answered from, its synthesis's beside its own.
 const COLUMNS: &str = r#"SELECT "b"."run_id", "b"."chat_id", "b"."message_id", "b"."kind", "b"."title",
   "b"."synthesis_id", "b"."plays", "b"."awaits_line", "b"."talk_account", "b"."voice_message_id", "b"."started_at",
-  "b"."finished_at", "s"."voice_name", "s"."text", "s"."spoken", "s"."emotion", "s"."state", "s"."duration_ms", "s"."sound_at", "s"."failure"
+  "b"."finished_at", "s"."voice_name", "s"."text", "s"."spoken", "s"."language", "s"."emotion", "s"."state", "s"."duration_ms", "s"."sound_at", "s"."failure"
   FROM "voice_briefings" "b" LEFT JOIN "voice_syntheses" "s" ON "s"."id" = "b"."synthesis_id""#;
 
 // A row as the wire answers it.
@@ -38,6 +38,7 @@ fn briefing_of(row: &QueryResult) -> Result<Briefing, StoreError> {
     voice_name: row.try_get("", "voice_name")?,
     text: row.try_get("", "text")?,
     spoken: row.try_get("", "spoken")?,
+    language: row.try_get("", "language")?,
     emotion: row.try_get("", "emotion")?,
     synthesis_id,
     state,

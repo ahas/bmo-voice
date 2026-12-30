@@ -3772,6 +3772,14 @@
             "description": "The words the voice says (`docs/boundary-api.md`, 「The spoken words」), its synthesis's own; null until they\nstand and on a briefing the engine did not speak.",
             "default": null
           },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code of the language it is said in, `und` where nothing names one; null on a briefing the engine did not\nspeak.",
+            "default": null
+          },
           "emotion": {
             "type": [
               "string",
