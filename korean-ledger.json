@@ -13,7 +13,7 @@
   "tests/hearing_corrections.rs": 5,
   "tests/languages.rs": 8,
   "tests/reading.py": 1,
-  "tests/script_convert.rs": 175,
+  "tests/script_convert.rs": 176,
   "tests/script_figures.rs": 1,
   "tests/script_laughter.rs": 17,
   "tests/speech_talk.rs": 1,

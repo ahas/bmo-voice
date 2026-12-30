@@ -71,8 +71,8 @@ pub struct Change {
 pub struct Left {
   pub written: String,
   pub reason: Reason,
-  /// Both readings of a figure only the sentence tells apart, the counted one first; the converted line holds the
-  /// second. Empty for every other word.
+  /// Both readings of a word holding a figure only the sentence tells apart, each able to stand in place of `written`
+  /// as it is, the counted one first; the converted line holds the second. Empty for every other word.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub readings: Vec<String>,
   /// Whether no voice can say the word as written.

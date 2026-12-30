@@ -678,8 +678,9 @@ pub enum Settled {
   /// One reading, and the whole of the word said.
   Said(String),
   /// The word said by the default reading, where nothing about the figure asks for one: a short figure with no counter
-  /// or mark, or a figure beside a name. `readings` holds both readings of a short figure before the item word, which
-  /// only the sentence tells apart, and is empty for every other figure.
+  /// or mark, or a figure beside a name. For a short figure before the item word, which only the sentence tells apart,
+  /// `readings` holds the whole word said each way, either one able to stand in place of the word as written; it is
+  /// empty for every other figure.
   ByDefault { said: String, readings: Vec<String> },
   /// Nothing here says the word: a letter or a mark the rules do not say, or no figure at all.
   Unsayable,
@@ -721,17 +722,23 @@ pub fn said_word(word: &str, before: &str, after: &str) -> Result<Settled, Unfil
     },
   };
 
-  // A particle written onto the figure follows how the figure is now said.
-  let rest = standing_particle(&tail).map_or(tail.clone(), |particle| {
-    format!("{}{}", fitted_particle(&said, particle), &tail[particle.len()..])
-  });
-  let said = format!("{lead}{said}{rest}");
+  // The word around the figure as said: a particle written onto the figure follows how it is now said.
+  let whole = |figure: &str| {
+    let rest = standing_particle(&tail).map_or(tail.clone(), |particle| {
+      format!("{}{}", fitted_particle(figure, particle), &tail[particle.len()..])
+    });
+
+    format!("{lead}{figure}{rest}")
+  };
+  let said = whole(&said);
+  let readings = readings.iter().map(|figure| whole(figure)).collect();
 
   Ok(if by_default { Settled::ByDefault { said, readings } } else { Settled::Said(said) })
 }
 
-// Both readings of a figure of one or two digits standing before the item word, the counted one first: a count of
-// times and an item number mean different things. None where the two are one, or the word only opens like it.
+// Both readings of the figure alone, where it is one or two digits standing before the item word, the counted one
+// first: a count of times and an item number mean different things. None where the two are one, or the word only
+// opens like it.
 fn item_readings(run: &str, after: &str) -> Vec<String> {
   let word = &words().item;
   let spaced = after.strip_prefix(' ');
@@ -751,7 +758,7 @@ fn item_readings(run: &str, after: &str) -> Vec<String> {
     return vec![];
   }
 
-  vec![format!("{counted}{word}"), format!("{numbered}{word}")]
+  vec![counted, numbered]
 }
 
 // Where a word's figures stand: what leads them, the run of figures with the marks they are written with, and what

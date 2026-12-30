@@ -956,7 +956,7 @@ off. A `language` that is no language code is answered 400 `bad-request`.
   line's `converted` words, `changed` (each `written`, `said` and the `rule` that said it: `name`, `particle`,
   `figure`, `letters` or `laughter`, whose `said` is empty), `left` (each `written` and the `reason` it was left: `no_rule`, `partial`, `no_reading`,
   `refused`, `several` or `mark`, and, for a figure the converted line says as an item number and the sentence alone
-  tells from a count of times, its two `readings`, and `unread`), `found` (the first thing the check finds in the converted words, null where it finds
+  tells from a count of times, its two `readings`, each a word that stands in place of `written` as it is, and `unread`), `found` (the first thing the check finds in the converted words, null where it finds
   nothing) and `spoken`, the words the voice would be handed: the caller's own `spoken` held to the check as a
   synthesis's is, else the converted words, and `closings` (for each Korean sentence of `text`, the `word` it closes on
   and whether it is `polite`; empty for any other language). It speaks nothing, takes no card and keeps nothing. A `spoken` that fails

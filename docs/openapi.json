@@ -4259,7 +4259,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Both readings of a figure only the sentence tells apart, the counted one first; the converted line holds the\nsecond. Empty for every other word."
+            "description": "Both readings of a word holding a figure only the sentence tells apart, each able to stand in place of `written`\nas it is, the counted one first; the converted line holds the second. Empty for every other word."
           },
           "unread": {
             "type": "boolean",

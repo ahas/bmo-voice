@@ -426,9 +426,10 @@ fn a_counter_is_known_before_the_copula_and_the_short_endings_written_onto_it() 
 #[test]
 fn a_short_figure_before_the_item_word_is_said_as_a_number_and_left_with_both_readings() {
   for (written, said, readings) in [
-    ("3번을 눌러", "삼번을 눌러", ["세번", "삼번"]),
-    ("3번입니다", "삼번입니다", ["세번", "삼번"]),
-    ("12 번 울렸어", "십이 번 울렸어", ["열두번", "십이번"]),
+    ("3번을 눌러", "삼번을 눌러", ["세번을", "삼번을"]),
+    ("3번입니다", "삼번입니다", ["세번입니다", "삼번입니다"]),
+    ("제3번을 눌러", "제삼번을 눌러", ["제세번을", "제삼번을"]),
+    ("12 번 울렸어", "십이 번 울렸어", ["열두", "십이"]),
   ] {
     let conversion =
       convert::convert(written, Language::Ko, &[], &Noises::default()).expect("the figure templates fill");
@@ -438,6 +439,11 @@ fn a_short_figure_before_the_item_word_is_said_as_a_number_and_left_with_both_re
     assert_eq!(conversion.left.len(), 1, "{written}");
     assert_eq!(conversion.left[0].reason, Reason::Several);
     assert_eq!(conversion.left[0].readings, readings);
+    assert_eq!(
+      written.replacen(&conversion.left[0].written, readings[1], 1),
+      conversion.line,
+      "a reading stands in place of the word as written"
+    );
   }
 
   for written in ["3번째", "3번지", "3번호", "0번", "123번", "#3번", "3 번역"] {
