@@ -39,8 +39,8 @@ base_libraries = ["bmo-app-attach", "bmo-app-call", "bmo-app-store", "bmo-app-tr
 [[check.rule]]
 id = "korean-room-word"
 files = ["**/ko.json", "**/ko.toml", "**/ko.yaml", "**/ko/**", "README.ko.md"]
-# The voice script counts in a unit spelled as the older word.
-except = ["**/vendor/**", "**/tests/**", "**/fixtures/**", "data/ko/voice-script.yaml"]
+# The Korean pack's reading table counts in a unit spelled as the older word.
+except = ["**/vendor/**", "**/tests/**", "**/fixtures/**", "data/packs/ko.yaml"]
 line = '\x{CC44}\x{D305}\x{BC29}|(^|[^\p{Hangul}])\x{BC29}($|[^\x{BC95}\x{C2DD}\x{D5A5}\x{C9C0}\x{C5B8}\x{AE08}\x{BB38}\x{C548}\x{CE68}\x{C1A1}\x{C5B4}\x{D574}])'
 why = "Write the room as bmo-web's WORDING.md names it in Korean."
 
