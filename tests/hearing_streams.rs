@@ -18,7 +18,7 @@ use bmo_voice::languages::Languages;
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::pauses;
 use bmo_voice::speech::turn::{Judge, Turns};
-use bmo_voice::speech::words_so_far::{LocalWords, PartStream, WordsEar, WordsSoFar};
+use bmo_voice::speech::words_so_far::{PartStream, WordsEar, WordsSoFar};
 use bmo_voice::store::voices;
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
