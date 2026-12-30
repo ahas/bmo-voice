@@ -6,22 +6,23 @@ is written.
 ## Narrating with it
 
 The narration of a video is the platform's own voice. Ask the voice service for a synthesis (`POST /syntheses` with
-`voiceName`, `text`, `spoken` and `language` where you give them, and `key`, your own name for the line), in Korean or
-English, then write its finished sound with this entry. Never read the voice token or the engine's settings to fetch
+`voiceName`, `text`, `spoken` and `language` where you give them, and `key`, your own name for the line), then write its finished sound with this entry. Never read the voice token or the engine's settings to fetch
 the sound yourself, and never use a third party's text-to-speech.
 
 A narration handed to the voice is two texts:
 
 - **The written words** (`text`) are what people read, the captions and the transcript. They stay exactly as the
   script writes them, names and figures included.
-- **The spoken words** (`spoken`) are what the voice says: the same words as a Korean reader says them aloud. Every
-  foreign name, acronym, product name and model name is in its Korean reading, the platform's name, BMO, read `비모`;
+- **The spoken words** (`spoken`) are what the voice says: the same words as a reader of the line's language says them
+  aloud. Every foreign name, acronym, product name and model name is in that language's reading (in a Korean line the
+  platform's name, BMO, is read `비모`);
   every number, date, time and unit is in the words a reader says wherever the digits leave the reading open; a web
   address, a file path, code and markup are said in a few words or left out; nothing else is added, dropped or moved.
 
 Write the spoken words yourself, judging each reading from its context, and pass them beside the text, or pass the
 text alone and the voice says it as its mechanical conversion reads it. The voice refuses spoken words you pass that
-still hold a Latin letter, a digit, an address, a path or markup, naming the first such run: correct that run and ask
+still hold what no voice reads, such as an address, a path or markup, and in a Korean line with its pack on a Latin
+letter or a digit too, naming the first such run: correct that run and ask
 again.
 
 ## The call

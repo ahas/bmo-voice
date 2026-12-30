@@ -10,8 +10,8 @@ How words are written to be said aloud is in the manual of `bmo/speak` (`bmo use
 - `text` (required): the words as written, for the eye.
 - `spoken`: words you wrote for the ear; they are held to the check the engine holds every caller's spoken words to,
   and the checked words come back as `spoken`.
-- `language`: a language tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; default: the language the words are in. A
-  line in another Latin-letter language with no `language` is read as English.
+- `language`: a language tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; default: the language the words are in. Where the
+  Korean or the English pack is on, a line in another Latin-letter language with no `language` is read as English.
 
 The answer is plain text:
 

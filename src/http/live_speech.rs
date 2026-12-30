@@ -327,7 +327,7 @@ pub(super) async fn enrolled_people(context: &Context) -> Result<Vec<Enrolled>, 
 
 // The embedding of what a voice itself said in a part, none where that is too short to judge.
 pub(super) async fn print_of(context: &Context, spoken: &[i16]) -> Result<Option<Vec<f32>>, String> {
-  if !long_enough(spoken.len(), POLICY.speakers.part_min_seconds) {
+  if !long_enough(spoken.len(), context.languages.speakers.part_min_seconds()) {
     return Ok(None);
   }
 

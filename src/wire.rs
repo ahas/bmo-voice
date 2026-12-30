@@ -284,8 +284,8 @@ pub struct NewSpeech {
   /// one passage on from each other.
   #[serde(default)]
   pub passage: Option<String>,
-  /// The line's language, as a tag such as `ja` or `zh-CN`, `und` where nothing names it; a voice server is told it
-  /// only where it is neither Korean nor English.
+  /// The line's language, as a tag such as `ja` or `zh-CN`, `und` where nothing names it; this service's own voice server is
+  /// told it on every line, another speech API only where the language has no reading rules.
   #[serde(default)]
   pub language: Option<String>,
   /// Where the line stands in a live talk; absent for a line of none.
@@ -613,7 +613,7 @@ pub struct NewSynthesis {
   #[serde(default)]
   pub spoken: Option<String>,
   /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.
-  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
+  /// Name it unless the line's writing system is that language's alone: a line in a shared one, such as Latin letters, may be taken for another language. Numbers are said in the language's words where ICU has them; code, a path or an address no rule reads is written as it sounds in `spoken`.
   #[serde(default)]
   pub language: Option<String>,
   /// One of the voice's emotions; the voice's own where absent.
@@ -693,7 +693,7 @@ pub struct NewEncoding {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewScriptReading {
   pub text: String,
-  /// The text's language, as a tag; the one its words show where absent. Outside Korean and English only markup is taken off.
+  /// The text's language, as a tag; the one its words show where absent. Only markup is taken off where the Korean pack is off or the language has no reading rules.
   #[serde(default)]
   pub language: Option<String>,
 }
@@ -720,7 +720,7 @@ pub struct NewSpokenConversion {
   #[serde(default)]
   pub spoken: Option<String>,
   /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in.
-  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
+  /// Name it unless the line's writing system is that language's alone: a line in a shared one, such as Latin letters, may be taken for another language. Numbers are said in the language's words where ICU has them; code, a path or an address no rule reads is written as it sounds in `spoken`.
   #[serde(default)]
   pub language: Option<String>,
   /// The words of the line that write laughter, as written; with `cries`, the only ones left unsaid, an empty list
@@ -921,7 +921,7 @@ pub struct NewBriefing {
   #[serde(default)]
   pub spoken: Option<String>,
   /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.
-  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
+  /// Name it unless the line's writing system is that language's alone: a line in a shared one, such as Latin letters, may be taken for another language. Numbers are said in the language's words where ICU has them; code, a path or an address no rule reads is written as it sounds in `spoken`.
   #[serde(default)]
   pub language: Option<String>,
   pub chat_id: i64,

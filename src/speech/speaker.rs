@@ -57,8 +57,8 @@ impl Rules {
       utterances_most: speakers.talk_utterances_most,
       expected_threshold: set.expected_threshold.unwrap_or(speakers.expected_threshold),
       expected_margin: set.expected_margin.unwrap_or(speakers.expected_margin),
-      settle_seconds: speakers.settle_seconds,
-      sure_threshold: speakers.sure_threshold,
+      settle_seconds: set.settle_seconds.unwrap_or(speakers.settle_seconds),
+      sure_threshold: set.sure_threshold.unwrap_or(speakers.sure_threshold),
     }
   }
 }

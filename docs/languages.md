@@ -24,8 +24,8 @@ speakers:
   threshold: 0.75
 ```
 
-`speakers` takes `threshold`, `talk_threshold`, `margin`, `min_seconds`, `expected_threshold` and `expected_margin`;
-what each decides and its value where none is set stand in `policy/voice.toml`.
+`speakers` takes `threshold`, `talk_threshold`, `margin`, `min_seconds`, `part_min_seconds`, `expected_threshold`,
+`expected_margin`, `settle_seconds` and `sure_threshold`; what each decides and its value where none is set stand in `policy/voice.toml`.
 
 ## What a language's file holds
 

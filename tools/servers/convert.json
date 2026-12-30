@@ -13,11 +13,11 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 30000,
-      "description": "Spoken words you wrote, to be checked as the engine checks any caller's; the checked words come back as `spoken`. Where absent, the conversion's own words are what would be said. In a language other than Korean or English, the whole line written as it sounds."
+      "description": "Spoken words you wrote, to be checked as the engine checks any caller's; the checked words come back as `spoken`. Where absent, the conversion's own words are what would be said."
     },
     "language": {
       "type": "string",
-      "description": "The language the words are said in, as a tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; where absent, the one the words are in. Always give it for a line that is neither Korean nor English; where such a line holds figures, an item number, code, a path or an address, also write the whole line in `spoken` as it sounds in that language."
+      "description": "The language the words are said in, as a tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; where absent, the one the words are in. Name it unless the line's writing system is that language's alone: a line in a shared one, such as Latin letters, may be taken for another language. Numbers are said in the language's words where ICU has them; code, a path or an address no rule reads is written as it sounds in `spoken`."
     }
   }
 }

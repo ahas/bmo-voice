@@ -1143,7 +1143,7 @@ its `GET /v1/voices` through its node's shell with no card.
 
 | Call | Route | Used for |
 |---|---|---|
-| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream, for each part of a line alerts are joined into and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」); `language` goes with a line that is neither Korean nor English |
+| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream, for each part of a line alerts are joined into and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」); `language` goes with every line to this service's own speech server, and to another speech API with a line whose language has no reading rules |
 | the models | `GET <address>/v1/models` | the speech server's models, listed as the speech API's |
 | the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 

@@ -415,13 +415,17 @@ fn the_settings_set_only_the_values_they_name() {
   let set = bmo_voice::languages::Speakers {
     threshold: Some(0.7),
     min_seconds: Some(2.0),
+    part_min_seconds: Some(0.5),
+    settle_seconds: Some(4.0),
+    sure_threshold: Some(0.7),
     ..Default::default()
   };
   let rules = Rules::of(&set);
   let policy = &POLICY.speakers;
 
   assert_eq!(rules.threshold, 0.7);
-  assert_eq!(set.min_seconds(), 2.0);
+  assert_eq!((set.min_seconds(), set.part_min_seconds()), (2.0, 0.5));
+  assert_eq!((rules.settle_seconds, rules.sure_threshold), (4.0, 0.7));
   assert_eq!((rules.talk_threshold, rules.margin), (policy.talk_threshold, policy.margin));
   assert_eq!(
     (rules.expected_threshold, rules.expected_margin),

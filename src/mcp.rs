@@ -134,7 +134,7 @@ struct Speaking {
   #[serde(default)]
   spoken: Option<String>,
   /// The line's language, as a tag such as `ko`, `ja` or `zh-CN`; where absent, the one its written words are in, else the voice's own.
-  /// A line neither Korean nor English is named here, and where it holds figures, an item number, code, a path or an address it also comes with `spoken`, written whole as it sounds.
+  /// Name it unless the line's writing system is that language's alone: a line in a shared one, such as Latin letters, may be taken for another language. Numbers are said in the language's words where ICU has them; code, a path or an address no rule reads is written as it sounds in `spoken`.
   #[serde(default)]
   language: Option<String>,
   #[serde(default)]

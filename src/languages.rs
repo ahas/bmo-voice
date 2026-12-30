@@ -103,12 +103,20 @@ pub struct Speakers {
   pub min_seconds: Option<f32>,
   pub expected_threshold: Option<f32>,
   pub expected_margin: Option<f32>,
+  pub part_min_seconds: Option<f64>,
+  pub settle_seconds: Option<f64>,
+  pub sure_threshold: Option<f32>,
 }
 
 impl Speakers {
   /// The shortest sound, in seconds, that is judged.
   pub fn min_seconds(&self) -> f64 {
     self.min_seconds.map_or(POLICY.speakers.min_seconds, f64::from)
+  }
+
+  /// The least a voice says in a part of a live talk, in seconds, for the part to be embedded.
+  pub fn part_min_seconds(&self) -> f64 {
+    self.part_min_seconds.unwrap_or(POLICY.speakers.part_min_seconds)
   }
 }
 

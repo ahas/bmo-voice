@@ -62,9 +62,10 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
      what the conversion left as written. Give it where you reviewed the conversion (`voice/convert`) and hold the
      exact words to be said: they stand to the check, so a word no voice says, an address, a path, code or markup in
      them is refused, the sentence naming the first one.
-   - `language`: a language tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; always give it for a line that is neither
-     Korean nor English. Default: English where more of the words are English than Korean, Korean for any other mix
-     with Korean, an unnamed language for a line mostly of another script, the voice's own for figures alone.
+   - `language`: a language tag such as `ko`, `en`, `ja`, `zh-CN` or `de`; give it unless the
+     line's writing system is that language's alone, since a line in a shared one may be taken for another. Default: where the Korean or English pack is on, English where more of the words are English
+     than Korean and Korean for any other mix with Korean; else the language whose own writing system the words are
+     in, else the voice's where it is written as the line is, else unnamed; the voice's own for figures alone.
    - `emotion`: optional.
    - `seed`, `style`: taken and not used; a speech API takes neither.
    - `key`: your own name for the line. Asked again with a `key` whose synthesis has not failed, the engine
