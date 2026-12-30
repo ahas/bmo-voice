@@ -102,7 +102,7 @@ One row per text handed to the engine.
 | `voice_name` | the voice it is spoken in |
 | `text` | the written words |
 | `spoken` | the words the voice says, given by the caller or converted; null until they stand |
-| `language` | the language the line is said in, `ko` or `en`; null on a row taken in before lines named one, which is said in its voice's |
+| `language` | the code of the language the line is said in, `und` where nothing names one; null on a row taken in before lines named one, which is said in its voice's |
 | `emotion` | the emotion it was asked for; null where none was |
 | `key` | the caller's key for the line (`docs/boundary-api.md`, 「Syntheses」); null where none was given. No two rows that have not failed hold one key |
 | `asked_by` | who the caller said asks the line (`docs/boundary-api.md`, 「Conventions」), kept as given; null where none was named |
@@ -158,7 +158,7 @@ still `waiting` or `running` to `failed`.
 | Column | What it holds |
 |---|---|
 | `id` | the transcription's id, the key |
-| `language` | the language its files are spoken in |
+| `language` | the code of the language its files are spoken in, `und` where the caller named none |
 | `state` | `waiting`, `running`, `done` or `failed` |
 | `text` | what was heard, one file's words to a line; null until done |
 | `created_at` | when it was taken in, in epoch milliseconds |

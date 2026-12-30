@@ -1314,10 +1314,10 @@
         "tags": [
           "voice-names"
         ],
-        "summary": "The voice name table: each spelling and what a Korean and an English line say in its place.",
+        "summary": "The voice name table: each spelling and what a line of each language says in its place.",
         "responses": {
           "200": {
-            "description": "The voice name table: each spelling and what a Korean and an English line say in its place.",
+            "description": "The voice name table: each spelling and what a line of each language says in its place.",
             "content": {
               "application/json": {
                 "schema": {

@@ -712,7 +712,7 @@ pub fn openapi() -> Value {
     operation(
       "listVoiceNames",
       "voice-names",
-      "The voice name table: each spelling and what a Korean and an English line say in its place.",
+      "The voice name table: each spelling and what a line of each language says in its place.",
       Asked {
         parameters: page_params("The last spelling; the page starts past it."),
         body: None,

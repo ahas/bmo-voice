@@ -447,14 +447,13 @@ any other way.
 
 ### The reading of every language
 
-- **One way for every language,** with no rule of any one of them: the names its pack and file give are put in, then
-  their replacements, then every number is said in the language's words, a percent and money with their units named,
-  by ICU. The marks joining the figures of a time, a date or a version are not said, a number with a leading zero is
+- **One way for every language,** with no rule of any one of them: the names its pack, its file and the voice name
+  table give are put in, then the pack's and file's replacements, then every number is said in the language's words, a
+  percent and money with their units named, by ICU. The marks joining the figures of a time, a date or a version are not said, a number with a leading zero is
   said figure by figure, and an address, a path or code is left as written. A number ICU holds no words for in that
   language, one in `und` among them, stays as written.
 - **Which lines take it:** a language with no reading rules, Korean and English with their packs off among them,
-  takes all of it, and for Korean and English the name table's readings too; English with its pack on takes the
-  replacements and the numbers its rules left; Korean with its pack on takes its replacements alone.
+  takes all of it; English with its pack on takes the replacements and the numbers its rules left; Korean with its pack on takes its replacements alone.
 - **No line is refused for its language.** `left` names what no rule read: its `unread` is true where no voice can
   say the word as written.
 - **A `spoken` given** has its numbers said the same way, save a Korean line's with its pack on, and is then held to
@@ -654,8 +653,8 @@ API's own, and its failures are this engine's (`code` and `error`).
 - **A `live`,** `{talk, line, ahead_of}`, marks a line of a live talk: the talk's name, the line's name and the
   names of the lines it is played before, each name 1 to 64 characters and the list possibly empty. The speech
   server orders its making by it (`docs/voice-plan.md`).
-- **A `language`** is a tag as a line's is (「The spoken words」); the speech server is told its first part only where
-  it is neither `ko` nor `en`.
+- **A `language`** is a tag as a line's is (「The spoken words」); the speech server is told its first part wherever the
+  caller names one.
 - **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice`,
   `input`, `passage`, `live` and, as above, `language`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
   `unknown-model`. The speech server's 400 is answered 400 `bad-request`, or 400 `unsayable-input` where that is its own
@@ -912,7 +911,8 @@ voice grants nothing: the engine keeps keys and prints and no permission, and a 
 - **A transcription:** `id`, `language`, `state`, `text` (null until done) and `createdAt`. Its state is
   `waiting`, `running`, `done` or `failed`.
 - **`files` are paths on the engine's own machine,** one or more, in the order their words are answered. A
-  language other than `ko` or `en` is answered 400 `bad-request`.
+  `language` the transcriber does not know is answered 400 `bad-request`; where it is left out the model names the one
+  it hears, and the transcription's `language` is `und`.
 - **The answer is immediate,** state `waiting`, without `wait`; the transcription runs apart and ends `done`, with `text`
   holding one file's words to a line in the order given, or `failed`. The end is published as
   `transcription.ended`.
@@ -963,15 +963,16 @@ off. A `language` that is no language code is answered 400 `bad-request`.
   the check is 422 `unconverted-run`. `voiceName` names the
   voice that would say the line: a language it cannot sound is 422 `unspoken-language`, an unknown voice 404
   `not-found`, a retired one 422 `retired-voice`.
-- **A row of the name table** is `written`, a spelling, and `ko` and `en`, what a Korean and an English line say in its
-  place, an empty one leaving the spelling as written in that language. The table is read as the conversion reads it
-  (`docs/voice-plan.md`, 「How names are said」).
+- **A row of the name table** is `written`, a spelling, and `readings`, what a line of each language says in its place
+  by the language's code, an empty one leaving the spelling as written in that language. The table is read as the
+  conversion reads it (`docs/voice-plan.md`, 「How names are said」).
 - **`PUT` writes the row of a spelling,** made where it has none and replaced where it has, the spelling matched
-  whatever its case. A Korean reading holding a roman letter, an English one holding Hangul, and a row with neither
-  reading are answered 422 `refused-reading`, the sentence saying which; a spelling holding nothing, 400 `bad-request`.
+  whatever its case. A code that is no language code in small letters, a `ko` reading holding a roman letter where the
+  Korean pack is on, an `en` one holding Hangul where the English pack is on, and a row with no reading in any language
+  are answered 422 `refused-reading`, the sentence saying which; a spelling holding nothing, 400 `bad-request`.
   The row applies from the next line on.
-- **`DELETE` takes the row off,** 404 `not-found` where none stands. A seed taken off is not given again
-  (`docs/store.md`, `voice_name_seeds`).
+- **`DELETE` takes the row off,** 404 `not-found` where none stands. What a pack or file names
+  for the spelling then holds again.
 
 ## Hearing corrections
 
@@ -1089,7 +1090,7 @@ its `GET /v1/voices` through its node's shell with no card.
 | `unconverted-run` | 422 | the spoken words given hold nothing, or hold what the check finds; the sentence names the first word that failed, every part in a language with no reading rules |
 | `nothing-said` | 422 | the line holds only laughter or crying, which is not said |
 | `unspoken-language` | 422 | no engine of the voice can sound the line's language |
-| `refused-reading` | 422 | a reading set for a name holds a letter or a script its language does not, or none at all |
+| `refused-reading` | 422 | a reading set for a name stands under no language code or holds what its language's pack refuses, or the row holds no reading |
 | `spoken-too-long` | 422 | the converted words run past 30,000 characters |
 | `unknown-model` | 400 | the speech API was asked for a model and no speech server is named to speak it |
 | `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` or `pcm` |
@@ -1277,7 +1278,7 @@ organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 - **`voice/servers`** asks for `room.tools`, is read-only and takes no arguments. **`voice/generate`** asks for
   `room.tools` and takes `voiceName`, `text`, and optionally `spoken`, `emotion`, `language` and the absolute `path`
   to write. **`voice/convert`** asks for `room.tools`, is read-only and takes `text`, and optionally `spoken` and
-  `language`. **`voice/reading_set`** asks for `room.tools` and takes `written`, and `ko` and `en`. **`voice/hearing_learn`** asks for `room.tools` and takes `heard` and `meant`.
+  `language`. **`voice/reading_set`** asks for `room.tools` and takes `written` and `readings`. **`voice/hearing_learn`** asks for `room.tools` and takes `heard` and `meant`.
   **`voice/hearings_learned`** asks for `room.tools`, is read-only and takes no arguments. **`voice/hearing_forget`**
   asks for `room.tools` and takes `heard`. **`worker/voice_sound`** asks for `room.send`, takes a `synthesisId`, the `key` the synthesis was taken
   in under and the absolute `path` to write, and answers the path with the bytes written. Each entry names a
