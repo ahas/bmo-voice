@@ -1239,6 +1239,12 @@ pub struct VoiceReading {
   pub breaths: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub gain_db: Option<f64>,
+  /// How many times as fast the voice speaks, its pitch unchanged; 1 where left out.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub speed: Option<f64>,
+  /// The ratio kept of each pause past its first 0.2 s; 1 where left out.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub pauses: Option<f64>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub names: Vec<ReadingName>,
 }

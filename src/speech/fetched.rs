@@ -236,6 +236,8 @@ fn reading_rules(asked: &NewVoice) -> Result<(), String> {
     ("temperature", reading.temperature, 0.1, 1.0),
     ("topP", reading.top_p, 0.1, 1.0),
     ("gainDb", reading.gain_db, -24.0, 24.0),
+    ("speed", reading.speed, 0.7, 1.5),
+    ("pauses", reading.pauses, 0.1, 1.0),
   ] {
     if given.is_some_and(|number| !(least..=most).contains(&number)) {
       return Err(format!("reading.{key} is a number from {least} to {most}"));
@@ -774,6 +776,8 @@ impl Work {
         top_p: reading.top_p.unwrap_or(defaults.top_p),
         breaths: reading.breaths.unwrap_or(defaults.breaths),
         gain_db: reading.gain_db.unwrap_or(defaults.gain_db),
+        speed: reading.speed,
+        pauses: reading.pauses,
         names: &reading.names,
       },
     }
@@ -861,6 +865,10 @@ struct ServerReading<'a> {
   top_p: f64,
   breaths: bool,
   gain_db: f64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  speed: Option<f64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pauses: Option<f64>,
   #[serde(skip_serializing_if = "<[ReadingName]>::is_empty")]
   names: &'a [ReadingName],
 }

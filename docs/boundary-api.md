@@ -173,8 +173,8 @@ account's, everyone's among them, is 404 `not-found`.
 
 - **The body** carries the voice's `title` (one string, or one per language), `speaks` (a language tag), `source`,
   `license` and `licenseUrl?` (https), the `repository` (`https://github.com/<owner>/<name>`) and `commit` its files
-  are read at, `reading` (`referenceWords`, and `temperature?`, `topP?`, `breaths?`, `gainDb?`, `names?` as the
-  speech server takes them) and `files`: `reference.wav` (20 MiB at most, 3 to 60 seconds) and optionally
+  are read at, `reading` (`referenceWords`, and `temperature?`, `topP?`, `breaths?`, `gainDb?`, `speed?`, `pauses?`,
+  `names?` as the speech server takes them) and `files`: `reference.wav` (20 MiB at most, 3 to 60 seconds) and optionally
   `adapter.safetensors` (100 MiB at most), each its `name`, `path` in the repository, and `sha256?` and `bytes?`.
 - **An account's voice answers `kept`:** `state` (`fetching`, `ready` or `failed`), `failure?`, and `asked`, the body,
   its `files` carrying the digests and lengths of the files in place while it is `ready`.

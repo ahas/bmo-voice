@@ -345,6 +345,11 @@ async fn a_voice_is_fetched_laid_and_only_then_declared() {
   assert_eq!(read["reading"]["reference_words"].as_str(), Some("hello there"));
   assert_eq!(read["reading"]["temperature"].as_float(), Some(0.7));
   assert_eq!(read["reading"]["names"][0]["latin"].as_str(), Some("bee mo"));
+  // A pace not asked is not written, so the speech server keeps the usual one.
+  assert!(
+    read["reading"].get("speed").is_none() && read["reading"].get("pauses").is_none(),
+    "{read}"
+  );
 
   let declared = std::fs::read_to_string(engine.folder("voices", VOICE).join("voice.toml")).unwrap();
   let declared: toml::Value = toml::from_str(&declared).unwrap();
@@ -358,6 +363,40 @@ async fn a_voice_is_fetched_laid_and_only_then_declared() {
   engine.put(VOICE, &asked("v/reference.wav", None)).await;
   assert_eq!(engine.settled(VOICE).await["kept"]["state"], "ready");
   assert_eq!(engine.repository.asked().len(), asks);
+}
+
+#[tokio::test]
+async fn a_pace_asked_is_written_for_the_speech_server_and_one_out_of_range_refused() {
+  let scratch = Scratch::new().await;
+  let engine = engine(&scratch).await;
+
+  engine.repository.holds(&at("v.wav"), Answer::File(clip(4)));
+
+  let paced = |key: &str, value: f64| {
+    let mut paced = asked("v.wav", None);
+
+    paced["reading"][key] = json!(value);
+    paced
+  };
+
+  for (key, value) in [("speed", 0.6), ("speed", 1.6), ("pauses", 0.05), ("pauses", 1.1)] {
+    let path = format!("/voices/{VOICE}");
+    let (status, answer) = engine.json("PUT", &path, Some(OWNER), Some(&paced(key, value))).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{key} {value}: {answer}");
+  }
+
+  let mut both = paced("speed", 1.25);
+
+  both["reading"]["pauses"] = json!(0.8);
+  engine.put(VOICE, &both).await;
+  assert_eq!(engine.settled(VOICE).await["kept"]["state"], "ready");
+
+  let read = std::fs::read_to_string(engine.folder("speech-voices", VOICE).join("voice.toml")).unwrap();
+  let read: toml::Value = toml::from_str(&read).unwrap();
+
+  assert_eq!(read["reading"]["speed"].as_float(), Some(1.25));
+  assert_eq!(read["reading"]["pauses"].as_float(), Some(0.8));
 }
 
 #[tokio::test]

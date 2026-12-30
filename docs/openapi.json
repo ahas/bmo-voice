@@ -3039,6 +3039,22 @@
             ],
             "format": "double"
           },
+          "speed": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How many times as fast the voice speaks, its pitch unchanged; 1 where left out."
+          },
+          "pauses": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The ratio kept of each pause past its first 0.2 s; 1 where left out."
+          },
           "names": {
             "type": "array",
             "items": {
