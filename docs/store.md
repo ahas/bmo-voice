@@ -18,7 +18,7 @@ One row per voice.
 | Column | What it holds |
 |---|---|
 | `name` | the voice's name, the key |
-| `language` | the language its lines are spoken in, as the language data names it |
+| `language` | the code of the language its lines are spoken in |
 | `checkpoint` | its folder, as a name under the voices folder; its `voice.toml` says its engine (`docs/voice-plan.md`, 「The voices」) |
 | `reference` | a retired VoxCPM2 voice's reference clip, as a name under the voices folder (`reference/<key>.wav`); empty for a voice that speaks with none, as every served voice does |
 | `cfg` | a retired VoxCPM2 voice's guidance; not read for a served voice |

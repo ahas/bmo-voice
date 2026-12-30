@@ -152,7 +152,7 @@ asking `Accept: application/json`.
 | `GET /voices/{voiceName}/waiting-sounds` | `after`, `limit` | a page of the names of the voice's waiting sounds, in name order |
 | `GET /voices/{voiceName}/waiting-sounds/{name}` | | one waiting sound, `audio/wav` |
 
-- **A voice:** `name` (its key), `language` (the language data's code for the language it speaks),
+- **A voice:** `name` (its key), `language` (the code of the language it speaks),
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
   folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is one the voice speaks, among the policy's `engines`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
@@ -746,9 +746,9 @@ a written line as it is made. A fourth times the words of a kept sound.
   with `heard`, the language they were heard in, and it drops them where it now clearly hears another; a server that
   refuses `heard` hears the sound again from its start. What a service does with no language is under
   「A registered speech service」.
-- **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as every
-  language with reading rules says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped, and the
-  spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server
+- **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is listened for as
+  written, as every language's reading of it says and as the reading rules say it (`docs/voice-plan.md`,
+  「How names are said」), repeats are dropped, and the spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server
   answers each sound of up to 3 s with and without them, the answer with them made from the sound's start, and takes a
   name only where the sound bears it; a longer sound is heard without them. A server that refuses `names` hears the
   sound again without them. A talk heard by a `service` sends it no name.
@@ -1371,8 +1371,8 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 
 ### The speech check
 
-- **The lines are the `check_lines` of the language of the voice checked** (`docs/voice-plan.md`, 「Language
-  settings」), a short, a middle and a long one, spoken one after the other; a language with none is refused.
+- **The lines are the `check_lines` of the language of the voice checked** (`docs/languages.md`), or lines of numbers
+  alone where it has none, a short, a middle and a long one, spoken one after the other.
 - **A line's first sound** is held to the target of its size in `[speech_check.first_sound_ms]`, counted from the
   synthesis being taken in to its `soundAt`; its whole time, from the check's call to the synthesis being done, to
   `total_ratio` of the length of its sound.

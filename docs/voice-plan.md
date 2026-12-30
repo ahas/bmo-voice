@@ -194,8 +194,8 @@ Korean pack is on; elsewhere only its markup is taken off. A deployment that has
   none are refused, naming the reading these rules give it where it stands. An English line's numbers are read the
   same way in English words.
 - **A figure's reading the model writes wrongly is settled the way a name's is:** a row of the voice name table holds the
-  spelling and its Korean reading, and every derivation applies it as it stands (`docs/store.md`). The months and
-  days of a date are seeded there, so a month and its counter are read as one word every time.
+  spelling and its reading in a language, and every derivation applies it as it stands (`docs/store.md`). The Korean
+  pack's `names` hold the months and days of a date, so a month and its counter are read as one word every time.
 - **What it reads:** a figure with the marks it is written with (`#`, a thousands comma, a decimal point, a colon, a
   slash, a tilde, `%`, a currency sign), not a figure written together with roman letters, which is the name's, and
   not a figure inside code. A point, comma or colon closing a figure is the sentence's.
