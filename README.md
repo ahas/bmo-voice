@@ -43,6 +43,7 @@ The repository holds no weights. A voice node needs:
 
 | Folder | What it holds |
 |---|---|
+| `.cargo/` | Where the crate's build takes the pinned sherpa-onnx archive from |
 | `lang/` | The sentences the console shows of the service, by language, as the attachment states them |
 | `data/` | Language material the code reads by language, `data/packs/<language>.yaml` and `data/ko/`; every Korean line of it is in `korean-ledger.json` |
 | `client/` | The console bundle: the briefing's player and the hearing corrections a console draws |
