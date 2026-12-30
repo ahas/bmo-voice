@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use super::live_speech::{MOST_TALK, enrolled_people, language_code, print_of, put_right};
 use super::speech_api::{self, Granted};
 use super::speech_services::{self, Reached};
+use super::talk_words::PartWords;
 use super::{Refused, Served, query_of};
 use crate::callers;
 use crate::context::Context;
@@ -260,6 +261,8 @@ type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<Spoke, String>)>;
 type Sorted<'a> = BoxFuture<'a, (Cut, bool)>;
 // A judging answered: its pause, where its sound ended, and the probability.
 type Judging<'a> = BoxFuture<'a, (u64, u64, Result<f32, String>)>;
+// The model's words of a part answered: the part, where its sound began, and what was heard.
+type Worded<'a> = BoxFuture<'a, (u64, u64, Result<String, String>)>;
 
 // Who hears the talk.
 enum Ear<'a> {
@@ -308,6 +311,8 @@ struct Said<'a> {
   pauses: Vec<(u64, Hearing<'a>)>,
   /// Who the part's voice was last judged to be.
   speaker: Option<Speaker>,
+  /// What the model on the processor has of the part.
+  words: PartWords,
 }
 
 // A lag of the diarizer standing: the most it reached, and when the log was last told of it.
@@ -332,6 +337,8 @@ struct Talk<'a> {
   last_language: Option<String>,
   /// The tracker that numbers the voices heard.
   tracker: u64,
+  /// The language codes the model that tells the words so far takes; none where the talk has no such model.
+  word_languages: Option<Vec<String>>,
   policy: TalkPolicy,
   /// The parts of the people's voices, and those of the devices'.
   parts: Parts,
@@ -379,6 +386,7 @@ struct Talk<'a> {
   diarizing: FuturesUnordered<Diarized<'a>>,
   hearings: FuturesUnordered<Heard<'a>>,
   judgings: FuturesUnordered<Judging<'a>>,
+  wordings: FuturesUnordered<Worded<'a>>,
   cards: FuturesUnordered<Card<'a>>,
   settling: FuturesOrdered<BoxFuture<'a, Settled<'a>>>,
 }
@@ -658,6 +666,119 @@ impl<'a> Talk<'a> {
     })
   }
 
+  // The code of the language the talk is in: the one it names, else the one last surely heard, the part's own first.
+  fn spoken_code(&self) -> Option<&str> {
+    if let Some(code) = &self.asked.language {
+      return Some(code);
+    }
+
+    let name = self.said.words.language.as_ref().or(self.last_language.as_ref())?;
+
+    self.served.context.languages.spelling()?.language_named(name)
+  }
+
+  // Whether the model that tells the words so far takes the talk's language.
+  fn words_taken(&self) -> bool {
+    match (&self.word_languages, self.spoken_code()) {
+      (Some(taken), Some(code)) => taken.iter().any(|language| language == code),
+      _ => false,
+    }
+  }
+
+  // The part's new sound is handed to the model on the processor, unless the talk is known to be in a language it
+  // does not take: while the language is unknown it hears along, to be shown once one is.
+  fn feed_words(&mut self) {
+    if self.word_languages.is_none()
+      || !self.parts.open()
+      || (self.spoken_code().is_some() && !self.words_taken())
+    {
+      return;
+    }
+
+    let (part, from) = (self.part, self.parts.from());
+    let context = &self.served.context;
+    let parts = &self.parts;
+    let asked = self.said.words.feed(
+      from,
+      || parts.samples(),
+      parts.end(),
+      || context.words.0.stream(context.settings.words_folder()),
+    );
+
+    if let Some(heard) = asked {
+      self.wordings.push(async move { (part, from, heard.await) }.boxed());
+    }
+  }
+
+  // The model's words of the part, told where they are the ones to tell.
+  fn worded(&mut self, part: u64, from: u64, heard: Result<String, String>) -> Option<HearingEvent> {
+    if part != self.part || from != self.parts.from() {
+      return None;
+    }
+
+    self.said.words.answered(heard);
+
+    let takes = self.words_taken();
+    let event = self.said.words.tell(takes).map(|text| self.partial(text));
+
+    self.feed_words();
+    event
+  }
+
+  fn partial(&self, text: String) -> HearingEvent {
+    HearingEvent::Partial {
+      text,
+      speaker: self.said.speaker.clone(),
+    }
+  }
+
+  // A hearing of the part being said answered: its words to go on from, and the words so far to tell, which are the
+  // model's where those are being shown.
+  fn heard_so_far(
+    &mut self,
+    (part, from, to, heard, speaker): (u64, u64, u64, Result<Words, Unheard>, Option<Speaker>),
+  ) -> Option<HearingEvent> {
+    if part != self.part || from != self.parts.from() {
+      return None;
+    }
+
+    self.said.running = self.said.running.saturating_sub(1);
+    self.said.speaker = speaker.or_else(|| self.said.speaker.take());
+
+    let event = match heard {
+      Ok(words) if to >= self.said.heard_to => {
+        self.said.text = words.text.clone();
+        self.said.words.doubt(!words.words_sure);
+
+        if words.words_sure && words.language_sure != Some(false) && words.language.is_some() {
+          self.said.words.language.clone_from(&words.language);
+        }
+
+        self.said.language = words.language.filter(|_| to - from > MOST_SHORT);
+
+        let takes = self.words_taken();
+        let partials = !matches!(&self.ear, Ear::Service(_, reached) if !reached.provider.hears_partials());
+
+        if let Some(text) = self.said.words.tell(takes) {
+          Some(self.partial(text))
+        } else if words.words_sure && !words.text.is_empty() && partials && !self.said.words.shows(takes) {
+          self.said.words.card_said(&words.text);
+          Some(self.partial(words.text))
+        } else {
+          None
+        }
+      }
+      Ok(_) => None,
+      Err(why) => {
+        eprintln!("voice: the words so far of a talk were not heard: {}", why.reason);
+        None
+      }
+    };
+
+    self.listen_on();
+    event
+  }
+
   // The words are asked again once enough new sound of a part being said is there and no hearing of it is out.
   fn listen_on(&mut self) {
     let goes_on = match &self.ear {
@@ -665,12 +786,14 @@ impl<'a> Talk<'a> {
       Ear::Service(_, reached) => reached.provider.hears_partials(),
     };
     let new = self.parts.end().saturating_sub(self.said.heard_to.max(self.parts.from()));
+    // While the model's words are shown, the card is needed for what it goes on from alone.
+    let wait_ms = if self.said.started >= 1 && self.said.words.shows(self.words_taken()) {
+      self.policy.carry_on_ms
+    } else {
+      self.policy.partial_new_ms
+    };
 
-    if goes_on
-      && self.parts.speaking()
-      && self.said.running == 0
-      && new >= self.policy.partial_new_ms * PER_MS
-    {
+    if goes_on && self.parts.speaking() && self.said.running == 0 && new >= wait_ms * PER_MS {
       let onward = self.onward();
 
       drop(self.listen(onward));
@@ -993,6 +1116,7 @@ impl<'a> Talk<'a> {
 
     self.judge();
     self.listen_on();
+    self.feed_words();
   }
 
   // A part cut off is heard to its end and judged for its speaker, and goes out after the parts before it.
@@ -1240,6 +1364,10 @@ async fn talk(
     },
   };
   let policy = POLICY.talk;
+  let word_languages = match &ear {
+    Ear::Node(_) => served.context.words.0.languages(&served.context.settings.words_folder()),
+    Ear::Service(..) => None,
+  };
   let mut talk = Talk {
     served: &served,
     ear,
@@ -1253,6 +1381,7 @@ async fn talk(
       asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
     ),
     tracker: 0,
+    word_languages,
     policy,
     parts: Parts::new(policy, asked.silence_ms, asked.patience_ms)
       .taken_at(POLICY.background.sound_most_ms),
@@ -1286,6 +1415,7 @@ async fn talk(
     diarizing: FuturesUnordered::new(),
     hearings: FuturesUnordered::new(),
     judgings: FuturesUnordered::new(),
+    wordings: FuturesUnordered::new(),
     cards: FuturesUnordered::new(),
     settling: FuturesOrdered::new(),
   };
@@ -1344,33 +1474,8 @@ async fn talk(
           }
         }
       }
-      Some((part, from, to, heard, speaker)) = talk.hearings.next() => {
-        if part != talk.part || from != talk.parts.from() {
-          None
-        } else {
-          talk.said.running = talk.said.running.saturating_sub(1);
-          talk.said.speaker = speaker.or_else(|| talk.said.speaker.take());
-
-          let event = match heard {
-            Ok(words) if to >= talk.said.heard_to => {
-              talk.said.text = words.text.clone();
-              talk.said.language = words.language.filter(|_| to - from > MOST_SHORT);
-              (words.words_sure
-                && !words.text.is_empty()
-                && !matches!(&talk.ear, Ear::Service(_, reached) if !reached.provider.hears_partials()))
-              .then(|| HearingEvent::Partial { text: words.text, speaker: talk.said.speaker.clone() })
-            }
-            Ok(_) => None,
-            Err(why) => {
-              eprintln!("voice: the words so far of a talk were not heard: {}", why.reason);
-              None
-            }
-          };
-
-          talk.listen_on();
-          event
-        }
-      }
+      Some(heard) = talk.hearings.next() => talk.heard_so_far(heard),
+      Some((part, from, heard)) = talk.wordings.next() => talk.worded(part, from, heard),
       Some((number, to, judged)) = talk.judgings.next() => {
         match judged {
           Ok(probability) => {

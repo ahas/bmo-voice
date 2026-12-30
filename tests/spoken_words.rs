@@ -100,6 +100,7 @@ async fn served(scratch: &Scratch, names: Retries) -> Served {
     passages: Default::default(),
     turns: Default::default(),
     ears: Default::default(),
+    words: Default::default(),
     trackers: Default::default(),
     speakers: Default::default(),
     services: Default::default(),

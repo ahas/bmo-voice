@@ -25,6 +25,8 @@ pub struct VoicePolicy {
   pub speakers: SpeakerPolicy,
   /// How a live talk is heard.
   pub talk: TalkPolicy,
+  /// How the model telling the words so far is run.
+  pub words: WordsPolicy,
   /// How a live talk's voices and sounds are listened for.
   pub live: LivePolicy,
   /// How a device's voice is told from a person's in a live talk.
@@ -37,6 +39,8 @@ pub struct VoicePolicy {
 pub struct TalkPolicy {
   /// The new sound, in milliseconds, a part's words are heard again for while it is being said.
   pub partial_new_ms: u64,
+  /// The same while the model on the processor tells the words so far, past a part's first hearing.
+  pub carry_on_ms: u64,
   /// The silence, in milliseconds, at which a part's words are heard ahead of its pause.
   pub hear_pause_ms: u64,
   /// How many milliseconds after one judging of a pause the next is made.
@@ -53,6 +57,18 @@ pub struct TalkPolicy {
   pub probability: f32,
   /// The silence, in milliseconds from its end, after which a part with more to come is told rested.
   pub rest_ms: u64,
+}
+
+/// How the model telling a live talk's words so far is run (`docs/boundary-api.md`, 「The policy」).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WordsPolicy {
+  /// The threads that run it.
+  pub workers: usize,
+  /// The threads each of its hearings takes.
+  pub threads: i32,
+  /// The priority those threads stand at, as `nice` counts it.
+  pub niceness: i32,
 }
 
 /// The values the models listening to a live talk are fed by (`docs/boundary-api.md`, 「The policy」).

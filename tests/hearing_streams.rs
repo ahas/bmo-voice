@@ -18,6 +18,7 @@ use bmo_voice::languages::Languages;
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::pauses;
 use bmo_voice::speech::turn::{Judge, Turns};
+use bmo_voice::speech::words_so_far::{LocalWords, PartStream, WordsEar, WordsSoFar};
 use bmo_voice::store::voices;
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
@@ -319,7 +320,7 @@ async fn stand_hearing(scratch: &Scratch, judge: Arc<Stub>, ears: Arc<dyn Ears>)
   let server = Arc::new(Server::default());
   let at = speech_server(Arc::clone(&server)).await;
 
-  stand_at(scratch, judge, ears, server, at, Clocks::default()).await
+  stand_at(scratch, judge, ears, server, at, Clocks::default(), WordsEar::default()).await
 }
 
 // The same engine with the speech server at `at`, which `server` answers for where it listens.
@@ -330,6 +331,7 @@ async fn stand_at(
   server: Arc<Server>,
   at: SocketAddr,
   clocks: Clocks,
+  words: WordsEar,
 ) -> Stand {
   let (master, road) = demands::master(Answer::Granted, vec![]).await;
   let (served, node) = served_on_nodes_with(scratch, at, Some(road), &[], clocks).await;
@@ -339,6 +341,7 @@ async fn stand_at(
 
   context.ears = LiveEars(ears);
   context.turns = Turns(judge);
+  context.words = words;
   // The languages heard are told by their codes, which ICU knows.
   context.languages = Arc::new(Languages::shipped().spelled_by(Some(super::other_languages::icu())));
   place_models(context);
@@ -1601,7 +1604,16 @@ async fn words_said_while_the_speech_server_restarts_are_heard_once_it_listens()
   let at = socket.local_addr().expect("its address");
   let server = Arc::new(Server::default());
   let ears = Arc::new(Amplitudes);
-  let stand = stand_at(&scratch, stub(0.95, true), ears, Arc::clone(&server), at, Clocks::default()).await;
+  let stand = stand_at(
+    &scratch,
+    stub(0.95, true),
+    ears,
+    Arc::clone(&server),
+    at,
+    Clocks::default(),
+    WordsEar::default(),
+  )
+  .await;
   let calls = stand.node.home.join("bmo-voice/spoken");
   let mut talk = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
   let restarted = async {
@@ -1642,7 +1654,8 @@ async fn a_hearing_cut_before_its_answer_is_asked_again() {
     String::from_utf8_lossy(&start).into_owned()
   });
   let ears = Arc::new(Amplitudes);
-  let stand = stand_at(&scratch, stub(0.95, true), ears, server, at, Clocks::default()).await;
+  let stand =
+    stand_at(&scratch, stub(0.95, true), ears, server, at, Clocks::default(), WordsEar::default()).await;
   let mut talk = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
   assert_heard(&said_through(&mut talk, async {}).await);
@@ -1661,7 +1674,8 @@ async fn a_talk_is_told_why_its_words_were_not_heard_once_the_server_stays_away(
   };
   let ears = Arc::new(Amplitudes);
   let at = nobody_at().await;
-  let stand = stand_at(&scratch, stub(0.95, true), ears, Arc::default(), at, clocks).await;
+  let stand =
+    stand_at(&scratch, stub(0.95, true), ears, Arc::default(), at, clocks, WordsEar::default()).await;
   let mut talk = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
   sound(&mut talk, 400, FIRST).await;
@@ -1672,5 +1686,215 @@ async fn a_talk_is_told_why_its_words_were_not_heard_once_the_server_stays_away(
   assert!(
     failed["reason"].as_str().is_some_and(|why| why.contains("curl on the node ended 7")),
     "{failed}"
+  );
+}
+
+/// A stand-in for the model on the processor, taking `languages`: a letter for every 200 ms it has had, past the
+/// first `silent` of them. One that `stalls` never answers.
+#[derive(Debug)]
+struct Lettered {
+  languages: &'static [&'static str],
+  silent: usize,
+  stalls: bool,
+}
+
+#[derive(Debug)]
+struct Letters {
+  had: Mutex<usize>,
+  silent: usize,
+  stalls: bool,
+}
+
+impl WordsSoFar for Lettered {
+  fn languages(&self, _folder: &std::path::Path) -> Option<Vec<String>> {
+    Some(self.languages.iter().map(|&code| code.to_owned()).collect())
+  }
+
+  fn stream(&self, _folder: PathBuf) -> Arc<dyn PartStream> {
+    Arc::new(Letters {
+      had: Mutex::new(0),
+      silent: self.silent,
+      stalls: self.stalls,
+    })
+  }
+}
+
+impl PartStream for Letters {
+  fn hear(&self, samples: Vec<f32>) -> BoxFuture<'static, Result<String, String>> {
+    let mut had = self.had.lock().unwrap();
+
+    *had += samples.len();
+
+    let text = "x".repeat((*had / 3_200).saturating_sub(self.silent));
+    let stalls = self.stalls;
+
+    Box::pin(async move {
+      if stalls {
+        std::future::pending::<()>().await;
+      }
+
+      Ok(text)
+    })
+  }
+}
+
+async fn stand_worded(scratch: &Scratch, model: Lettered) -> Stand {
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let words = WordsEar(Arc::new(model));
+
+  stand_at(scratch, stub(0.95, true), Arc::new(Amplitudes), server, at, Clocks::default(), words).await
+}
+
+fn model(languages: &'static [&'static str], silent: usize) -> Lettered {
+  Lettered {
+    languages,
+    silent,
+    stalls: false,
+  }
+}
+
+/// Says `ms` of the first speaker a step at a time, each after the words the last one brought.
+async fn said_on(socket: &mut Socket, ms: usize) -> Vec<String> {
+  let mut told = Vec::new();
+
+  for _ in 0..ms / 400 {
+    sound(socket, 400, FIRST).await;
+
+    let partial = next(socket, "partial").await;
+
+    told.push(partial["text"].as_str().expect("its words").to_owned());
+  }
+
+  told
+}
+
+async fn partials_of_a_part(socket: &mut Socket) -> Vec<String> {
+  sound(socket, 600, FIRST).await;
+
+  let first = next(socket, "partial").await;
+
+  sound(socket, 600, NOBODY).await;
+
+  let events = until_silent(socket).await;
+
+  assert_eq!(of(&events, "part").len(), 1, "{events:?}");
+
+  std::iter::once(&first)
+    .chain(of(&events, "partial"))
+    .map(|event| event["text"].as_str().expect("its words").to_owned())
+    .collect()
+}
+
+#[tokio::test]
+async fn while_the_model_tells_the_words_the_card_hears_no_more_often_than_it_is_told_to() {
+  let scratch = Scratch::new().await;
+  let stand = stand_worded(&scratch, model(&["ko"], 0)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  let told = said_on(&mut socket, 8_000).await;
+
+  assert!(told.last().is_some_and(|text| text.starts_with('x')), "{told:?}");
+  until("the card never heard the part again", async || heard(&stand.server).len() >= 2).await;
+
+  let asked: Vec<usize> = heard(&stand.server).iter().map(|(samples, _)| *samples).collect();
+  let carry_on = 3_000 * 16;
+
+  assert!(asked.len() <= 3, "{asked:?}");
+  assert!(asked.windows(2).all(|pair| pair[1] - pair[0] >= carry_on), "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_model_that_never_answers_or_hears_nothing_leaves_the_cards_words_and_holds_no_part_back() {
+  for (stalls, silent) in [(true, 0), (false, 1_000)] {
+    let scratch = Scratch::new().await;
+    let stand = stand_worded(
+      &scratch,
+      Lettered {
+        languages: &["ko"],
+        silent,
+        stalls,
+      },
+    )
+    .await;
+    let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+    let told = partials_of_a_part(&mut socket).await;
+
+    assert!(told.iter().all(|text| text == "heard"), "{told:?}");
+  }
+}
+
+#[tokio::test]
+async fn a_language_the_model_does_not_take_and_one_not_known_yet_are_told_by_the_card() {
+  for path in [STREAM, UNNAMED] {
+    let scratch = Scratch::new().await;
+    let stand = stand_worded(&scratch, model(&["en"], 0)).await;
+    let mut socket = open(stand.engine, path, TOKEN, None).await.expect("the socket opens");
+    let told = partials_of_a_part(&mut socket).await;
+
+    assert!(told.iter().all(|text| text == "heard"), "{path}: {told:?}");
+  }
+}
+
+#[tokio::test]
+async fn the_models_words_are_told_once_the_card_has_surely_heard_a_language_it_takes() {
+  let scratch = Scratch::new().await;
+  let stand = stand_worded(&scratch, model(&["en"], 0)).await;
+
+  *stand.server.names_language.lock().unwrap() = Some("English".to_owned());
+  *stand.server.language_sure.lock().unwrap() = Some(true);
+  *stand.server.says.lock().unwrap() = vec![(0, "an")];
+
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+  let told = said_on(&mut socket, 2_000).await;
+
+  assert!(told.last().is_some_and(|text| text.starts_with('x')), "{told:?}");
+}
+
+#[tokio::test]
+async fn the_models_words_take_over_only_once_no_shorter_than_the_cards() {
+  let scratch = Scratch::new().await;
+  let stand = stand_worded(&scratch, model(&["ko"], 3)).await;
+
+  *stand.server.says.lock().unwrap() = vec![(0, "abcdefghij")];
+
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  let mut told: Vec<String> = Vec::new();
+
+  while !told.last().is_some_and(|text| text.starts_with('x')) {
+    assert!(told.len() < 20, "{told:?}");
+    told.extend(said_on(&mut socket, 400).await);
+  }
+
+  assert_eq!(told[0], "abcdefghij", "{told:?}");
+  assert!(told.windows(2).all(|pair| pair[0].len() <= pair[1].len()), "{told:?}");
+}
+
+#[tokio::test]
+async fn words_the_card_doubts_are_not_told_by_the_model_either_until_it_is_sure() {
+  let scratch = Scratch::new().await;
+  // Nothing for its first second, so the card has answered before the model has a word.
+  let stand = stand_worded(&scratch, model(&["ko"], 5)).await;
+
+  *stand.server.language_sure.lock().unwrap() = Some(false);
+
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  said_before(&mut socket, &["The kettle is on."]).await;
+  sound(&mut socket, 600, FIRST).await;
+  until("the card never heard the part", async || !heard(&stand.server).is_empty()).await;
+  sound(&mut socket, 400, FIRST).await;
+  // A second hearing goes out only once the doubtful first one is taken in.
+  until("the card never heard it again", async || heard(&stand.server).len() >= 2).await;
+  sound(&mut socket, 800, FIRST).await;
+  until("the card never heard it a third time", async || heard(&stand.server).len() >= 3).await;
+  *stand.server.language_sure.lock().unwrap() = Some(true);
+  sound(&mut socket, 600, FIRST).await;
+
+  // Words told while doubted would be the four letters the model had then.
+  let partial = next(&mut socket, "partial").await;
+
+  assert!(
+    partial["text"].as_str().is_some_and(|text| text.len() >= 7 && text.starts_with('x')),
+    "{partial}"
   );
 }

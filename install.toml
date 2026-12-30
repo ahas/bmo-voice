@@ -218,6 +218,38 @@ done
 '''
 done = 'test -f "$BMO_DATA_DIR/voice/live/diarizer.onnx" && test -f "$BMO_DATA_DIR/voice/live/sounds.onnx"'
 
+# The model that tells a live talk the words of a part while it is said, run on this machine's processor:
+# nemotron-3.5-asr-streaming-0.6b under the OpenMDW-1.1 licence (https://openmdw.ai/license/1-1/), its maker's page
+# https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b, in the int8 ONNX export with 320 ms chunks that
+# https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11 serves, about
+# 680 MB at a pinned revision with its bytes checked. It stands under the data root's voice/live/words/ with its
+# declaration; without it a talk's words so far are those the card hears.
+[[after]]
+id = "words-so-far"
+run = '''
+set -eu
+from="$(mktemp -d)"
+trap 'rm -rf "$from"' EXIT
+uvx --from huggingface_hub hf download csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-320ms-int8-2026-06-11 encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt --revision 424ce58898995b713f84341f2e1492f9207a26aa --local-dir "$from" >/dev/null
+sha256sum --check --quiet <<SUMS
+f79c3fcc149f268b54b7d5754bdc2ba5c47c16b1fc70d15728a56f6efbf60ca5  $from/encoder.int8.onnx
+19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0  $from/decoder.int8.onnx
+4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce  $from/joiner.int8.onnx
+729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a  $from/tokens.txt
+SUMS
+to="$BMO_DATA_DIR/voice/live/words"
+mkdir -p "$to"
+rm -f "$to/ear.toml"
+for file in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt; do
+  cp "$from/$file" "$to/$file.writing"
+  mv "$to/$file.writing" "$to/$file"
+done
+# The declaration goes in last: until it stands, there is no model.
+cp synth/words-so-far.toml "$to/ear.toml.writing"
+mv "$to/ear.toml.writing" "$to/ear.toml"
+'''
+done = 'test -f "$BMO_DATA_DIR/voice/live/words/ear.toml"'
+
 # The machine the person gave, listed as an ssh node with whoever keeps the machines, at the address the voice's own
 # settings name, under the voice's key; passed over where nothing fills `agency/machines`.
 [[after]]

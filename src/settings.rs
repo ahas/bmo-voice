@@ -222,6 +222,11 @@ impl Settings {
     self.voice_folder().join("live/sounds.onnx")
   }
 
+  /// The folder of the model that tells a live talk its words so far.
+  pub fn words_folder(&self) -> PathBuf {
+    self.voice_folder().join("live/words")
+  }
+
   /// The ledger of the demands of the card master the service holds, one file each.
   pub fn demands_folder(&self) -> PathBuf {
     self.voice_folder().join("demands")

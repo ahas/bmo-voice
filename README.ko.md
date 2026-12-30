@@ -31,6 +31,7 @@
 |---|---|---|
 | 음성 API 서버가 읽는 데 쓰는 Supertonic 3 | `synth/speech.toml`이 고정한 리비전의 [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3). 서버의 `setup`이 받아 옵니다 | OpenRAIL-M |
 | 음성 API 서버의 RVC 변환기 Applio | `synth/speech.toml`이 고정한 커밋의 [`IAHispano/Applio`](https://github.com/IAHispano/Applio) | MIT |
+| 실시간 대화의 말하는 중 글자를 알리는 Nemotron 3.5 ASR streaming | [`nvidia/nemotron-3.5-asr-streaming-0.6b`](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b), `install.toml`이 고정한 리비전의 ONNX 내보내기 | OpenMDW-1.1 |
 | 음성 API 서버의 듣기용 Qwen3-ASR | `synth/speech.toml`에 고정한 리비전의 [`Qwen/Qwen3-ASR-1.7B-hf`](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | 받아쓰기와 목소리 측정용 Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | 학습된 목소리(RVC 모델) | 직접 학습한 것, 또는 설치할 때 받아 오는 BMO 목소리 [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice) | 해당 Hugging Face 페이지에 적힌 대로 |

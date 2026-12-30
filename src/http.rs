@@ -28,6 +28,7 @@ mod speaking;
 mod speech_api;
 mod speech_services;
 mod syntheses;
+mod talk_words;
 mod transcriptions;
 mod voice_sample;
 mod voice_waiting;

@@ -839,6 +839,13 @@ a written line as it is made. A fourth times the words of a kept sound.
   that names no `language` goes on from words only where they were heard in a sound of over 3 s whose language the
   speech server named, and hands that language with them; otherwise the part is heard afresh. A talk
   whose service cannot go on from words is told no partial, and hears each part whole once it ends.
+- **The model on the processor** tells a talk that names no `service` its words so far from the part's sound as it
+  comes, where it is installed (`install.toml`, `words-so-far`) and takes the talk's language: the `language` the
+  stream names, else the one last surely heard. In a language it does not take, in one not yet known, where the model
+  is not installed or does not run, the words are the card's. Its words take over from the card's told ones once they
+  are no shorter, and are not told while the card's latest hearing of the part is one with `wordsSure` false. While
+  they are told, the card hears the part, past its first hearing, only for `carry_on_ms` of new sound, at a lull and
+  at its end. No part waits for the model, and what is told of a part is the card's words alone.
 - **What sounds** is heard by the sound tagger every `sound_every_ms`, from the frames of the latest
   `sound_window_ms` nobody speaks in, where they run `sound_least_ms`. A class of `policy/sounds.toml` is heard from
   the probability `sound_starts`, and has ended once under `sound_ends` for `sound_ends_after_ms`. Once a class ends or
@@ -1435,7 +1442,7 @@ reach against a voice of its talk to join it, `min_seconds`, the shortest sound 
 `sure_threshold`, the score a part is sure to be its person's at,
 `talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
 keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
-again for, `hear_pause_ms`, the silence at which they are heard ahead of a pause,
+again for, `carry_on_ms`, the same while the model on the processor tells them, `hear_pause_ms`, the silence at which they are heard ahead of a pause,
 `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
 held after the last voice, `card_rank`, the rank a live talk's card is asked at, the lower first,
 and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
@@ -1457,6 +1464,8 @@ The same table holds how a talk's other sounds are told (「Spoken talk」): `so
 `sound_again_after_seconds` and `sounds_most`.
 It also holds `words_speech_at_least`, the probability of speech from which the likely words of a short sound of an
 unsure language are passed on.
+And `words`, how the model that tells the words so far is run: `workers`, the threads that run it, `threads`, the
+threads each of its hearings takes, and `niceness`, the priority they stand at, below the rest of the service's.
 A voice of a live talk is a device's where it goes on speaking while a known person does: every voice's utterances
 are held against every other voice heard around them, and only those of a known person are counted: a voice whose
 latest `background.proof_window_ms` said while no other voice spoke cleared the registration rule, checked once it
@@ -1479,6 +1488,11 @@ let go first. Voices and utterances are held in memory only and forgotten with t
 A live talk's two models run in the same process. `install.toml` (`live-models`) makes each into one ONNX file that
 takes samples with `synth/live-export.py`: `voice/live/diarizer.onnx`, which tells for every 10 ms which of eight
 voices speak, and `voice/live/sounds.onnx`, which answers the probabilities of the AudioSet classes.
+
+The model that tells the words so far is a streaming transducer run in the same process by sherpa-onnx, on threads
+that stand behind the rest of the service. `install.toml` (`words-so-far`) lays its files under `voice/live/words/`
+with `ear.toml`, which names them, their feature size and the language codes it takes; another model of the kind is
+another set of files and declaration.
 
 ## Settings
 
