@@ -22,7 +22,7 @@ interface Environment {
   applio: { repository: string; commit: string; requirements: string; torch_index: string; python: string };
   supertonic: { version: string; onnxruntime_gpu: string; revision: string };
   pyloudnorm: { version: string };
-  hearing: { model: string; revision: string };
+  hearing: { model: string; revision: string; words_likely_at_least: number };
   aligner: { model: string; revision: string; word_confidence: number; line_confidence: number };
   reader: {
     repository: string;

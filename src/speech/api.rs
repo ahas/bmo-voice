@@ -465,6 +465,8 @@ pub struct Asked<'a> {
   pub names: &'a [String],
   /// The lines said just before the sound.
   pub lines: &'a [String],
+  /// The language the speaker was last surely heard in, where `language` names none.
+  pub spoken: Option<&'a str>,
 }
 
 /// What the speech server at `address` on a node hears in a WAV, its JSON answer as it wrote it, within the speech
@@ -482,18 +484,20 @@ pub async fn hear(
     heard,
     names,
     lines,
+    spoken,
   } = asked;
   let url = speech_url(address, "/v1/audio/transcriptions");
   let mut url = reqwest::Url::parse(&url).map_err(|why| silent(address, why))?;
 
   let names = (!names.is_empty()).then(|| names.join(","));
 
-  if language.is_some() || prefix.is_some() || names.is_some() {
+  if language.is_some() || prefix.is_some() || names.is_some() || spoken.is_some() {
     let asked = [
       ("language", language),
       ("prefix", prefix),
       ("heard", heard),
       ("names", names.as_deref()),
+      ("spoken", spoken),
     ];
 
     url

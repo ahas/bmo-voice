@@ -1614,6 +1614,7 @@ class ServerCase(unittest.TestCase):
                    STOOD_IN_RELEASE=str(self.release), STOOD_IN_HOLD1=str(self.room / "hold1"),
                    CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice", HEARING_CACHE_DIR=str(self.room / "hearing"),
                    HEARING_MODEL="stood-in/hearing", HEARING_MODEL_REVISION="a-revision",
+                   HEARING_WORDS_LIKELY_AT_LEAST="-0.15",
                    ALIGNER_CACHE_DIR=str(self.room / "aligner"), ALIGNER_MODEL="stood-in/aligner",
                    ALIGNER_MODEL_REVISION="a-revision", ALIGNER_WORD_CONFIDENCE="0.4",
                    ALIGNER_LINE_CONFIDENCE="0.35")
@@ -2979,6 +2980,67 @@ class HearingTest(ServerCase):
             self.assertEqual(heard(1.0, 1.0, 4.0, ending={"English": -5.0}), ("", "English", False))
             self.assertEqual(heard(1.0, 1.0, 4.0, ending={"Korean": -5.0}), ("Yeah.", "English", False))
             self.assertEqual(heard(1.5, 1.0, 4.0, language="None", naming={}), ("", None, None))
+        finally:
+            says.unlink(missing_ok=True)
+
+    def test_an_unsure_short_sound_is_written_in_the_language_spoken(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+        words = {"Korean": "Ne.", "English": "Yeah."}
+
+        def heard(seconds: float, gap: float, query: str, context: str = "English",
+                  lines: list[str] = ["Bring the lantern."]) -> tuple:
+            says.write_text(json.dumps({"plain": words, "named": words, "named_language": context,
+                                        "naming": {"plain": {"Korean": 0.0, "English": -gap}, "named": {context: 0.0}}}))
+            sound = self.spoken(seconds=seconds)
+            answer = self.hear_after(lines, sound, query) if lines else self.hear(sound, query)
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1]["language"], answer[1]["languageSure"]
+
+        try:
+            self.assertEqual(heard(1.5, 8.0, ""), ("English", False))
+            self.assertEqual(heard(1.5, 8.0, "?spoken=ko"), ("Korean", False))
+            # What was said before naming no language gives way to it too.
+            self.assertEqual(heard(1.5, 1.0, "?spoken=en", context="None"), ("English", False))
+            self.assertEqual(heard(1.5, 1.0, "", context="None"), ("Korean", False))
+            # From 1.6 s on the sound's own stands where it is clear, and not where it is close.
+            self.assertEqual(heard(1.6, 0.6, "?spoken=en"), ("Korean", False))
+            self.assertEqual(heard(1.6, 0.4, "?spoken=ko"), ("Korean", False))
+            # A sound heard after nothing, or over 3 s, takes its own.
+            self.assertEqual(heard(1.5, 1.0, "?spoken=en", lines=[]), ("Korean", False))
+            self.assertEqual(heard(3.5, 1.0, "?spoken=en"), ("Korean", False))
+
+            for query in ("?spoken=ko&language=ko", "?spoken=xx"):
+                self.assertEqual(self.hear(self.spoken(), query)[0], 400, query)
+        finally:
+            says.unlink(missing_ok=True)
+
+    def test_the_likely_words_of_an_unsure_short_sound_are_those_made_without_the_lines(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+
+        def heard(end: float, gap: float = 1.0, seconds: float = 1.5, **told) -> tuple:
+            # Every token is certain but the end, so the mean over "Yes." and it is a fifth of the end's.
+            says.write_text(json.dumps({
+                "plain": "Yes.", "named": "Bring.", "named_language": "English",
+                "naming": {"plain": {"Korean": 0.0, "English": -gap}, "named": {"English": 0.0}},
+                "likelihood": {"Yes.": end, "Bring.": 0.0}} | told))
+            answer = self.hear_after(["Bring the lantern."], self.spoken(seconds=seconds), "")
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1]["text"], answer[1].get("wordsLikely")
+
+        try:
+            self.assertEqual(heard(-0.7), ("Yes.", True))
+            self.assertEqual(heard(-0.8), ("Bring.", False))
+            # A sound with no words in it is empty however likely its answer.
+            self.assertEqual(heard(-0.7, ending={"English": -5.0}), ("", None))
+            # A sure or a long sound is told nothing of its words.
+            self.assertEqual(heard(-0.7, gap=8.0, seconds=2.9, named_language="Korean")[1], None)
+            self.assertEqual(heard(-0.7, seconds=3.5)[1], None)
         finally:
             says.unlink(missing_ok=True)
 

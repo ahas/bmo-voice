@@ -4545,6 +4545,13 @@
             ],
             "description": "Whether that language can be relied on, where the speech server says; absent counts as true."
           },
+          "wordsLikely": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the words of a short sound whose language is unsure are likely, where the speech server says."
+          },
           "timings": {
             "description": "What the hearing took, stage by stage."
           },

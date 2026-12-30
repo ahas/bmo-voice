@@ -136,6 +136,14 @@ impl Ears for Amplitudes {
   fn sounds(&self, _file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
     Box::pin(async move {
       let mut probabilities = vec![0.0; CLASSES];
+      let says = |who| samples.iter().any(|&sample| (sample * 32_768.0) as i16 == who);
+
+      // The first speaker's sound is surely speech to the tagger, the second's not surely enough.
+      if says(FIRST) {
+        probabilities[3] = 0.9;
+      } else if says(SECOND) {
+        probabilities[3] = 0.7;
+      }
 
       if samples.iter().any(|&sample| (sample * 32_768.0) as i16 == DOG) {
         probabilities[74] = 0.9;
@@ -1046,6 +1054,104 @@ async fn a_long_part_keeps_unsure_words_only_in_the_language_last_heard_surely()
     // The hearings of its first 3 s have lines before them, and the whole is in doubt too.
     if !passed {
       assert!(of(&events, "partial").is_empty(), "{events:?}");
+    }
+  }
+}
+
+// Says `ms` of `who` after a line told, and answers the part and the queries and lines of its hearings.
+async fn said_part(
+  stand: &Stand,
+  socket: &mut Socket,
+  ms: usize,
+  who: i16,
+) -> (Value, Vec<(String, Option<Value>)>) {
+  let before = heard(&stand.server).len();
+
+  said_before(socket, &["The kettle is on."]).await;
+  sound(socket, ms, who).await;
+  sound(socket, 1_600, NOBODY).await;
+
+  let events = until_silent(socket).await;
+  let queries = heard(&stand.server).into_iter().map(|(_, query)| query);
+  let lines = heard_after(&stand.server).into_iter().map(|(_, lines)| lines);
+
+  (of(&events, "part")[0].clone(), queries.zip(lines).skip(before).collect())
+}
+
+#[tokio::test]
+async fn a_short_sound_goes_with_the_language_its_voice_was_surely_heard_in() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  *stand.server.names_language.lock().unwrap() = Some("English".to_owned());
+  *stand.server.language_sure.lock().unwrap() = Some(true);
+
+  let (_, asked) = said_part(&stand, &mut socket, 400, FIRST).await;
+
+  assert!(asked.iter().all(|(query, _)| !query.contains("spoken=")), "{asked:?}");
+
+  let (_, asked) = said_part(&stand, &mut socket, 400, FIRST).await;
+
+  assert!(asked.iter().all(|(query, _)| query.contains("spoken=English")), "{asked:?}");
+
+  let (_, asked) = said_part(&stand, &mut socket, 3_400, FIRST).await;
+
+  // The hearings of its first 3 s are of a short sound, and that of the whole is not.
+  assert!(!asked.last().expect("it was heard").0.contains("spoken="), "{asked:?}");
+
+  stand.server.takes_no_spoken.store(true, Ordering::SeqCst);
+
+  let (part, asked) = said_part(&stand, &mut socket, 400, FIRST).await;
+
+  assert_eq!(part["text"], "heard", "{part}");
+  assert!(asked.iter().any(|(query, _)| !query.contains("spoken=")), "{asked:?}");
+}
+
+#[tokio::test]
+async fn an_unsure_short_part_is_passed_on_where_its_words_are_likely_and_it_sounds_of_speech() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+  let heard_as = |says: &'static str, language: &str, sure: bool, likely: Option<bool>| {
+    *stand.server.says.lock().unwrap() = vec![(0, says)];
+    *stand.server.names_language.lock().unwrap() = Some(language.to_owned());
+    *stand.server.language_sure.lock().unwrap() = Some(sure);
+    *stand.server.words_likely.lock().unwrap() = likely;
+  };
+
+  heard_as("Close the gate.", "Korean", true, None);
+  said_part(&stand, &mut socket, 400, FIRST).await;
+  heard_as("Maybe later.", "English", false, Some(true));
+
+  let (part, _) = said_part(&stand, &mut socket, 400, FIRST).await;
+
+  assert_eq!(
+    (&part["text"], part.get("wordsSure"), &part["languageSure"]),
+    (&json!("Maybe later."), None, &json!(false)),
+    "{part}"
+  );
+
+  // Who speaks and whether the words are likely: each leaves one of the two unmet.
+  for (who, likely) in [(FIRST, Some(false)), (FIRST, None), (SECOND, Some(true))] {
+    heard_as("Maybe later.", "English", false, likely);
+
+    let (part, asked) = said_part(&stand, &mut socket, 400, who).await;
+
+    assert_eq!(
+      (&part["text"], &part["wordsSure"]),
+      (&json!(""), &json!(false)),
+      "{who} {likely:?} {part}"
+    );
+
+    // Words passed on in an unsure language lead no later hearing.
+    if who == FIRST {
+      let led = Some(json!(["Close the gate.", "The kettle is on."]));
+
+      assert!(
+        asked.iter().all(|(query, lines)| query.contains("spoken=Korean") && *lines == led),
+        "{asked:?}"
+      );
     }
   }
 }

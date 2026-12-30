@@ -410,7 +410,7 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 | Route | What it answers |
 |---|---|
 | `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?`, `passage?`, `language?`, `live?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
-| `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, languageSure?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in, whether that name can be relied on and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
+| `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>&spoken=<code>` with a body of at most 10 MiB: a WAV, or as `application/json` `{audio, lines}` | `{text, seconds, language?, languageSure?, wordsLikely?, timings: {hearMs, device}}`: what was heard, the sound's length, the English name of the language it was heard in, whether that name can be relied on and what the hearing took; `language` left out is named by the model; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `POST /v1/audio/alignments` with `audio`, a WAV or an OGG/Opus in base64, and `units`, the words said in it | `{marks: [{text, start_ms, end_ms}]}`, a mark a unit; 422 `unreadable-sound` or 503 `aligner-away` |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
@@ -430,7 +430,12 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   fixes it.
 - **A short sound's language is weighed against what was said before.** Where the lines and names name another than
   the sound alone does, a sound under 1.6 s is written in theirs, and a longer one in its own where that name stands
-  clearly above the next. A sound over 3 s takes its own.
+  clearly above the next. A sound over 3 s takes its own. Where `spoken`, the language the speaker was last surely
+  heard in, is given, it is written in before theirs, and in theirs' place where they name none. `spoken` beside a
+  `language` is refused.
+- **`wordsLikely` is told of a sound of up to 3 s heard after lines or names whose language is unsure:** whether the
+  answer made without them is likely token for token, its end included, by the threshold of `synth/speech.toml`. A
+  likely one is the text.
 - **`languageSure` is true** where the query named the language, where the sound alone and after the context name the
   same one, and otherwise only where the sound's own naming is strong, its seconds counted as 4 at most. A sound over
   3 s is sure as well where the naming is fair and the answered words are likely.

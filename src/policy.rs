@@ -93,6 +93,8 @@ pub struct LivePolicy {
   pub sound_again_after_seconds: u64,
   /// The most classes one telling names.
   pub sounds_most: usize,
+  /// The probability of speech from which the likely words of a short sound of an unsure language are passed on.
+  pub words_speech_at_least: f32,
 }
 
 /// The values a device's voice is told from a person's by (`docs/boundary-api.md`, 「The policy」).

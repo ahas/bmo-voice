@@ -170,6 +170,7 @@ pub(super) async fn hearings(
         let hear_ms = called.elapsed().as_millis() as u64;
 
         Ok(Hearing {
+          words_likely: None,
           text: text.trim().to_owned(),
           seconds: *seconds,
           language: None,

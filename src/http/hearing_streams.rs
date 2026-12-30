@@ -31,7 +31,7 @@ use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
 use crate::speech::pauses;
 use crate::speech::proof::Proofs;
-use crate::speech::sounds::Sounds;
+use crate::speech::sounds::{self, Sounds};
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked, registered};
 use crate::speech::tracker::{Cost, Heard as Voices, Rules};
 use crate::speech::turn;
@@ -201,6 +201,27 @@ impl From<Refused> for Unheard {
     Self {
       code: why.code,
       reason: why.error,
+    }
+  }
+}
+
+// Whether the sound model hears speech in a WAV, asked of a short sound of an unsure language before its likely words
+// are passed on.
+async fn speech_heard(context: &Context, wav: &[u8]) -> bool {
+  let tagged = async {
+    let samples = turn::samples(wav)?;
+
+    context.ears.0.sounds(context.settings.sounds_file(), samples).await
+  };
+
+  match tagged.await {
+    Ok(probabilities) => sounds::speech(&probabilities) >= POLICY.live.words_speech_at_least,
+    Err(why) => {
+      eprintln!(
+        "voice: the sound model did not say whether a part holds speech, so its words are not passed on: {why}"
+      );
+
+      false
     }
   }
 }
@@ -501,6 +522,7 @@ impl<'a> Talk<'a> {
           })
           .or(self.last_language.as_ref())
           .cloned();
+        let short = samples as u64 <= MOST_SHORT;
 
         async move {
           let waited = Instant::now();
@@ -510,13 +532,14 @@ impl<'a> Talk<'a> {
           };
           let card_wait_ms = waited.elapsed().as_millis() as u64;
           let called = Instant::now();
-          let hear = async |onward: Option<&Onward>, names: &[String], lines: &[String]| {
+          let hear = async |onward: Option<&Onward>, names: &[String], lines: &[String], spoken: Option<&str>| {
             let beside = api::Asked {
               language: asked.language.as_deref(),
               prefix: onward.map(|onward| onward.prefix.as_str()),
               heard: onward.and_then(|onward| onward.heard.as_deref()),
               names,
               lines,
+              spoken,
             };
 
             api::hear(&served.context.clocks, address, &granted.shell, wav.clone(), beside).await
@@ -525,30 +548,37 @@ impl<'a> Talk<'a> {
             heard.as_ref().is_err_and(|why| why.status == Some(StatusCode::BAD_REQUEST))
           };
           let mut onward = onward.as_ref();
-          let mut heard = hear(onward, &names, &lines).await;
+          let mut spoken = spoken_before.as_deref().filter(|_| short && asked.language.is_none());
+          let mut heard = hear(onward, &names, &lines, spoken).await;
           // Whether lines or names went with the hearing that answered.
           let mut after_context = !names.is_empty() || !lines.is_empty();
 
-          // A node whose speech server is not up to date refuses `heard`, `lines` or `names`, and the part is still to
-          // be heard.
+          // A node whose speech server is not up to date refuses `spoken`, `heard`, `lines` or `names`, and the part is
+          // still to be heard.
+          if spoken.is_some() && refused(&heard) {
+            eprintln!("voice: the speech server on {} refused the language spoken, so none goes with the part", granted.node);
+            spoken = None;
+            heard = hear(onward, &names, &lines, spoken).await;
+          }
+
           if onward.is_some_and(|onward| onward.heard.is_some()) && refused(&heard) {
             eprintln!(
               "voice: the speech server on {} refused the language heard, so the part is heard afresh",
               granted.node
             );
             onward = None;
-            heard = hear(onward, &names, &lines).await;
+            heard = hear(onward, &names, &lines, spoken).await;
           }
 
           if !lines.is_empty() && refused(&heard) {
             eprintln!("voice: the speech server on {} refused the lines, so none go with the part", granted.node);
-            heard = hear(onward, &names, &[]).await;
+            heard = hear(onward, &names, &[], spoken).await;
             after_context = !names.is_empty();
           }
 
           if !names.is_empty() && refused(&heard) {
             eprintln!("voice: the speech server on {} refused the names, so none are listened for", granted.node);
-            heard = hear(onward, &[], &[]).await;
+            heard = hear(onward, &[], &[], spoken).await;
             after_context = false;
           }
 
@@ -563,14 +593,17 @@ impl<'a> Talk<'a> {
             timings.insert("node".to_owned(), json!(granted.node));
           }
 
-          let short = samples as u64 <= MOST_SHORT;
           let unsure = heard.language_sure == Some(false);
-          let doubted = unsure
+          let mut doubted = unsure
             && if short {
               after_context
             } else {
               heard.language.is_none() || heard.language != spoken_before
             };
+
+          if doubted && short && heard.words_likely == Some(true) {
+            doubted = !speech_heard(&served.context, &wav).await;
+          }
 
           Ok(Words {
             text: heard.text,

@@ -10,8 +10,9 @@ Every request carries the server's bearer token:
   OGG/Opus stream at 48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way
   as soon as it is made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON.
   A `language` is the two or three letters of the line's language, `und` where nothing names it;
-- `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>`: a WAV body answered as
-  `{text, seconds, language?, languageSure?, timings}`, the text empty where the sound holds nothing to hear; without a
+- `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>&spoken=<code>`: a WAV body
+  answered as `{text, seconds, language?, languageSure?, wordsLikely?, timings}`, the text empty where the sound holds
+  nothing to hear; without a
   `language` the model names the one it hears, and the answer's `language` is its English name; `languageSure` says
   whether that name can be relied on, always so where the query gave it; a `prefix` is what was heard of the sound's
   start, which the text of a sound over 3 s goes on from: it is taken with the `language` it is in, or, where no
@@ -19,7 +20,9 @@ Every request carries the server's bearer token:
   another; `names` are names to listen for in a sound of up to 3 s, written only where the sound bears them; a sound of
   up to 3 s is answered empty where the model hears no words in it. The body may also be JSON, `{audio, lines}`: the WAV in
   base64 and up to 3 lines of up to 200 characters said just before, which a sound of up to 3 s is heard after and
-  nothing keeps;
+  nothing keeps; `spoken`, taken without a `language`, is the language the speaker was last surely heard in, which such
+  a sound may be written in; where its language stays unsure, `wordsLikely` says whether the words written without
+  what was said before are likely;
 - `POST /v1/audio/alignments` `{audio, units}`: a WAV or OGG/Opus in base64 and the words said in it, in order, answered
   as `{marks: [{text, start_ms, end_ms}]}`, the aligner's (`voice-aligner.py`) on the processor; a sound that cannot be
   read is a 422 `unreadable-sound` and an aligner that cannot be asked a 503 `aligner-away`;
@@ -65,7 +68,8 @@ usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> -
            [--voices-ready <n>] [--default-voice <name>] [--default-voice-after <seconds>]
 
 The aligner is told by `ALIGNER_WORD_CONFIDENCE` and `ALIGNER_LINE_CONFIDENCE`, the least the model's score of a word's
-time and of a whole line may be for it to be taken.
+time and of a whole line may be for it to be taken. `HEARING_WORDS_LIKELY_AT_LEAST` is the least the mean log
+probability of an answer's tokens may be for the words of a sound of an unsure language to be likely.
 """
 
 import argparse
@@ -643,6 +647,7 @@ class Hearer:
         from transformers import AutoModelForMultimodalLM, AutoProcessor
         from transformers.models.qwen3_asr.processing_qwen3_asr import SUPPORTED_LANGUAGE_NAMES
 
+        self.words_likely_at_least = float(os.environ["HEARING_WORDS_LIKELY_AT_LEAST"])
         folder = snapshot_download(os.environ["HEARING_MODEL"], revision=os.environ["HEARING_MODEL_REVISION"],
                                    cache_dir=os.environ["HEARING_CACHE_DIR"], local_files_only=True)
         self.reader = AutoProcessor.from_pretrained(folder)
@@ -695,20 +700,24 @@ class Hearer:
                 self.on_card = False
 
     def hear(self, sound, language: str | None, prefix: str | None = None, names: list[str] | None = None,
-             lines: list[str] | None = None, heard_in: str | None = None) -> tuple[str, str | None, bool, str]:
-        """The sound's words, their language's English name where one is known, whether that language is sure, and the
-        device they were heard on. A held card is asked to carry on first, as before a piece, so a resting turn is not
+             lines: list[str] | None = None, heard_in: str | None = None,
+             spoken: str | None = None) -> tuple[str, str | None, bool, bool | None, str]:
+        """The sound's words, their language's English name where one is known, whether that language is sure, whether
+        the words are likely, told of a short sound heard after lines or names whose language is unsure, and the device
+        they were heard on. A held card is asked to carry on first, as before a piece, so a resting turn is not
         taken for an idle one. A language given starts the answer in it; otherwise the model names one, which for a
         short sound is weighed against the one it names after the lines and names. A prefix is what was heard of a long
         sound's start, in the given language or in `heard_in`: the answer goes on from it unless the sound is clearly
         named another, and the words handed back are both. A short sound is answered empty where no words are heard in it, and where
-        lines said before or names to listen for are given, a second answer is made after them beside the first."""
+        lines said before or names to listen for are given, a second answer is made after them beside the first; where
+        the two name other languages, the one `spoken` last is written in before the context's."""
         from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
 
         import torch
 
         language = None if language is None else resolve_language(language)
         heard_in = None if heard_in is None else resolve_language(heard_in)
+        spoken = None if spoken is None else resolve_language(spoken)
         short = len(sound) <= SHORT_SECONDS * HEAR_RATE
         names = (names or []) if short else []
         context = [*(lines or []), *([f"Vocabulary: {', '.join(names)}."] if names else [])] if short else []
@@ -726,15 +735,22 @@ class Hearer:
 
         def taken(answers, logits, name: str | None, sure: bool, start: list[int]):
             if short and self._wordless(logits, 0, answers[0]):
-                return "", name, sure
+                return "", name, sure, None
 
             if not context:
-                return self._words([start + answers[0]])[0], name, sure
+                return self._words([start + answers[0]])[0], name, sure, None
 
             plain, followed = self._words(answers[:2])
+            likely = None if sure else self._words_likely(logits, answers[0])
+
+            if likely:
+                return plain, name, sure, likely
+
             short_by = self._likelihood(logits, 0, answers[0]) - self._likelihood(logits, 1, answers[1])
 
-            return (followed if short_by <= most_short(plain, followed, names, bool(lines)) else plain), name, sure
+            words = followed if short_by <= most_short(plain, followed, names, bool(lines)) else plain
+
+            return words, name, sure, likely
 
         def lead(chances: dict[str, float], name: str) -> float:
             return chances[name] - sorted(chances.values())[-2]
@@ -763,17 +779,18 @@ class Hearer:
             plain = max(bare, key=bare.get)
 
             if plain == NO_LANGUAGE:
-                return "", None, False
+                return "", None, False, None
 
             other = max(chances[1], key=chances[1].get) if context else NO_LANGUAGE
             gap = lead(bare, plain)
 
-            if other in (plain, NO_LANGUAGE):
+            own = spoken if context else None
+            if other == plain or (other == NO_LANGUAGE and own is None):
                 name, sure = plain, other == plain or strong(gap)
             elif seconds >= OWN_SECONDS and gap > OWN_GAP:
                 name, sure = plain, strong(gap)
             else:
-                name, sure = other, False
+                name, sure = own or other, False
 
             start = kept if name == heard_in else []
             inputs = self._go_on(model, inputs, cache, per_language, [written(name, start)] * len(per_language))
@@ -849,6 +866,12 @@ class Hearer:
         ending = float(logits[0][row].float().log_softmax(-1)[self.end])
 
         return self._likelihood(logits, row, answer) - ending < WORDS_AT_LEAST
+
+    def _words_likely(self, logits, answer: list[int]) -> bool:
+        """Whether the first row's answer, made without the context, is likely token for token, its end included."""
+        tokens = next((at + 1 for at, token in enumerate(answer) if token in self.ends), len(answer))
+
+        return self._likelihood(logits, 0, answer) / tokens >= self.words_likely_at_least
 
     def _likelihood(self, logits, row: int, answer: list[int]) -> float:
         """The log probability one row of a decoding gives an answer, its end included."""
@@ -1722,14 +1745,18 @@ class Service:
     def hear(self, raw: bytes, query: str, kind: str) -> dict:
         fields = urllib.parse.parse_qs(query, keep_blank_values=True)
 
-        if set(fields) - {"language", "prefix", "heard", "names"}:
-            raise Refused(400, "bad-request",
-                          "a hearing's query names its language, its prefix, the language heard and its names alone")
+        if set(fields) - {"language", "prefix", "heard", "names", "spoken"}:
+            raise Refused(400, "bad-request", "a hearing's query names its language, its prefix, the language heard, "
+                                              "its names and the language spoken alone")
 
         language = fields.get("language", [None])[0]
         prefix = fields.get("prefix", [None])[0]
         heard = fields.get("heard", [None])[0]
         names = [name.strip() for name in fields.get("names", [""])[0].split(",") if name.strip()]
+        spoken = fields.get("spoken", [None])[0]
+
+        if spoken is not None and language is not None:
+            raise Refused(400, "bad-request", "spoken is told where the hearing names no language")
 
         if heard is not None and (prefix is None or language is not None):
             raise Refused(400, "bad-request", "heard is the language of a prefix, where the hearing names none")
@@ -1740,14 +1767,15 @@ class Service:
         raw, lines = heard_body(raw) if kind == "application/json" else (raw, [])
 
         sound = mono_sound(raw, ("WAV", "WAVEX"), Refused(400, "bad-request", "a sound to hear is a WAV"))
-        text, name, sure, device, began = "", None, False, "none", time.monotonic()
+        text, name, sure, likely, device, began = "", None, False, None, "none", time.monotonic()
 
         if not silent(sound):
             if self.card_allowed:
                 self.card.want()
 
             try:
-                text, name, sure, device = self.hearer.hear(sound, language, prefix, names, lines, heard)
+                text, name, sure, likely, device = self.hearer.hear(
+                    sound, language, prefix, names, lines, heard, spoken)
             except ValueError as why:
                 raise Refused(400, "bad-request", str(why)) from None
             except Exception as failure:
@@ -1762,6 +1790,7 @@ class Service:
 
         return {"text": text, "seconds": round(len(sound) / HEAR_RATE, 3),
                 **({"language": name, "languageSure": sure} if name else {}),
+                **({} if likely is None else {"wordsLikely": likely}),
                 "timings": {"hearMs": hear_ms, "device": device}}
 
     def align(self, raw: bytes) -> dict:

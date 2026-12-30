@@ -349,6 +349,7 @@ function unitText(): string {
     `Environment=HEARING_CACHE_DIR=%h/${hearingPlace}`,
     `Environment=HEARING_MODEL=${environment.hearing.model}`,
     `Environment=HEARING_MODEL_REVISION=${environment.hearing.revision}`,
+    `Environment=HEARING_WORDS_LIKELY_AT_LEAST=${environment.hearing.words_likely_at_least}`,
     `Environment=ALIGNER_CACHE_DIR=%h/${alignerPlace}`,
     `Environment=ALIGNER_MODEL=${environment.aligner.model}`,
     `Environment=ALIGNER_MODEL_REVISION=${environment.aligner.revision}`,

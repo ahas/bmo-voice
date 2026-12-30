@@ -116,6 +116,9 @@ sound_ends_after_ms = 2000
 sound_told_after_ms = 3000
 sound_again_after_seconds = 30
 sounds_most = 3
+# The words of a short sound heard in an unsure language are passed on where the speech server holds them likely and the
+# tagger gives a class of speech at least this.
+words_speech_at_least = 0.8
 
 # How a voice from a game's or a video's loudspeaker is told from a person's (docs/boundary-api.md, 「The policy」):
 # people mostly stop while another speaks, a device goes on. A voice's utterances, breaks up to `join_ms` joined, of

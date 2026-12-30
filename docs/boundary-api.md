@@ -745,7 +745,9 @@ a written line as it is made. A fourth times the words of a kept sound.
   change languages and a sentence may mix them. A `language` given is handed as it is to the speech server or the
   service with every sound. With none, the words so far that a sound over 3 s goes on from are sent to the speech server
   with `heard`, the language they were heard in, and it drops them where it now clearly hears another; a server that
-  refuses `heard` hears the sound again from its start. What a service does with no language is under
+  refuses `heard` hears the sound again from its start. A sound of up to 3 s goes with `spoken`, the language its
+  voice, or for a voice not yet surely heard the talk, was last surely heard in; a server that refuses it hears the
+  sound again without it. What a service does with no language is under
   「A registered speech service」.
 - **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is listened for as
   written, as every language's reading of it says and as the reading rules say it (`docs/voice-plan.md`,
@@ -811,7 +813,10 @@ a written line as it is made. A fourth times the words of a kept sound.
   hearing's, absent where the ear does not say. `wordsSure` is false where `languageSure` is false for a sound of up
   to 3 s heard by the speech server after lines or names, or for a longer sound in a language other than the one its
   voice was last surely heard in, or, for a voice not yet surely heard, the one last surely heard in the talk: the
-  part is told with an empty `text` and no `pauses`. Absent counts as true.
+  part is told with an empty `text` and no `pauses`. Absent counts as true. A short sound's words are passed on all
+  the same where the speech server holds them likely and the sound tagger gives a class of speech in
+  `policy/sounds.toml` at least `words_speech_at_least` (「The policy」); `languageSure` stays false, so they lead no
+  later hearing.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
   `behindMs`, the sound received that the talk had not yet taken in at the cut.
 - **A part's `pauses`** are `[{"from","at"}]`, the lulls its speaker went on after, absent where none is told: `from`
@@ -1450,6 +1455,8 @@ is told, `memory_seconds`, the latest speech heard again, `voice_memory_seconds`
 The same table holds how a talk's other sounds are told (「Spoken talk」): `sound_every_ms`, `sound_window_ms`,
 `sound_least_ms`, `sound_starts`, `sound_ends`, `sound_ends_after_ms`, `sound_told_after_ms`,
 `sound_again_after_seconds` and `sounds_most`.
+It also holds `words_speech_at_least`, the probability of speech from which the likely words of a short sound of an
+unsure language are passed on.
 A voice of a live talk is a device's where it goes on speaking while a known person does: every voice's utterances
 are held against every other voice heard around them, and only those of a known person are counted: a voice whose
 latest `background.proof_window_ms` said while no other voice spoke cleared the registration rule, checked once it

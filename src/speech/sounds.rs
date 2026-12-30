@@ -31,11 +31,12 @@ pub struct Class {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+  /// The classes that are speech.
+  speech: Vec<usize>,
   sounds: Vec<Class>,
 }
 
-/// The classes in the model's order (`policy/sounds.toml`).
-pub static TABLE: LazyLock<Vec<Class>> = LazyLock::new(|| {
+static SHIPPED: LazyLock<Table> = LazyLock::new(|| {
   let table: Table = toml::from_str(SOURCE).unwrap_or_else(|why| panic!("policy/sounds.toml: {why}"));
   let in_order = table.sounds.iter().enumerate().all(|(at, class)| class.index == at);
 
@@ -43,8 +44,21 @@ pub static TABLE: LazyLock<Vec<Class>> = LazyLock::new(|| {
     table.sounds.len() == CLASSES && in_order,
     "policy/sounds.toml lists each class in its place"
   );
-  table.sounds
+  table
 });
+
+/// The classes in the model's order (`policy/sounds.toml`).
+pub static TABLE: LazyLock<&[Class]> = LazyLock::new(|| &SHIPPED.sounds);
+
+/// The highest probability a tagging gives a class that is speech.
+pub fn speech(probabilities: &[f32]) -> f32 {
+  SHIPPED
+    .speech
+    .iter()
+    .filter_map(|&class| probabilities.get(class))
+    .copied()
+    .fold(0.0, f32::max)
+}
 
 /// The sound to ask the tagger about.
 #[derive(Debug)]

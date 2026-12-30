@@ -70,6 +70,10 @@ pub(crate) struct Server {
   pub(crate) takes_no_lines: AtomicBool,
   /// Set where the server is one that takes no `heard`.
   pub(crate) takes_no_heard: AtomicBool,
+  /// Set where the server is one that takes no `spoken`.
+  pub(crate) takes_no_spoken: AtomicBool,
+  /// Whether a hearing's words are likely, where the server says.
+  pub(crate) words_likely: Mutex<Option<bool>>,
   /// The language a hearing is answered in, where the server names one.
   pub(crate) names_language: Mutex<Option<String>>,
   /// Whether that language is sure, where the server says.
@@ -110,6 +114,10 @@ async fn hearing(
       .into_response();
   }
 
+  if server.takes_no_spoken.load(Ordering::SeqCst) && query.contains("spoken=") {
+    return (StatusCode::BAD_REQUEST, "a hearing's query names no language spoken").into_response();
+  }
+
   if server.takes_no_lines.load(Ordering::SeqCst) && kind == "application/json" {
     return (StatusCode::BAD_REQUEST, "a sound to hear is a WAV").into_response();
   }
@@ -134,6 +142,10 @@ async fn hearing(
 
   if let Some(sure) = *server.language_sure.lock().unwrap() {
     heard["languageSure"] = sure.into();
+  }
+
+  if let Some(likely) = *server.words_likely.lock().unwrap() {
+    heard["wordsLikely"] = likely.into();
   }
 
   Json(heard).into_response()

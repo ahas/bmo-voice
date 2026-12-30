@@ -1,6 +1,10 @@
 # The AudioSet classes the sound model answers for, in its order (`class_labels_indices.csv` of the revision
 # `install.toml` names), and the code a screen words each one by. A class with no code is never told.
 
+# The classes that are speech, which a short sound heard in an unsure language is asked about before its words are
+# passed on.
+speech = [0, 1, 2, 3, 4, 5, 6, 7]
+
 [[sounds]]
 index = 0
 name = "Speech"
