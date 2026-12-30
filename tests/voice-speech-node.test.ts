@@ -108,9 +108,9 @@ function settingsNaming(receiver: string | null): void {
   write(join(scratch, "settings.toml"), [
     `database = "sqlite://${join(scratch, "voice.db")}"`,
     `data_root = "${join(scratch, "data")}"`,
+    ...(receiver === null ? [] : ["[units.receiver]", `address = "${receiver}"`]),
     "[speech_server]",
     `address = "http://${address}"`,
-    ...(receiver === null ? [] : ["[units.receiver]", `address = "${receiver}"`]),
     "",
   ].join("\n"));
 }
