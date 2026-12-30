@@ -10,7 +10,8 @@ made no sound is read again, its end barred until something is heard. How the re
 stood-in mouth, changes voice between lines a step at a time, copies voices' weights while nothing waits and says when a
 line waits for weights to be made; and which of those copies are held. What `synth/stray.py` judges of the sound, on made tones and noise: a
 breath that rings high, a long breath and a syllable far above the voice are found, a plain breath, a rising voice and a
-soft ending go out as they came, and a place read three times over is muted or goes out in its lowest reading.
+soft ending go out as they came, and a place read three times over is muted or goes out in its lowest reading. How
+`synth/pace.py` paces a line's sound, on made tones, and how the reader counts the sound it shortened.
 
 Run on the Python tests' own interpreter (README.md, 「Tests」): `tests/reading.rs` runs it.
 """
@@ -31,6 +32,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "synth"))
 
+import pace  # noqa: E402
 import reading  # noqa: E402
 import stray  # noqa: E402
 from reading import KEEP_SOUND_S, OTHERS_S, Turns  # noqa: E402
@@ -416,6 +418,8 @@ class SteppedMouth:
         # The copies still to be taken a step of, and the voices whose weights are held.
         self.left = 0
         self.copied: set = set()
+        # The blocks of sound its lines are made of, none where a line ends silent.
+        self.sounds: list = []
 
     def hold(self, voices: list) -> None:
         pass
@@ -454,10 +458,14 @@ class SteppedMouth:
         pass
 
     def line(self, id: int, voice: dict, text: str, strand):
-        return self.module.Line(id, voice, [[text]], strand, key=voice["name"])
+        return self.module.Line(id, voice, [[text]], strand, key=voice["name"], pace=self.module.pace_of(voice))
 
     def block(self, line, ahead_of_playing):
-        return np.zeros(0, dtype=np.float32), True
+        # As the real one's opening of a bundle gives a new strand what its sound is held against.
+        line.strand.reference = line.strand.reference or SimpleNamespace(level=-20.0)
+        out = self.sounds.pop(0) if self.sounds else np.zeros(0, dtype=np.float32)
+
+        return out, not self.sounds
 
 
 class VoiceChangeTest(unittest.TestCase):
@@ -536,6 +544,129 @@ class VoiceChangeTest(unittest.TestCase):
                 self.read()
 
                 self.assertEqual(self.mouth.steps, [("birch", 0), ("birch", 0), ("birch", 1), ("birch", 2)])
+
+
+def spoken(seconds: float) -> np.ndarray:
+    return (0.2 * np.sin(2 * np.pi * 200 * np.arange(round(seconds * reading.RATE)) / reading.RATE)).astype(np.float32)
+
+
+def hushed(seconds: float) -> np.ndarray:
+    return np.zeros(round(seconds * reading.RATE), dtype=np.float32)
+
+
+def in_blocks(whole: np.ndarray, size: int, speed: float, pauses: float) -> np.ndarray:
+    paced = pace.Pace(reading.RATE, speed, pauses)
+    out = [paced.feed(whole[at:at + size], -55.0) for at in range(0, len(whole), size)]
+
+    return np.concatenate((*out, paced.finish()))
+
+
+def paced(whole: np.ndarray, speed: float, pauses: float) -> np.ndarray:
+    return in_blocks(whole, max(1, len(whole)), speed, pauses)
+
+
+class PaceTest(unittest.TestCase):
+    def test_a_line_fed_in_blocks_comes_out_as_it_does_whole(self) -> None:
+        line = np.concatenate((spoken(0.7), hushed(0.9), spoken(0.31), hushed(0.1), spoken(0.4)))
+        whole = paced(line, 1.25, 0.3)
+
+        for size in (101, 4411, 22_543):
+            np.testing.assert_array_equal(in_blocks(line, size, 1.25, 0.3), whole)
+
+    def test_speed_changes_the_length_by_its_ratio_and_leaves_the_pitch(self) -> None:
+        line = spoken(2.0)
+
+        for speed in (1.25, 0.8):
+            out = paced(line, speed, 1)
+            peak = np.argmax(np.abs(np.fft.rfft(out))) * reading.RATE / len(out)
+
+            self.assertEqual(len(out), round(len(line) / speed))
+            self.assertAlmostEqual(peak, 200, delta=1)
+
+    def test_a_long_pause_is_shortened_and_the_sound_beside_it_stands(self) -> None:
+        first, last = spoken(0.5), spoken(0.5)
+        out = paced(np.concatenate((first, hushed(1.2), last)), 1, 0.4)
+
+        # 0.2 s and the onset's 30 ms stay whole, 0.4 of the 0.97 s between them.
+        self.assertAlmostEqual(len(out) / reading.RATE, 1.0 + 0.2 + 0.03 + 0.97 * 0.4, delta=0.015)
+        np.testing.assert_array_equal(out[:len(first)], first)
+        np.testing.assert_array_equal(out[-len(last):], last)
+
+    def test_a_short_pause_is_kept_whole(self) -> None:
+        line = np.concatenate((spoken(0.5), hushed(0.2), spoken(0.5)))
+
+        np.testing.assert_array_equal(paced(line, 1, 0.1), line)
+
+    def test_a_line_that_starts_and_ends_quiet_and_a_very_short_one_come_out_whole(self) -> None:
+        line = np.concatenate((hushed(0.15), spoken(0.5), hushed(0.155)))
+
+        np.testing.assert_array_equal(paced(line, 1, 0.1), line)
+
+        for seconds in (0.005, 0.03):
+            short = spoken(seconds)
+
+            np.testing.assert_array_equal(paced(short, 1, 0.1), short)
+            self.assertEqual(len(paced(short, 1.25, 0.1)), round(len(short) / 1.25))
+
+
+class PacedLineTest(unittest.TestCase):
+    def read(self, voice: dict, blocks: list, forgotten: int = 0) -> tuple[bytes, float, float]:
+        """A line of these blocks read in the voice, all carried forgotten after `forgotten` of them: its sound, its
+        length as the line counts it and as the turns do."""
+        module = reader_module()
+        mouth = SteppedMouth(module)
+        out = io.BytesIO()
+        reader = module.Reader(mouth, out, 1)
+        reader.standing = True
+        counted = []
+        made = reader.turns.made
+
+        def counting(key, seconds: float, now: float) -> None:
+            counted.append(seconds)
+            made(key, seconds, now)
+
+        reader.turns.made = counting
+        reader.obey({"do": "say", "id": 1, "text": "A grey heron waits.", "passage": None, "live": None,
+                     "voice": {"name": "alder"} | voice})
+        line = reader.lines[0]
+        mouth.sounds = list(blocks)
+
+        for _ in range(forgotten):
+            reader.read_one()
+
+        if forgotten:
+            reader.forget()
+            mouth.sounds = list(blocks)
+
+        while reader.lines:
+            reader.read_one()
+
+        out.seek(0)
+        sound = b""
+
+        for head in iter(out.readline, b""):
+            sound += out.read(json.loads(head).get("bytes", 0))
+
+        return sound, line.made_s, sum(counted)
+
+    def test_a_voice_with_no_pace_sends_its_sound_as_it_was_made(self) -> None:
+        blocks = [spoken(0.3), hushed(0.8), spoken(0.3)]
+
+        self.assertEqual(self.read({}, blocks)[0], np.concatenate(blocks).astype("<f4").tobytes())
+
+    def test_a_paced_line_counts_the_shortened_sound_it_sends(self) -> None:
+        blocks = [spoken(0.3), hushed(0.8), spoken(0.3)]
+        sound, made_s, turns_s = self.read({"speed": 1.25, "pauses": 0.4}, blocks)
+
+        self.assertEqual(sound, paced(np.concatenate(blocks), 1.25, 0.4).astype("<f4").tobytes())
+        self.assertAlmostEqual(made_s, len(sound) / 4 / reading.RATE)
+        self.assertAlmostEqual(turns_s, made_s)
+
+    def test_a_line_started_afresh_keeps_nothing_of_its_pace(self) -> None:
+        voice, blocks = {"speed": 1.25}, [spoken(0.005), spoken(0.3)]
+
+        # The first block is shorter than the pace sends on, so the line has not sounded yet.
+        self.assertEqual(self.read(voice, blocks, forgotten=1)[0], self.read(voice, blocks)[0])
 
 
 class Layers:

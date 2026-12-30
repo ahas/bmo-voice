@@ -62,7 +62,7 @@ const levelFile = join(releaseRoot, "synth/level.py");
 const intonationFile = join(releaseRoot, "synth/intonation.py");
 // The reader of a `[reading]` voice, what it works out without torch, and the server's side of it.
 const readingNames = ["narrator.py", "voice-reader.py", "reading.py", "effect.py",
-  "stray.py",
+  "stray.py", "pace.py",
 ];
 // The aligner's process and the server's side of it.
 const alignerNames = ["aligner.py", "voice-aligner.py"];

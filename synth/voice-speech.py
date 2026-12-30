@@ -186,6 +186,8 @@ REFERENCE_CLIP = "reference.wav"
 # The numbers of a voice's `[reading]` and `[effect]` tables with the least and most each takes; the sampling bounds
 # are fish-speech's own request schema's.
 READING_NUMBERS = {"temperature": (0.1, 1.0), "top_p": (0.1, 1.0), "gain_db": (-24.0, 24.0)}
+# The pace of a reading, 1 where left out: its speed, and the ratio of its long pauses that is kept.
+PACE_NUMBERS = {"speed": (0.7, 1.5), "pauses": (0.1, 1.0)}
 EFFECT_NUMBERS = {"delay_ms": (0.0, 500.0), "gain_db": (-24.0, 24.0), "low_db": (-90.0, 0.0),
                   "high_db": (-90.0, 0.0), "hold_ms": (0.0, 500.0)}
 # Supertonic reads on four threads on the node's processor, where it was measured as fast as any setting.
@@ -225,6 +227,8 @@ class Reading:
     gain_db: float
     # How names are respelled for the reading (`reading.named`).
     names: tuple[dict, ...] = ()
+    speed: float = 1.0
+    pauses: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -341,6 +345,19 @@ def names_of(table: dict | None) -> tuple[dict, ...]:
     return tuple(names)
 
 
+def pace_of(table: dict) -> dict:
+    """The pace a voice's `[reading]` table gives, each number it names within its range."""
+    given = {field: table[field] for field in PACE_NUMBERS if field in table}
+
+    for field, value in given.items():
+        least, most = PACE_NUMBERS[field]
+
+        if type(value) not in (int, float) or not least <= value <= most:
+            raise ValueError(f"its voice.toml gives a reading.{field} that is not a number from {least} to {most}")
+
+    return {field: float(value) for field, value in given.items()}
+
+
 def voice_at(folder: Path) -> Voice:
     """The voice a folder holds; `ValueError` or `OSError` saying why where it holds none."""
     with (folder / "voice.toml").open("rb") as file:
@@ -357,7 +374,7 @@ def voice_at(folder: Path) -> Voice:
         if not (folder / REFERENCE_CLIP).is_file():
             raise ValueError(f"it holds no {REFERENCE_CLIP}")
 
-        reading = Reading(**reading, names=names_of(said["reading"]))
+        reading = Reading(**reading, names=names_of(said["reading"]), **pace_of(said["reading"]))
 
     if engine == READ_ENGINE:
         if reading is None:
@@ -1814,7 +1831,7 @@ def narrated(voice: Voice) -> dict:
 
     return {"folder": str(voice.folder), "adapter": str(voice.adapter), "reference_words": reading.reference_words,
             "temperature": reading.temperature, "top_p": reading.top_p, "breaths": reading.breaths,
-            "names": list(reading.names)}
+            "names": list(reading.names), "speed": reading.speed, "pauses": reading.pauses}
 
 
 def offered(voices: list[Voice]) -> list:

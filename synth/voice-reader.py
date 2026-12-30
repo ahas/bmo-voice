@@ -13,8 +13,8 @@ The server writes one JSON object a line on standard input:
 - `{do: "drop", id}`: leave the line;
 - `{do: "park"}`: empty the card, the weights and every line in hand kept in host memory; answered `parked`.
 
-A `voice` is `{folder, adapter, reference_words, temperature, top_p, breaths, names?}`, `adapter` the file folded into
-the model where it stands: a `.safetensors` one is read as that alone (`reading.adapter_scale`). Each answer on standard output is a JSON object a
+A `voice` is `{folder, adapter, reference_words, temperature, top_p, breaths, names?, speed?, pauses?}`, `speed` and
+`pauses` the line's pace (`pace.Pace`), 1 where left out, `adapter` the file folded into the model where it stands: a `.safetensors` one is read as that alone (`reading.adapter_scale`). Each answer on standard output is a JSON object a
 line: `{did: "ready"}`, `{did: "parked"}`, `{did: "block", id, bytes}` followed by that many bytes of 32-bit float mono
 samples at 44.1 kHz, `{did: "end", id}` and `{did: "failed", id, why}`, the id null where the load failed.
 `{did: "building"}` and `{did: "built"}` stand around weights made from the checkpoint that a line or a load waits
@@ -41,11 +41,14 @@ import numpy as np
 
 import reading
 import stray
+from pace import Pace
 
 # The positions the model is built with: the voice's clip, what is carried, a bundle's words and its sound.
 CONTEXT = 4096
 SEED = 5310
 TOP_K = 30
+# How far under the loudness speech is held against a window counts as quiet to the pace.
+PAUSE_UNDER_DB = 35
 
 
 def journal(said: str) -> None:
@@ -405,6 +408,13 @@ class FrameStep:
         self.captured_s = time.monotonic() - started
 
 
+def pace_of(voice: dict) -> Pace | None:
+    """A new line's pace, None where the voice's is the usual one."""
+    speed, pauses = voice.get("speed", 1), voice.get("pauses", 1)
+
+    return None if speed == pauses == 1 else Pace(reading.RATE, speed, pauses)
+
+
 @dataclass
 class Turn:
     """One bundle as it was read: its sentences as the model was given them, its codes and each frame's loudness."""
@@ -459,6 +469,8 @@ class Line:
     judge: stray.Judge | None = None
     place: stray.Place | None = None
     hearing: reading.Hearing | None = None
+    # What the line's sound passes through on its way out.
+    pace: Pace | None = None
 
 
 class Mouth:
@@ -941,7 +953,7 @@ class Mouth:
 
     def line(self, id: int, voice: dict, text: str, strand: Strand) -> Line:
         return Line(id, voice, reading.bundles(text, voice.get("names", [])), strand, key=self.key_of(voice),
-                    judged=text != reading.LAUGH)
+                    judged=text != reading.LAUGH, pace=pace_of(voice))
 
     def carried(self, strand: Strand, within_line: bool, text: str) -> list:
         """The turns the next bundle carries on from: every one for a new sentence of an answer where they and it fit
@@ -1323,6 +1335,7 @@ class Reader:
             if not line.made_s:
                 line.strand, line.said, line.at, line.random = Strand(), None, 0, None
                 line.opening = reading.Opening()
+                line.pace = pace_of(line.voice)
             else:
                 self.fail(line, "the voice changed")
 
@@ -1345,6 +1358,14 @@ class Reader:
         line.strand.reference = None
         self.say_back({"did": "failed", "id": line.id, "why": why[:300]})
 
+    @staticmethod
+    def paced(line: Line, sound: np.ndarray, done: bool) -> np.ndarray:
+        """A block at the line's pace, with all that the pace still holds where the line has ended."""
+        if sound.size:
+            sound = line.pace.feed(sound, line.strand.reference.level - PAUSE_UNDER_DB)
+
+        return np.concatenate((sound, line.pace.finish())) if done else sound
+
     def read_one(self) -> None:
         if self.build is None:
             # A line in another voice waits for those in the one that stands.
@@ -1365,6 +1386,9 @@ class Reader:
                 return
 
             sound, done = self.mouth.block(line, lambda: self.turns.ahead(line.id, time.monotonic()))
+
+            if line.pace is not None:
+                sound = self.paced(line, sound, done)
         except Exception as failure:
             self.build = None
             self.built()

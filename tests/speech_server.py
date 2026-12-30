@@ -129,7 +129,7 @@ while True:
     if command is not None:
         voice = command.get("voice") or {}
         said(narrator=command["do"], text=command.get("text"), passage=command.get("passage"), live=command.get("live"),
-             names=voice.get("names"), voice=os.path.basename(voice.get("folder", "")),
+             names=voice.get("names"), speed=voice.get("speed"), pauses=voice.get("pauses"), voice=os.path.basename(voice.get("folder", "")),
              voices=[os.path.basename(one["folder"]) for one in command.get("voices", [])])
 
         if command["do"] == "load":
@@ -1978,7 +1978,9 @@ class SpeakingTest(ServerCase):
     def test_a_voice_whose_reading_or_effect_is_not_whole_and_in_range_is_no_voice(self) -> None:
         refused = [({name: value}, {}) for name, value in (
             ("reference_words", '" "'), ("temperature", "0.05"), ("temperature", "1.5"), ("temperature", "nan"),
-            ("top_p", "0"), ("top_p", '"high"'), ("breaths", "1"), ("gain_db", "25"), ("gain_db", None))]
+            ("top_p", "0"), ("top_p", '"high"'), ("breaths", "1"), ("gain_db", "25"), ("gain_db", None),
+            ("speed", "0.6"), ("speed", "1.6"), ("speed", "nan"), ("speed", '"fast"'), ("pauses", "0.05"),
+            ("pauses", "1.1"), ("pauses", "true"))]
         refused += [({}, {name: value}) for name, value in (
             ("filter", '""'), ("delay_ms", "-1"), ("delay_ms", "501"), ("gain_db", "-25"), ("low_db", "-91"),
             ("high_db", "1"), ("low_db", "-30"), ("hold_ms", "inf"), ("hold_ms", None))]
@@ -2145,6 +2147,17 @@ class ReadingVoiceTest(ServerCase):
 
         for passage in ("", "p" * 65, 1):
             self.assert_refused(self.speak(passage=passage), 400, "bad-request")
+
+    def test_the_pace_of_a_voice_reaches_the_reader(self) -> None:
+        self.install_read_only("paced", "speed = 1.25\npauses = 0.8\n")
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+
+        for voice in ("paced", "tester"):
+            self.assertEqual(self.speak(voice=voice)[0], 200)
+
+        self.assertEqual([(one["speed"], one["pauses"]) for one in self.asked() if one.get("narrator") == "say"],
+                         [(1.25, 0.8), (1.0, 1.0)])
 
     def test_the_place_of_a_line_in_its_live_talk_reaches_the_reader(self) -> None:
         self.start_reading()

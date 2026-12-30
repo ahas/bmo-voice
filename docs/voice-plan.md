@@ -465,7 +465,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
 - **A voice's `voice.toml` may hold two more tables,** each given whole; a value out of its range leaves the folder
   no voice. `[reading]` is how Fish S2-Pro reads after the folder's `reference.wav`, with the adapter `lora.pt` where
   one stands: `reference_words` (what the clip says), `temperature` and `top_p` (0.1 to 1.0), `breaths` (true or false),
-  `gain_db` (-24 to 24), and optionally `names`, a list of `{written, latin, other, address}` respelling a name
+  `gain_db` (-24 to 24), and optionally `speed` (0.7 to 1.5) and `pauses` (0.1 to 1.0), the line's pace, each 1 where
+  left out (「The reader」), and `names`, a list of `{written, latin, other, address}` respelling a name
   for the reading only (`latin` in a sentence of Latin letters, `other` elsewhere; `address` only where punctuation sets
   the name off). `[effect]` is a filter laid over the speech: `filter` (an ffmpeg filter graph),
   `delay_ms` and `hold_ms` (0 to 500), `gain_db` (-24 to 24), and `low_db` below `high_db` (-90 to 0). The present
@@ -600,6 +601,11 @@ works out without torch is `synth/reading.py`, and `synth/stray.py` judges its s
   codec decoding each on the 8 frames before it; the opening silence of a line that carries nothing on is cut and its
   first 0.2 s of audible sound leave together.
 - **A bundle that ends with nothing audible is read again,** 3 times at most, its end barred until something is heard.
+- **A voice's pace is laid on the sound last,** after it is judged and before its length counts for the lines' turns
+  (`synth/pace.py`). Of each pause, a stretch 35 dB under the loudness speech is held against, the first 0.2 s stay
+  and `pauses` of the rest, the 30 ms before the next sound whole; then the sound runs `speed` times as fast at the same
+  pitch. Where both are 1 the sound goes out as it was made. Both shorten a line, and a voice whose two together
+  shorten it more than about 1.8 times can run dry in a live talk.
 - **No stray sound goes out.** Before the effect, the sound is judged against the pitch and loudness of the last 6 s of
   the answer's speech, the clip's until 0.5 s of it is heard, and a breath against the clip's pitch too: a breath that rings like a voice, a breath too long or too
   loud and a syllable far above the voice are held and their frames read again, three times at one place at most and
@@ -657,4 +663,5 @@ works out without torch is `synth/reading.py`, and `synth/stray.py` judges its s
 - **The effect** (`synth/effect.py`) is one ffmpeg process a line. Its output is moved back by `delay_ms`, brought to
   the original's level by `gain_db` and blended in by the level of the 100 to 1000 Hz band: the original under
   `low_db`, the effect over `high_db`, held `hold_ms` to each side.
-- **Length is untouched** by any of these.
+- **Length is untouched** by any of these; a read voice's `speed` and `pauses` change it in the reader
+  (「The reader」).
