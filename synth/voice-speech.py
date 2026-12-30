@@ -80,6 +80,7 @@ import math
 import os
 import re
 import select
+import signal
 import socket
 import sys
 import tempfile
@@ -164,6 +165,8 @@ TRIM_BELOW_PEAK_DB = 40
 MOST_BODY = 1024 * 1024
 # An alignment's body carries its sound in base64 beside its words.
 MOST_ALIGNMENT = (MOST_SOUND + 2) // 3 * 4 + MOST_BODY
+# Longest a stopping server waits for the card to stand empty.
+STOP_WAIT_S = 10.0
 FIELDS = {"model", "voice", "input", "response_format", "passage", "language", "live"}
 MOST_PASSAGE = 64
 # What a line of a live talk says of its place in it, and the most characters of each name there.
@@ -2212,6 +2215,23 @@ def handler(service: Service):
     return Handler
 
 
+def give_card_back_on_stop(card: CardTurn) -> None:
+    """SIGTERM empties the card and gives the ticket back, then ends the process, after `STOP_WAIT_S` at most."""
+
+    def leave() -> None:
+        emptying = threading.Thread(target=card.forbid, daemon=True, name="card-leave")
+        emptying.start()
+        emptying.join(STOP_WAIT_S)
+        # An ordinary exit would wait for the card's thread and the piece being made.
+        os._exit(0)
+
+    def stop(*_) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        threading.Thread(target=leave, name="leaving").start()
+
+    signal.signal(signal.SIGTERM, stop)
+
+
 def serve(args: argparse.Namespace) -> int:
     token_file = Path(args.token_file)
 
@@ -2226,6 +2246,8 @@ def serve(args: argparse.Namespace) -> int:
         return 1
 
     service = Service(args, token)
+    # Before the load, which asks the first ticket.
+    give_card_back_on_stop(service.card)
     service.load()
     service.aligner.stand()
     server = ThreadingHTTPServer((args.listen, args.port), handler(service))

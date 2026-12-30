@@ -23,6 +23,7 @@ Run on the Python tests' own interpreter, which carries numpy, soundfile, soxr, 
 """
 
 import base64
+import contextlib
 import fcntl
 import http.client
 import http.server
@@ -928,6 +929,10 @@ class CardQueue:
         self.server.shutdown()
         self.server.server_close()
 
+    def tickets(self) -> list[int]:
+        with self._lock:
+            return list(self._tickets)
+
     def told_to_give_way(self, occupant: str) -> None:
         """The next held-open ask of a resting turn goes out now, saying the card is to be let go for
         `occupant`; once said, it is said."""
@@ -1265,6 +1270,7 @@ class CardTurnTest(unittest.TestCase):
         self.assertEqual(self.ready_calls, ["ready"])
         asked = self.queue.saw("POST", "/tickets", serviceName="voice")
         self.assertIsNotNone(asked)
+        self.assertEqual(asked.get("pid"), os.getpid())
         self.assertNotIn("need", asked)
 
     def test_an_empty_server_rests_with_its_ask_kept_open(self) -> None:
@@ -1529,7 +1535,10 @@ class ServerCase(unittest.TestCase):
 
     def take_down(self) -> None:
         for process in self.servers:
-            os.killpg(process.pid, signal.SIGKILL)
+            # A server that has ended and been waited for may leave no process of its group behind.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+
             process.wait()
             process.stderr.close()
 
@@ -2583,6 +2592,35 @@ class CardMoveTest(unittest.TestCase):
 
 class CardSpeechTest(ServerCase):
     """Lines as the card is held, refused, filled, given up and taken back."""
+
+    def assert_stop_gives_the_ticket_back(self, send=os.kill) -> None:
+        server = self.servers[-1]
+        send(server.pid, signal.SIGTERM)
+
+        self.assertEqual(server.wait(timeout=20), 0)
+        self.assertIsNotNone(self.queue.saw("DELETE", "/tickets"))
+        self.assertEqual(self.queue.tickets(), [])
+
+    def test_a_server_stopped_while_it_waits_for_the_card_gives_its_ticket_back(self) -> None:
+        self.start(turn=False)
+        # Asked after by its number, so the server knows which ticket is its own.
+        self.assertTrue(until(lambda: self.queue.count("GET", "/tickets/") >= 1))
+
+        self.assert_stop_gives_the_ticket_back()
+
+    def test_a_server_stopped_while_it_holds_the_card_gives_its_ticket_back(self) -> None:
+        self.start()
+        self.wait_turn()
+
+        self.assert_stop_gives_the_ticket_back()
+
+    def test_a_server_stopped_with_its_reader_gives_its_ticket_back(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        self.wait_turn()
+
+        # As the unit stops it: the reader's process is signalled with the server.
+        self.assert_stop_gives_the_ticket_back(os.killpg)
 
     def test_a_card_given_up_and_taken_back_again_and_again_makes_no_new_copy_in_host_memory(self) -> None:
         self.start()

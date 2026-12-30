@@ -503,7 +503,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   once a turn is given; it asks each piece, and each utterance heard on the card, whether the turn carries on, rests between lines with its weights on the
   card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. At the server's start it asks one normal ticket and rests once the
   weights stand. A ticket is
-  asked without a `need`. Where no queue answers, the lock is taken as it comes.
+  asked without a `need` and names the server's process, so the queue ends it once that process is gone. Where no queue
+  answers, the lock is taken as it comes. Asked to stop by `SIGTERM`, the server takes its weights off, gives its ticket
+  back and ends, after 10 s at most.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins and, in place of the runtime
   that package asks for, the `onnxruntime-gpu` it pins; Supertonic's model stands in
@@ -522,7 +524,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   - `push` copies the server's files (`voice-speech.py`, the `card_turn.py`, `level.py` and `intonation.py` it
     imports and the reader's), the voices and the token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
-  - `restart` restarts the unit and waits as `push` does; `stop` stops it.
+  - `restart` restarts the unit and waits as `push` does; `stop` stops it. A stop of a running server may take up to
+    10 s while the server empties the card.
   - The unit refuses a bare `systemctl restart` or `stop`; the script lifts that for its one command. Before it
     restarts or stops a running server (`restart`, `stop`, `push`, `sync`, `lay`, `install`, `adapter uninstall`) it
     asks the receiver whether a live talk stands, and refuses where one does or where that cannot be told. All but

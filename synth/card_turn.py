@@ -469,7 +469,8 @@ class CardTurn:
 
                 self._ticket = None
 
-        body: dict = {"serviceName": self.service, "waitMs": ms(HOLD_OPEN_S)}
+        # The queue ends the ticket once this process is gone.
+        body: dict = {"serviceName": self.service, "waitMs": ms(HOLD_OPEN_S), "pid": os.getpid()}
 
         if rest:
             body["rest"] = True
