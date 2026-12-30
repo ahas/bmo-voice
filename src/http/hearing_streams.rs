@@ -212,7 +212,8 @@ struct Words {
   language: Option<String>,
   /// Whether that language can be relied on, where the ear says.
   language_sure: Option<bool>,
-  /// Whether the words can be passed on: not those of a short sound heard after lines or names in an unsure language.
+  /// Whether the words can be passed on. Not those in an unsure language of a short sound heard after lines or names,
+  /// nor of a long one unless that language is the one last heard surely.
   words_sure: bool,
   timings: Value,
 }
@@ -305,6 +306,9 @@ struct Talk<'a> {
   lines: Arc<Vec<String>>,
   /// The words of each voice's last part whose language was sure, as they were told, held here alone.
   last_lines: HashMap<Tracked, String>,
+  /// The language each voice was last surely heard in, and the one last surely heard from anyone.
+  last_languages: HashMap<Tracked, String>,
+  last_language: Option<String>,
   /// The tracker that numbers the voices heard.
   tracker: u64,
   policy: TalkPolicy,
@@ -488,6 +492,15 @@ impl<'a> Talk<'a> {
         let address = *address;
         let names = Arc::clone(&self.names);
         let lines = self.lines_for(samples, number);
+        let spoken_before = number
+          .and_then(|number| {
+            self.last_languages.get(&Tracked {
+              tracker: self.tracker,
+              number,
+            })
+          })
+          .or(self.last_language.as_ref())
+          .cloned();
 
         async move {
           let waited = Instant::now();
@@ -550,7 +563,14 @@ impl<'a> Talk<'a> {
             timings.insert("node".to_owned(), json!(granted.node));
           }
 
-          let doubted = samples as u64 <= MOST_SHORT && after_context && heard.language_sure == Some(false);
+          let short = samples as u64 <= MOST_SHORT;
+          let unsure = heard.language_sure == Some(false);
+          let doubted = unsure
+            && if short {
+              after_context
+            } else {
+              heard.language.is_none() || heard.language != spoken_before
+            };
 
           Ok(Words {
             text: heard.text,
@@ -1194,6 +1214,8 @@ async fn talk(
     names: Arc::new(names),
     lines: Arc::default(),
     last_lines: HashMap::new(),
+    last_languages: HashMap::new(),
+    last_language: None,
     expected: Arc::new(
       asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
     ),
@@ -1395,6 +1417,11 @@ async fn talk(
               // A line whose language is in doubt would lead the next short sound of its voice the same way.
               if words.language_sure != Some(false) {
                 talk.last_lines.insert(settled.voice, text.chars().take(MOST_LINE).collect());
+
+                if let Some(language) = &words.language {
+                  talk.last_languages.insert(settled.voice, language.clone());
+                  talk.last_language = Some(language.clone());
+                }
               }
 
               let language = words

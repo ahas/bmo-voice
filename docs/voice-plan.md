@@ -432,7 +432,8 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   the sound alone does, a sound under 1.6 s is written in theirs, and a longer one in its own where that name stands
   clearly above the next. A sound over 3 s takes its own.
 - **`languageSure` is true** where the query named the language, where the sound alone and after the context name the
-  same one, and otherwise only where the sound's own naming is strong.
+  same one, and otherwise only where the sound's own naming is strong, its seconds counted as 4 at most. A sound over
+  3 s is sure as well where the naming is fair and the answered words are likely.
 - **A sound of up to 3 s is heard from its start.** A longer one goes on from its `prefix`: given `language`, always;
   given `heard`, unless another language's name now stands clearly above the rest, and then from its start. A caller
   that keeps what it heard of a sound's start sends back the answer's `language` as `heard`. A `prefix` with neither,

@@ -975,7 +975,7 @@ async fn said_alone(socket: &mut Socket, ms: usize) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn a_short_part_after_lines_in_an_unsure_language_is_told_without_its_words() {
+async fn a_part_in_an_unsure_language_is_told_without_its_words() {
   let scratch = Scratch::new().await;
   let stand = stand(&scratch, stub(0.95, true)).await;
   let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
@@ -992,10 +992,11 @@ async fn a_short_part_after_lines_in_an_unsure_language_is_told_without_its_word
   assert!(parts[0].get("pauses").is_none(), "{events:?}");
   assert!(of(&events, "partial").is_empty(), "{events:?}");
 
+  // A long one in no language heard surely before.
   let events = said_alone(&mut socket, 3_400).await;
   let part = of(&events, "part")[0];
 
-  assert_eq!((&part["text"], part.get("wordsSure")), (&json!("Maybe later."), None), "{events:?}");
+  assert_eq!((&part["text"], &part["wordsSure"]), (&json!(""), &json!(false)), "{events:?}");
 
   // A sound the speech server hears no words in is still no part.
   *stand.server.says.lock().unwrap() = vec![(0, "")];
@@ -1003,6 +1004,50 @@ async fn a_short_part_after_lines_in_an_unsure_language_is_told_without_its_word
   let events = said_alone(&mut socket, 400).await;
 
   assert!(of(&events, "part").is_empty(), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_long_part_keeps_unsure_words_only_in_the_language_last_heard_surely() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  *stand.server.says.lock().unwrap() = vec![(0, "Maybe later.")];
+
+  // Who speaks, the language heard, whether it is sure, and whether the words are passed on.
+  for (who, language, sure, passed) in [
+    // A first sentence surely in a language is passed on.
+    (FIRST, "Korean", true, true),
+    (FIRST, "Korean", false, true),
+    // A voice not yet heard goes by the language last heard from anyone.
+    (SECOND, "Korean", false, true),
+    (SECOND, "German", false, false),
+    (SECOND, "German", true, true),
+    // A voice heard surely before goes by its own.
+    (FIRST, "German", false, false),
+    (FIRST, "Korean", false, true),
+  ] {
+    *stand.server.names_language.lock().unwrap() = Some(language.to_owned());
+    *stand.server.language_sure.lock().unwrap() = Some(sure);
+    said_before(&mut socket, &["The kettle is on."]).await;
+    sound(&mut socket, 3_400, who).await;
+    sound(&mut socket, 1_600, NOBODY).await;
+
+    let events = until_silent(&mut socket).await;
+    let part = of(&events, "part")[0];
+    let (text, words_sure) = if passed { ("Maybe later.", None) } else { ("", Some(&json!(false))) };
+
+    assert_eq!(
+      (&part["text"], part.get("wordsSure"), &part["languageSure"]),
+      (&json!(text), words_sure, &json!(sure)),
+      "{who} {language} {events:?}"
+    );
+
+    // The hearings of its first 3 s have lines before them, and the whole is in doubt too.
+    if !passed {
+      assert!(of(&events, "partial").is_empty(), "{events:?}");
+    }
+  }
 }
 
 #[tokio::test]

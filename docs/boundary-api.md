@@ -807,9 +807,10 @@ a written line as it is made. A fourth times the words of a kept sound.
   first; `beganMs` is the time since its voice began it and `quietMs` the time since its voice stopped, both counted
   back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words heard is not told.
   `language` is the code of the language the part was heard in, absent where the ear names none; `languageSure` is a
-  hearing's, absent where the ear does not say. `wordsSure` is false where a sound of up to 3 s,
-  heard by the speech server after lines or names, has a `languageSure` of false: the part is told with an empty
-  `text` and no `pauses`. Absent counts as true.
+  hearing's, absent where the ear does not say. `wordsSure` is false where `languageSure` is false for a sound of up
+  to 3 s heard by the speech server after lines or names, or for a longer sound in a language other than the one its
+  voice was last surely heard in, or, for a voice not yet surely heard, the one last surely heard in the talk: the
+  part is told with an empty `text` and no `pauses`. Absent counts as true.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
   `behindMs`, the sound received that the talk had not yet taken in at the cut.
 - **A part's `pauses`** are `[{"from","at"}]`, the lulls its speaker went on after, absent where none is told: `from`

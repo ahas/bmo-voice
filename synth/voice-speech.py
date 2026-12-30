@@ -139,9 +139,14 @@ SHORT_SECONDS = 3
 OWN_SECONDS = 1.6
 OWN_GAP = 0.5
 # A naming alone is sure where the sound's seconds squared, times that gap with MOST_NAME_GAP of it at most, passes
-# SURE_STRENGTH.
+# SURE_STRENGTH; seconds over SURE_SECONDS count as that many.
 MOST_NAME_GAP = 8
 SURE_STRENGTH = 50
+SURE_SECONDS = 4
+# A sound over SHORT_SECONDS is sure as well where the gap passes LIKELY_GAP and the answered tokens' mean log
+# probability, the end's included, passes LIKELY_AT_LEAST.
+LIKELY_GAP = 1.5
+LIKELY_AT_LEAST = -0.15
 # The most lines a sound is heard after, and the most characters of each.
 MOST_LINES = 3
 MOST_LINE = 200
@@ -697,8 +702,8 @@ class Hearer:
         # the sound alone following the answer made after the context, and the context.
         per_language = [0, 0, 1] if context else [0]
 
-        def decode(model, inputs, cache=None) -> tuple[list[list[int]], tuple | None]:
-            followings = [Following(self.ends, self.end, 0)] if context else []
+        def decode(model, inputs, cache=None, likely=None) -> tuple[list[list[int]], tuple | None]:
+            followings = [Following(self.ends, self.end, 0)] if context else [likely] if likely else []
 
             return self._take_down(model, inputs, len(sound), followings, cache)
 
@@ -718,7 +723,10 @@ class Hearer:
             return chances[name] - sorted(chances.values())[-2]
 
         def strong(gap: float) -> bool:
-            return seconds ** 2 * min(gap, MOST_NAME_GAP) > SURE_STRENGTH
+            return min(seconds, SURE_SECONDS) ** 2 * min(gap, MOST_NAME_GAP) > SURE_STRENGTH
+
+        def worded(gap: float, answer: list[int], likely: Likely) -> bool:
+            return gap > LIKELY_GAP and float(likely.total) / len(answer) > LIKELY_AT_LEAST
 
         def written(name: str, start: list[int]) -> list[int]:
             return self.cutter.encode(f" {name}{TEXT_START_TOKEN}", add_special_tokens=False) + start
@@ -752,8 +760,13 @@ class Hearer:
 
             start = kept if name == heard_in else []
             inputs = self._go_on(model, inputs, cache, per_language, [written(name, start)] * len(per_language))
+            likely = None if short else Likely()
+            answers, logits = decode(model, inputs, cache, likely)
 
-            return taken(*decode(model, inputs, cache), name, sure, start)
+            if likely:
+                sure = sure or worded(gap, answers[0], likely)
+
+            return taken(answers, logits, name, sure, start)
 
         def in_the_heard(model):
             # The language heard and the prefix are written on at once, and one pass over the whole of it names the
@@ -772,14 +785,19 @@ class Hearer:
 
             first = int(following[0].argmax())
             answer = [first]
+            # Only a sound over the short ones is gone on with, so its words are always weighed.
+            likely = Likely()
+            likely(None, following)
 
             if first not in self.ends:
                 ends = {"input_ids": first, "attention_mask": 1}
                 longer = {key: torch.cat([value, torch.tensor([[ends[key]]], device=model.device)], dim=1)
                           for key, value in whole.items()}
-                answer += self._take_down(model, longer, len(sound), cache=cache, taken=1)[0][0]
+                answer += self._take_down(model, longer, len(sound), [likely], cache, taken=1)[0][0]
 
-            return taken([answer], None, heard_in, strong(lead(bare, heard_in)), kept)
+            gap = lead(bare, heard_in)
+
+            return taken([answer], None, heard_in, strong(gap) or worded(gap, answer, likely), kept)
 
         if language is not None:
             take = in_the_given
@@ -875,8 +893,8 @@ class Hearer:
 
     def _take_down(self, model, inputs, samples: int, followings: list | None = None,
                    cache=None, taken: int = 0) -> tuple[list[list[int]], tuple | None]:
-        """The tokens answered to each row of the inputs, and for a short sound each step's logits. `taken` of the
-        sound's most tokens already stand in the inputs."""
+        """The tokens answered to each row of the inputs, and for a short sound each step's logits. `followings` see
+        each step's scores. `taken` of the sound's most tokens already stand in the inputs."""
         import torch
 
         width = len(inputs["input_ids"][0])
@@ -891,7 +909,7 @@ class Hearer:
 
             options["logits_processor"] = followings
 
-        # A long sound's logits would take gigabytes, and nothing is weighed of one.
+        # A long sound's logits would take gigabytes, so what is weighed of one is added up as it is decoded.
         scored = samples <= SHORT_SECONDS * HEAR_RATE
 
         with torch.inference_mode():
@@ -902,6 +920,19 @@ class Hearer:
     def _words(self, answers: list[list[int]]) -> list[str]:
         # Each is decoded whole, so no space or character is lost where the answer goes on from a prefix.
         return [text.strip() for text in self.reader.decode(answers, return_format="transcription_only")]
+
+
+class Likely:
+    """What adds up, in a decoding of one row, the log probability of the likeliest token at each step, which is the
+    one taken. The sum stays where the scores are until it is read."""
+
+    def __init__(self) -> None:
+        self.total = 0.0
+
+    def __call__(self, ids, scores):
+        self.total += scores[0].float().log_softmax(-1).max()
+
+        return scores
 
 
 class Following:

@@ -707,7 +707,7 @@ class AutoModelForMultimodalLM(Model):
         first = [*of(says["plain"], language, "").encode(), END][0] if "plain" in says else samples
         ended = np.full((len(prompts), 2, max(max(NAMING.values()), samples, END) + 1), -1000.0).view(Scores)
         ended[:, 0, :logits.shape[2]] = logits[:, 0]
-        ended[:, 1, first] = 0.0
+        ended[:, 1, first] = says.get("certainty", 0.0)
 
         return Named(ended, Cache(written, samples, len(input_ids[0]), ahead=True))
 
@@ -742,10 +742,11 @@ class AutoModelForMultimodalLM(Model):
         while not all(END in row for row in rows):
             step = len(logits)
             # A row finds another's token unlikelier than its own by "astray".
-            scores = np.full((len(rows), max(samples, END) + 1), -says.get("astray", 0.001)).view(Scores)
+            certainty = says.get("certainty", 0.0)
+            scores = np.full((len(rows), max(samples, END) + 1), certainty - says.get("astray", 0.001)).view(Scores)
 
             for r, want in enumerate(wanted):
-                scores[r, want[step] if step < len(want) else END] = 0.0
+                scores[r, want[step] if step < len(want) else END] = certainty
 
             raw = scores.copy()
 
@@ -2973,8 +2974,10 @@ class HearingTest(ServerCase):
         self.wait_hearer()
         says = self.applio / "hearer-says"
 
-        def sure(seconds: float, gap: float, lines: list[str], after: str = "Korean", query: str = "") -> bool:
+        def sure(seconds: float, gap: float, lines: list[str], after: str = "Korean", query: str = "",
+                 certainty: float = -1.0) -> bool:
             says.write_text(json.dumps({"plain": "Yes.", "named": "Yes.", "named_language": after,
+                                        "certainty": certainty,
                                         "naming": {"plain": {"Korean": 0.0, "English": -gap}} |
                                         ({"named": {after: 0.0}} if lines else {})}))
             sound = self.spoken(seconds=seconds)
@@ -2986,12 +2989,25 @@ class HearingTest(ServerCase):
         try:
             self.assertFalse(sure(3.0, 5.0, []))
             self.assertTrue(sure(3.0, 6.0, []))
+            self.assertFalse(sure(3.0, 2.0, [], certainty=0.0))
             self.assertFalse(sure(3.5, 4.0, []))
             self.assertTrue(sure(3.5, 5.0, []))
             self.assertTrue(sure(1.0, 0.5, ["Bring the lantern."]))
             # A context that names no language is as none.
             self.assertFalse(sure(1.0, 0.5, ["Bring the lantern."], after="None"))
             self.assertTrue(sure(1.0, 0.5, [], query="?language=ko"))
+
+            # A long sound's seconds count as 4 at most, and likely words make a fair naming sure, heard afresh or
+            # gone on from a prefix.
+            for query in ("", "?heard=ko&prefix=Yes%2C%20go%20on"):
+                self.assertFalse(sure(10.0, 2.0, [], query=query))
+                self.assertTrue(sure(10.0, 2.0, [], query=query, certainty=-0.1))
+                self.assertFalse(sure(10.0, 1.4, [], query=query, certainty=-0.1))
+                self.assertTrue(sure(10.0, 3.2, [], query=query))
+
+            asked = [one for one in self.asked() if "hearing" in one][-1]["prompts"]
+            # The stand-in names a prompt written on at once ahead of the turn it was written after.
+            self.assertEqual(asked, [" Korean<asr_text><turn>languageYes, "])
         finally:
             says.unlink(missing_ok=True)
 
