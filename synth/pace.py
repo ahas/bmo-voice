@@ -28,7 +28,8 @@ class Pauses:
         self.run = 0
         self.held: list = []
         self.due = 0.0
-        self.cut = False
+        # The start of the first window dropped since the last one sent, which the next sent one is faded in from.
+        self.lost: np.ndarray | None = None
 
     def feed(self, samples: np.ndarray, quiet_db: float) -> np.ndarray:
         samples = np.concatenate((self.rest, samples))
@@ -59,8 +60,8 @@ class Pauses:
                 if self.due >= 1 - 1e-9:
                     self.due -= 1
                     out.append(self.joined(first))
-                else:
-                    self.cut = True
+                elif self.lost is None:
+                    self.lost = first[:self.fade].copy()
 
         return gathered(out)
 
@@ -71,13 +72,14 @@ class Pauses:
         return gathered(out)
 
     def joined(self, window: np.ndarray) -> np.ndarray:
-        """The window, faded in where windows before it were dropped."""
-        if not self.cut:
+        """The window, faded over from what came next where windows before it were dropped."""
+        if self.lost is None:
             return window
 
-        self.cut = False
+        ramp = np.linspace(0, 1, self.fade, dtype=np.float32)
         window = window.copy()
-        window[:self.fade] *= np.linspace(0, 1, self.fade, dtype=np.float32)
+        window[:self.fade] = self.lost * (1 - ramp) + window[:self.fade] * ramp
+        self.lost = None
 
         return window
 

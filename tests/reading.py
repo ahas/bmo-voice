@@ -592,6 +592,13 @@ class PaceTest(unittest.TestCase):
         np.testing.assert_array_equal(out[:len(first)], first)
         np.testing.assert_array_equal(out[-len(last):], last)
 
+    def test_a_shortened_pause_that_is_not_silent_has_no_step_at_its_joins(self) -> None:
+        first, last = spoken(0.5), spoken(0.5)
+        hum = (0.001 * np.sin(2 * np.pi * 170 * np.arange(round(1.5 * reading.RATE)) / reading.RATE)).astype(np.float32)
+        out = paced(np.concatenate((first, hum, last)), 1, 0.1)
+
+        self.assertLess(np.abs(np.diff(out[len(first):-len(last)])).max(), 1.5 * np.abs(np.diff(hum)).max())
+
     def test_a_short_pause_is_kept_whole(self) -> None:
         line = np.concatenate((spoken(0.5), hushed(0.2), spoken(0.5)))
 
