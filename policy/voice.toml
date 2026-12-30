@@ -90,7 +90,6 @@ probability = 0.5
 # A part told with more to come is told rested once nobody has spoken this long since it was said.
 rest_ms = 2000
 
-# How a live talk's voices are listened for (docs/boundary-api.md, 「The policy」).
 # How the model that tells the words so far is run on this machine's processor (docs/boundary-api.md, 「The policy」):
 # the threads that run it, the threads of its own each hearing takes, and how far behind the service they stand in
 # the processor's queue.
@@ -99,6 +98,7 @@ workers = 3
 threads = 2
 niceness = 10
 
+# How a live talk's voices are listened for (docs/boundary-api.md, 「The policy」).
 [live]
 # The new sound between two hearings of the diarizer.
 step_ms = 200
