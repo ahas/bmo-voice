@@ -3854,6 +3854,14 @@
             "type": "boolean",
             "description": "Whether it is a summary or a speech still awaiting its line."
           },
+          "askedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who the caller said asks the line, kept as given (`docs/boundary-api.md`, 「Conventions」); null where it named none.",
+            "default": null
+          },
           "talkAccount": {
             "type": [
               "integer",

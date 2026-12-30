@@ -889,6 +889,9 @@ pub struct Briefing {
   pub plays: bool,
   /// Whether it is a summary or a speech still awaiting its line.
   pub awaits_line: bool,
+  /// Who the caller said asks the line, kept as given (`docs/boundary-api.md`, 「Conventions」); null where it named none.
+  #[serde(default)]
+  pub asked_by: Option<String>,
   /// The account whose live talk it was said in, as its caller numbers it; null where it was said in none.
   #[serde(default)]
   pub talk_account: Option<i64>,

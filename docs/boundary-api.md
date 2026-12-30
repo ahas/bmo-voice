@@ -510,9 +510,10 @@ any other way.
   `voiceName`, `text` (the written words), `spoken` (the words the voice says, its synthesis's own, null until they
   stand), `language` (the code of the language it is said in, `und` where nothing names one), `emotion`,
   `synthesisId`, `state`, `durationMs` (null until done),
-  `plays`, `awaitsLine`, `talkAccount`, `voiceMessageId`, `startedAt` and `finishedAt` (null until it ends).
+  `plays`, `awaitsLine`, `askedBy`, `talkAccount`, `voiceMessageId`, `startedAt` and `finishedAt` (null until it ends).
   A read of one briefing whose sound is being made adds `soundBytes`, the bytes of it that stand so far, by whose
   growth a caller that waits for the sound tells that the line still goes on.
+- **`askedBy`** is who the caller said asks the line, kept as given, null where it named none.
 - **`talkAccount`** is the account whose live talk the line was said in, as the caller numbers it, null where it was
   said in none; the engine keeps it as given.
 - **`finishedAfter`,** epoch milliseconds, lists only what a listener plays by itself, a `summary` or a `speech`

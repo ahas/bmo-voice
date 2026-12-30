@@ -278,7 +278,7 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
     "POST",
     "/briefings",
     Some(json!({ "voiceName": "voice-a", "text": "Hello, everyone.", "spoken": SPOKEN, "language": "ko", "chatId": ROOM, "kind": "speech",
-      "talkAccount": 7 })),
+      "talkAccount": 7, "askedBy": "agent-a" })),
   )
   .await;
 
@@ -288,6 +288,7 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
   assert_eq!(speech["awaitsLine"], true);
   assert_eq!(speech["plays"], true);
   assert_eq!(speech["talkAccount"], 7);
+  assert_eq!(speech["askedBy"], "agent-a");
 
   let id = speech["id"].as_i64().expect("an id");
 
@@ -296,6 +297,7 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
   let (_, told) = call(&engine, "GET", "/events?kinds=briefing.ended", None).await;
 
   assert_eq!(told["items"][0]["data"]["talkAccount"], 7, "{told}");
+  assert_eq!(told["items"][0]["data"]["askedBy"], "agent-a", "{told}");
   let (status, named) =
     call(&engine, "POST", &format!("/briefings/{id}/line"), Some(json!({ "messageId": 21 }))).await;
 
@@ -324,6 +326,7 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
   let summary = call(&engine, "GET", &format!("/briefings/{}", summary["id"]), None).await.1;
 
   assert_eq!(summary["talkAccount"], Value::Null);
+  assert_eq!(summary["askedBy"], Value::Null);
 
   assert_ne!(summary["state"], "stopped", "a stop of speeches leaves a summary: {summary}");
 }
