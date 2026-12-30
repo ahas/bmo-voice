@@ -45,13 +45,14 @@ impl PartWords {
     open: impl FnOnce() -> Arc<dyn PartStream>,
   ) -> Option<BoxFuture<'static, Result<String, String>>> {
     if self.from != from {
-      // The part begins elsewhere now, so what the model had is no longer its sound.
-      *self = Self {
-        from,
-        fed: from,
-        language: self.language.take(),
-        ..Self::default()
-      };
+      // The part begins here, or elsewhere than it did: the model hears it from its start. What the card has told of
+      // it stands.
+      self.from = from;
+      self.fed = from;
+      self.stream = None;
+      self.running = false;
+      self.heard.clear();
+      self.told.clear();
     }
 
     if self.running || self.failed || end <= self.fed {
