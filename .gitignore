@@ -12,6 +12,8 @@ dist/
 *.tsbuildinfo
 # The ONNX runtime the tests open their models with.
 /tests/.onnxruntime/
+# The sherpa-onnx libraries the crate is linked with.
+/tests/.sherpa-onnx/
 # ICU as the tests load it.
 /tests/.icu/
 # A hosted tool's placed folder, which the deployment writes in the release.

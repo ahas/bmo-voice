@@ -34,6 +34,7 @@ The repository holds no weights. A voice node needs:
 |---|---|---|
 | Supertonic 3, which the speech server reads with | [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3) at the revision `synth/speech.toml` pins; its `setup` fetches it | OpenRAIL-M |
 | Applio, the speech server's RVC converter | [`IAHispano/Applio`](https://github.com/IAHispano/Applio) at the commit `synth/speech.toml` pins | MIT |
+| Nemotron 3.5 ASR streaming, which tells a live talk its words so far | [`nvidia/nemotron-3.5-asr-streaming-0.6b`](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b), its ONNX export at the revision `install.toml` pins | OpenMDW-1.1 |
 | Qwen3-ASR, for the speech server's hearing | [`Qwen/Qwen3-ASR-1.7B-hf`](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) at the revision `synth/speech.toml` pins; its `setup` fetches it | Apache-2.0 |
 | Whisper, for the transcriber and measuring a voice | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | A trained voice, an RVC model | yours, or BMO's own, [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice), which the install fetches | as its Hugging Face page states |
@@ -72,6 +73,10 @@ so they run on whatever machine the suite is placed on; `BMO_VOICE_PYTHON` names
 
 The tests that run a model in the process load the ONNX runtime from `tests/.onnxruntime`, which the declaration's
 setup lays with `scripts/onnx-runtime.sh`, the script a release lays its own with.
+
+The sherpa-onnx libraries the crate is linked with come from the archive `scripts/sherpa-onnx.sh` checks and lays
+under `tests/.sherpa-onnx`, which the declaration's setup runs ahead of every build; `.cargo/config.toml` points the
+crate's build at it.
 
 ## Personal data
 

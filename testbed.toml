@@ -16,6 +16,7 @@ setup = [
   "cd studio/client && bun install --frozen-lockfile",
   "cd client && bun install --frozen-lockfile",
   "sh scripts/onnx-runtime.sh tests/.onnxruntime",
+  "sh scripts/sherpa-onnx.sh tests/.sherpa-onnx",
   "sh scripts/icu.sh tests/.icu",
 ]
 # The tests that turn on a voice effect run the server, which filters the sound through ffmpeg.
