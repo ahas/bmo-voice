@@ -483,6 +483,7 @@ dependencies = [
  "chrono",
  "clap",
  "cookie",
+ "crc",
  "csv",
  "dotenvy",
  "futures-util",
