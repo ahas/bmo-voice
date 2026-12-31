@@ -60,6 +60,8 @@ path = "tests/main.rs"
 [dependencies]
 # The client the service states its attachment through.
 bmo-app-attach = { path = "../../base/app-sdk/crates/attach" }
+# The filler of a slot an install step asks for, answered by the unit command.
+bmo-app-declare = { path = "../../base/app-sdk/crates/declare" }
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport", features = ["serve"] }
 # A service's way to its database: the adoption of an earlier record of migrations.
 bmo-app-store = { path = "../../base/app-sdk/crates/store" }

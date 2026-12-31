@@ -57,6 +57,7 @@ mod tracker;
 mod transcriber_card;
 mod transcriptions;
 mod turn_model;
+mod unit_command;
 mod voice_names;
 mod voice_waiting;
 mod voiceprints;

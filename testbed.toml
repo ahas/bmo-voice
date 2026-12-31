@@ -35,7 +35,7 @@ personal_data_allowed = ["dev@ahas.io"]
 korean_ledger = "korean-ledger.json"
 # The base libraries every unit may build on. The voice reaches every other unit through the routes and commands
 # `docs/boundary-api.md` states.
-base_libraries = ["bmo-app-attach", "bmo-app-call", "bmo-app-store", "bmo-app-testing", "bmo-app-transport", "bmo-app-mcp", "bmo-app-openapi", "bmo-app-settings", "bmo-chain", "bmo-chat", "bmo-chat-client", "bmo-console-face", "bmo-ui", "bmo-text"]
+base_libraries = ["bmo-app-attach", "bmo-app-call", "bmo-app-declare", "bmo-app-store", "bmo-app-testing", "bmo-app-transport", "bmo-app-mcp", "bmo-app-openapi", "bmo-app-settings", "bmo-chain", "bmo-chat", "bmo-chat-client", "bmo-console-face", "bmo-ui", "bmo-text"]
 
 # The Korean word for a room is the one bmo-web's WORDING.md names; the two older words are refused.
 [[check.rule]]

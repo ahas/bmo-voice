@@ -1,11 +1,13 @@
 //! `bmo-voice` (`docs/boundary-api.md`, 「The command line」): the ear's and the mouth's verbs, a document's
-//! narration, the harness plugin's MCP server, the OpenAPI document, and the health the deployment waits on.
+//! narration, the harness plugin's MCP server, the OpenAPI document, the health the deployment waits on, and the
+//! slot an install step asks the filler of.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use bmo_app_declare::answer_slot;
 use bmo_app_settings::drop_settings;
 use bmo_voice::client::VoiceClient;
 use bmo_voice::languages::{self, Adopted, Languages};
@@ -106,6 +108,8 @@ enum Word {
   },
   /// Prints the OpenAPI document, as `docs/openapi.json` keeps it.
   Openapi,
+  /// Prints the address of the service that fills a slot, asked under the voice's key; ends 3 where none does.
+  Slot { slot: String },
   /// Takes keys this release no longer reads out of the settings file, before the release reads it.
   #[command(hide = true)]
   DropSettings {
@@ -390,10 +394,19 @@ async fn health(settings: &Settings) -> Result<(), String> {
   }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
   let command = Command::parse();
 
+  // Asked on a runtime of its own, so before this command's stands.
+  if let Word::Slot { slot } = &command.word {
+    return answer_slot("voice", slot);
+  }
+
+  served(command)
+}
+
+#[tokio::main]
+async fn served(command: Command) -> ExitCode {
   // The nouns are answered before the settings are read, as every unit command's are.
   if let Word::Nouns = command.word {
     for noun in ["listen", "brief", "brief-attach"] {
@@ -489,6 +502,7 @@ async fn main() -> ExitCode {
       }
     }
     Word::Openapi => Ok(()),
+    Word::Slot { .. } => unreachable!("the slot is asked before the runtime starts"),
     Word::DropSettings { .. } => unreachable!("the settings are rewritten before they are read"),
     Word::AdoptLanguages { deployed } => adopt_languages(&settings, &deployed),
   };

@@ -1392,6 +1392,7 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 | `mcp` | runs the harness plugin's MCP server; `--address` and `--token` name the engine |
 | `speech-check --voice <voice>` | has the voice speak a short, a middle and a long line through `POST /syntheses` and prints each line's first sound, whole time and stages beside the targets of `policy/voice.toml` (「The speech check」); ends 1 where a line is past a target or does not end `done`; `--json` prints the same as JSON |
 | `openapi` | prints `docs/openapi.json` as the repository keeps it |
+| `slot <slot>` | prints the address of the service that fills the slot, asked of the account service under the voice's key; ends 3, printing nothing, where none does (bmo-app-sdk's `docs/slots.md`) |
 
 ### The speech check
 

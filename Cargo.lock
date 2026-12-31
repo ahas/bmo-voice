@@ -359,6 +359,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmo-app-declare"
+version = "0.0.0"
+dependencies = [
+ "bmo-app-attach",
+ "bmo-app-manifest",
+ "bmo-chain",
+ "clap",
+ "tokio",
+]
+
+[[package]]
 name = "bmo-app-manifest"
 version = "0.0.0"
 dependencies = [
@@ -472,6 +483,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bmo-app-attach",
+ "bmo-app-declare",
  "bmo-app-mcp",
  "bmo-app-openapi",
  "bmo-app-settings",

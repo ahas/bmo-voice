@@ -6,6 +6,9 @@ install = 1
 
 restart = "systemctl --user restart bmo-voice-studio.service bmo-voice.service"
 
+# The nodes and the card are a machine the install may not have yet.
+later = true
+
 [[needs]]
 build = true
 program = "cargo"
@@ -28,6 +31,7 @@ what = "Installs the node scripts' and the studio's packages and generates the s
 
 [[needs]]
 program = "uv"
+get = "pipx install uv"
 what = "Makes the Python tests' interpreter at every release and the voice environment the encoder and the transcriber run on, and fetches BMO's voice; uv from https://docs.astral.sh/uv/."
 
 [[needs]]
@@ -258,7 +262,7 @@ inputs = ["voice.node-ssh", "voice.node-name"]
 run = """
 set -eu
 set +e
-ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/machines --namespace voice)"
+ADDRESS="$("$BMO_INSTALL_PREFIX/bmo-voice/deploy/bin/bmo-voice" slot agency/machines)"
 code=$?
 set -e
 [ "$code" = 3 ] && exit 0
@@ -281,7 +285,7 @@ PY
 done = """
 set -eu
 set +e
-ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/machines --namespace voice)"
+ADDRESS="$("$BMO_INSTALL_PREFIX/bmo-voice/deploy/bin/bmo-voice" slot agency/machines)"
 code=$?
 set -e
 [ "$code" = 3 ] && exit 0
@@ -310,7 +314,7 @@ inputs = ["voice.node-name"]
 run = """
 set -eu
 set +e
-ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/cards --namespace voice)"
+ADDRESS="$("$BMO_INSTALL_PREFIX/bmo-voice/deploy/bin/bmo-voice" slot agency/cards)"
 code=$?
 set -e
 [ "$code" = 3 ] && exit 0
@@ -342,7 +346,7 @@ PY
 done = """
 set -eu
 set +e
-ADDRESS="$("$HOME/.local/share/bmo-app/deploy/bin/bmo-app-declare" slot agency/cards --namespace voice)"
+ADDRESS="$("$BMO_INSTALL_PREFIX/bmo-voice/deploy/bin/bmo-voice" slot agency/cards)"
 code=$?
 set -e
 [ "$code" = 3 ] && exit 0
@@ -381,6 +385,7 @@ location /voice-studio/ {
 # This machine's nginx serves the proxy locations the install wrote.
 [[verify]]
 id = "proxy"
+optional = true
 what = "This machine's nginx does not include the proxy locations the install wrote: a person with root adds `include <data root>/proxy/*.conf;` inside the server block that serves the console and reloads nginx; the install never edits a reverse proxy."
 run = '''
 set -eu
