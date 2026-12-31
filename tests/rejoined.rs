@@ -70,7 +70,9 @@ fn another_sound_or_one_that_ends_short_does_not_go_on() {
   assert_eq!(sound.take(&stream(8, 2)[..47]), Ok(Vec::new()));
   assert_eq!(sound.end(), Err(Differs::Short));
 
-  let bare = broken_off_at(&[1, 0, 2, 0], 4).take(&[1, 0, 9, 0]);
+  let mut bare = broken_off_at(&[1, 0, 2, 0], 4);
 
-  assert_eq!(bare, Err(Differs::Sound));
+  assert_eq!(bare.take(&[1, 0, 9, 0]), Err(Differs::Sound));
+  // Nothing that follows a difference is taken, however well it matches.
+  assert_eq!(bare.take(&[1, 0, 2, 0, 5]), Err(Differs::Sound));
 }

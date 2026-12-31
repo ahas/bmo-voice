@@ -49,6 +49,8 @@ pub struct Rejoined {
   matched: usize,
   // The part of a page not whole yet, where the present call makes an Ogg sound again.
   page: Option<Vec<u8>>,
+  // Set once the present call's sound has differed, from where nothing of it is taken.
+  differs: bool,
 }
 
 impl Rejoined {
@@ -60,11 +62,23 @@ impl Rejoined {
   /// The sound is made again from its start.
   pub fn restart(&mut self) {
     self.matched = 0;
+    self.differs = false;
     self.page = self.handed.starts_with(b"OggS").then(Vec::new);
   }
 
   /// The next bytes of the present call, answered with those of them not handed on yet.
   pub fn take(&mut self, bytes: &[u8]) -> Result<Vec<u8>, Differs> {
+    if self.differs {
+      return Err(Differs::Sound);
+    }
+
+    let taken = self.take_on(bytes);
+
+    self.differs = taken.is_err();
+    taken
+  }
+
+  fn take_on(&mut self, bytes: &[u8]) -> Result<Vec<u8>, Differs> {
     let Some(mut page) = self.page.take() else {
       return self.after_handed(bytes);
     };

@@ -1020,6 +1020,7 @@ async fn a_caller_that_goes_after_the_first_sound_ends_the_call_and_gives_the_ca
 
   until("the card outlived its caller", async || *stand.given.lock().unwrap() == [101]).await;
   until("the call outlived its caller", async || left_on(&node).is_empty()).await;
+  until("the server was not let go of", async || server.let_go.load(Ordering::SeqCst)).await;
 }
 
 #[tokio::test]

@@ -643,6 +643,8 @@ struct Request<'a> {
 // How one call on the node came to its end.
 enum Followed {
   Done,
+  /// The listener has gone, so the call is ended on the node with its asker.
+  LetGo,
   /// Its asker is not there and wrote no end.
   Gone,
 }
@@ -673,6 +675,7 @@ impl Relay<'_> {
 
           return Ok(());
         }
+        Followed::LetGo => return Ok(()),
         Followed::Gone if remade || self.request.again_on.is_empty() => {
           return Err("curl on the node ended without writing its end".to_owned());
         }
@@ -703,7 +706,7 @@ impl Relay<'_> {
 
     if let Some(body) = large {
       let staged = tokio::select! {
-        () = self.sender.closed() => return Ok(Followed::Done),
+        () = self.sender.closed() => return Ok(Followed::LetGo),
         staged = self.shell.stage(&call.id, &body.bytes) => staged,
       };
 
@@ -711,7 +714,7 @@ impl Relay<'_> {
         Ok(()) => {}
         Err(Broken::Lost(why)) if !again_on.is_empty() => {
           if !self.wait_out(why).await? {
-            return Ok(Followed::Done);
+            return Ok(Followed::LetGo);
           }
 
           (command, input, following) = (follow_command(&call.id, 0), None, true);
@@ -758,7 +761,7 @@ impl Relay<'_> {
       };
       let slice = shell.run_lines(&command, input, &mut on_line);
       let ran = tokio::select! {
-        () = sender.closed() => return Ok(Followed::Done),
+        () = sender.closed() => return Ok(Followed::LetGo),
         ran = slice => ran,
       };
 
@@ -791,7 +794,7 @@ impl Relay<'_> {
       if let Some(why) = lost
         && !self.wait_out(why).await?
       {
-        return Ok(Followed::Done);
+        return Ok(Followed::LetGo);
       }
 
       (command, input, following) = (follow_command(&call.id, offset), None, true);
