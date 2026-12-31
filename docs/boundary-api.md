@@ -1489,10 +1489,10 @@ A live talk's two models run in the same process. `install.toml` (`live-models`)
 takes samples with `synth/live-export.py`: `voice/live/diarizer.onnx`, which tells for every 10 ms which of eight
 voices speak, and `voice/live/sounds.onnx`, which answers the probabilities of the AudioSet classes.
 
-The model that tells the words so far is a streaming transducer run in the same process by sherpa-onnx, on threads
-that stand behind the rest of the service. `install.toml` (`words-so-far`) lays its files under `voice/live/words/`
-with `ear.toml`, which names them, their feature size and the language codes it takes; another model of the kind is
-another set of files and declaration.
+The model that tells the words so far is a streaming transducer run in the same process by sherpa-onnx, loaded from
+the release, on threads that stand behind the rest of the service. `install.toml` (`words-so-far`) lays its files
+under `voice/live/words/` with `ear.toml`, which names them, their feature size and the language codes it takes;
+another model of the kind is another set of files and declaration.
 
 ## Settings
 

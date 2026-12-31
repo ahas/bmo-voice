@@ -1,3 +1,0 @@
-# The archive `scripts/sherpa-onnx.sh` checks and lays, so the crate's build downloads nothing of its own.
-[env]
-SHERPA_ONNX_ARCHIVE_DIR = { value = "tests/.sherpa-onnx", relative = true }

@@ -9,14 +9,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::{BoxFuture, FutureExt};
 use serde::Deserialize;
-use sherpa_onnx::{OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
 use tokio::sync::oneshot;
 
+use super::sherpa::{Recognizer, Sherpa, Stream, Transducer};
 use super::turn::SAMPLE_RATE;
 use crate::policy::POLICY;
+use crate::settings::Settings;
 
 /// The file that declares the model, in the model's folder.
 const DECLARATION: &str = "ear.toml";
+
+// Where sherpa-onnx's library stands in a release (testbed.toml, `sherpa-onnx`).
+const LIBRARY: &str = "lib/sherpa-onnx/libsherpa-onnx-c-api.so";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +73,7 @@ impl Default for WordsEar {
 
 type Job = Box<dyn FnOnce() + Send>;
 // The model, opened once and kept for the process, or why it could not be.
-type Model = Arc<Mutex<Option<Result<Arc<OnlineRecognizer>, String>>>>;
+type Model = Arc<Mutex<Option<Result<Arc<Recognizer>, String>>>>;
 
 /// The model run on threads of its own, a few at most and behind the rest of the service in the processor's queue,
 /// so that a busy machine costs the words so far and nothing else.
@@ -145,7 +149,7 @@ impl WordsSoFar for LocalWords {
   }
 }
 
-type Held = Arc<Mutex<Option<(Arc<OnlineRecognizer>, OnlineStream)>>>;
+type Held = Arc<Mutex<Option<Stream>>>;
 
 struct LocalStream {
   folder: PathBuf,
@@ -181,49 +185,31 @@ impl PartStream for LocalStream {
 
 fn heard(folder: &Path, model: &Model, held: &Held, samples: &[f32]) -> Result<String, String> {
   let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
-  let (model, stream) = match &mut *held {
-    Some(held) => held,
-    empty => {
-      let model = opened(folder, model)?;
-      let stream = model.create_stream();
-
-      empty.insert((model, stream))
-    }
+  let stream = match &mut *held {
+    Some(stream) => stream,
+    empty => empty.insert(opened(folder, model)?.stream()?),
   };
   let rate = i32::try_from(SAMPLE_RATE).map_err(|why| why.to_string())?;
 
-  stream.accept_waveform(rate, samples);
-
-  while model.is_ready(stream) {
-    model.decode(stream);
-  }
-
-  model
-    .get_result(stream)
-    .map(|result| result.text.trim().to_owned())
-    .ok_or_else(|| "the words-so-far model gave no result".to_owned())
+  stream.hear(rate, samples)
 }
 
-fn opened(folder: &Path, model: &Model) -> Result<Arc<OnlineRecognizer>, String> {
+fn opened(folder: &Path, model: &Model) -> Result<Arc<Recognizer>, String> {
   let mut model = model.lock().unwrap_or_else(PoisonError::into_inner);
 
   model.get_or_insert_with(|| open(folder)).clone()
 }
 
-fn open(folder: &Path) -> Result<Arc<OnlineRecognizer>, String> {
+fn open(folder: &Path) -> Result<Arc<Recognizer>, String> {
   let declared = declared(folder).ok_or("no words-so-far model stands whole")?;
-  let file = |name: &str| Some(folder.join(name).to_string_lossy().into_owned());
-  let mut config = OnlineRecognizerConfig::default();
+  let release = Settings::release_folder().map_err(|why| why.to_string())?;
 
-  config.feat_config.feature_dim = declared.feature_dim;
-  config.model_config.transducer.encoder = file(&declared.encoder);
-  config.model_config.transducer.decoder = file(&declared.decoder);
-  config.model_config.transducer.joiner = file(&declared.joiner);
-  config.model_config.tokens = file(&declared.tokens);
-  config.model_config.num_threads = POLICY.words.threads;
-  config.decoding_method = Some("greedy_search".to_owned());
-
-  OnlineRecognizer::create(&config)
-    .map(Arc::new)
-    .ok_or_else(|| "the words-so-far model could not be opened".to_owned())
+  Sherpa::load(&release.join(LIBRARY))?.recognizer(&Transducer {
+    encoder: folder.join(&declared.encoder),
+    decoder: folder.join(&declared.decoder),
+    joiner: folder.join(&declared.joiner),
+    tokens: folder.join(&declared.tokens),
+    feature_dim: declared.feature_dim,
+    threads: POLICY.words.threads,
+  })
 }

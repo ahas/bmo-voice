@@ -127,6 +127,26 @@ pub(crate) fn lay_onnx_runtime() {
   });
 }
 
+/// Lays the sherpa-onnx libraries the setup step keeps in `tests/.sherpa-onnx` in the release folder, as
+/// `lay_onnx_runtime` lays the runtime.
+pub(crate) fn lay_sherpa_onnx() {
+  static LAID: Once = Once::new();
+
+  LAID.call_once(|| {
+    let kept = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/.sherpa-onnx");
+    let folder = Settings::release_folder().expect("the release folder").join("lib/sherpa-onnx");
+
+    std::fs::create_dir_all(&folder).expect("the folder is made");
+
+    for library in ["libonnxruntime.so", "libsherpa-onnx-c-api.so"] {
+      let making = folder.join(format!("making_{}_{library}", std::process::id()));
+
+      std::os::unix::fs::symlink(kept.join(library), &making).expect("the library is linked");
+      std::fs::rename(making, folder.join(library)).expect("the library is laid");
+    }
+  });
+}
+
 /// The key `unit` calls under, kept where the data root's identity keys stand.
 pub(crate) fn keep_key(root: &Path, unit: &str, key: &str) {
   let folder = root.join("env/identity");

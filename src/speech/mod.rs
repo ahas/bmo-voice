@@ -21,6 +21,7 @@ pub mod pauses;
 pub mod proof;
 pub mod runtime;
 pub mod services;
+pub mod sherpa;
 pub mod sounds;
 pub mod speaker;
 pub mod spoken;

@@ -43,7 +43,6 @@ The repository holds no weights. A voice node needs:
 
 | Folder | What it holds |
 |---|---|
-| `.cargo/` | Where the crate's build takes the pinned sherpa-onnx archive from |
 | `lang/` | The sentences the console shows of the service, by language, as the attachment states them |
 | `data/` | Language material the code reads by language, `data/packs/<language>.yaml` and `data/ko/`; every Korean line of it is in `korean-ledger.json` |
 | `client/` | The console bundle: the briefing's player and the hearing corrections a console draws |
@@ -75,9 +74,8 @@ so they run on whatever machine the suite is placed on; `BMO_VOICE_PYTHON` names
 The tests that run a model in the process load the ONNX runtime from `tests/.onnxruntime`, which the declaration's
 setup lays with `scripts/onnx-runtime.sh`, the script a release lays its own with.
 
-The sherpa-onnx libraries the crate is linked with come from the archive `scripts/sherpa-onnx.sh` checks and lays
-under `tests/.sherpa-onnx`, which the declaration's setup runs ahead of every build; `.cargo/config.toml` points the
-crate's build at it.
+The tests that open the sherpa-onnx library load it from `tests/.sherpa-onnx`, which the declaration's setup lays with
+`scripts/sherpa-onnx.sh`, the script a release lays its own with. A build of the crate needs neither.
 
 ## Personal data
 

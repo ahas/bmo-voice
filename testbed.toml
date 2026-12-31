@@ -55,6 +55,15 @@ repository = "bmo-chat"
 reason = "The speech services' transcription routes take the sound as multipart/form-data."
 line = 'reqwest = { version = "0.13.5", features = ["json", "multipart", "query", "stream"] }'
 
+# The release packed as every publish packs it, from the committed head, so a release that does not build from a clean
+# tree, or does not link for the floor it is packed for, shows before the merge.
+[[check.step]]
+id = "pack"
+lane = "wide"
+programs = ["bmo-testbed", "cargo-zigbuild", "zig", "bun"]
+when = ["Cargo.toml", "Cargo.lock", "tools/*/Cargo.toml", ".cargo/**", "**/build.rs", "scripts/*.sh", "testbed.toml"]
+command = '''out="$(mktemp -d)" && trap 'rm -rf "${out:?}"' EXIT && bmo-testbed pack --out "$out"'''
+
 # No static step is declared for the crate. The testbed's own Cargo workspace check formats and lints every
 # member, every target compiled, through its Cargo verb in the shared build directory, wherever a change marks a
 # crate, and the change check compiles every crate a change marks; a change that marks none has no Rust to judge.
@@ -94,6 +103,12 @@ command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git r
 [[build.step]]
 id = "icu"
 command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/icu.sh \"$release/lib/icu\""
+
+# The sherpa-onnx libraries the service loads for the words so far, its maker's own build at a pinned content, into the
+# release.
+[[build.step]]
+id = "sherpa-onnx"
+command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/sherpa-onnx.sh \"$release/lib/sherpa-onnx\""
 
 # The voice's own deploy tree and the shared data root its settings and everything it keeps stand under
 # (docs/deploy.md).
