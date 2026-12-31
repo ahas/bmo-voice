@@ -1691,7 +1691,7 @@ impl Streaming {
   }
 
   // Whether the sound came to a whole end, its rest added to what was heard.
-  async fn to_its_end(&mut self) -> bool {
+  async fn hears_the_rest(&mut self) -> bool {
     loop {
       match tokio::time::timeout(Duration::from_secs(20), self.body.next()).await.expect("it ended") {
         Some(Ok(piece)) => self.heard.extend_from_slice(&piece),
@@ -1712,7 +1712,7 @@ async fn a_line_whose_connection_is_lost_is_followed_on_and_asked_of_the_server_
   line.node.away.store(2, Ordering::SeqCst);
   line.server.release.notify_one();
 
-  assert!(line.to_its_end().await, "the line broke off with its connection");
+  assert!(line.hears_the_rest().await, "the line broke off with its connection");
   assert_eq!(line.heard, sound());
   assert_eq!(line.server.asked.lock().unwrap().len(), 1);
   until("the call outlived its sound", async || left_on(&line.node).is_empty()).await;
@@ -1728,7 +1728,7 @@ async fn a_connection_lost_past_the_restart_clock_fails_the_line_and_gives_the_c
 
   line.node.away.store(usize::MAX, Ordering::SeqCst);
 
-  assert!(!line.to_its_end().await, "half a line ended as a whole one");
+  assert!(!line.hears_the_rest().await, "half a line ended as a whole one");
   until("the card was not given back", async || *line.stand.given.lock().unwrap() == [101]).await;
   kill_askers(&line.node);
 }
@@ -1745,7 +1745,7 @@ async fn an_asker_gone_after_the_first_sound_has_the_line_made_again_with_nothin
   until("the line was not asked again", async || line.server.asked.lock().unwrap().len() == 2).await;
   line.server.release.notify_one();
 
-  assert!(line.to_its_end().await, "the line made again broke off");
+  assert!(line.hears_the_rest().await, "the line made again broke off");
   assert_eq!(line.heard, sound());
 }
 
@@ -1763,7 +1763,7 @@ async fn a_line_made_again_that_differs_from_what_was_heard_does_not_end_as_a_wh
   until("the line was not asked again", async || line.server.asked.lock().unwrap().len() == 2).await;
   line.server.release.notify_one();
 
-  assert!(!line.to_its_end().await, "a differing sound ended as a whole one");
+  assert!(!line.hears_the_rest().await, "a differing sound ended as a whole one");
 }
 
 #[tokio::test]
