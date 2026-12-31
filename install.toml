@@ -13,13 +13,8 @@ what = "Builds the service, the unit command, the script studio's server and the
 
 [[needs]]
 build = true
-program = "c++"
-what = "Builds ICU, which spells numbers, from its pinned source once a machine; the g++ package."
-
-[[needs]]
-build = true
-program = "make"
-what = "Builds ICU with the C++ compiler; the make package."
+program = "bzip2"
+what = "Unpacks the pinned sherpa-onnx libraries, which tell a live talk its words so far; the bzip2 package."
 
 [[needs]]
 build = true

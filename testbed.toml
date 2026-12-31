@@ -98,8 +98,8 @@ command = "bun install --frozen-lockfile && bun run bundle && release=\"$(git re
 id = "onnx-runtime"
 command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/onnx-runtime.sh \"$release/lib/onnxruntime\""
 
-# ICU, which spells numbers, built from its pinned source into the release; a machine that keeps the build takes
-# it from there.
+# ICU, which spells numbers, its maker's own build on the floor a release is packed for, at a pinned content, into the
+# release.
 [[build.step]]
 id = "icu"
 command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/icu.sh \"$release/lib/icu\""

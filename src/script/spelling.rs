@@ -10,7 +10,7 @@ use std::ptr::{null, null_mut};
 use libloading::Library;
 
 // The major version of the pinned build, which ICU writes into its file names and its symbols.
-const MAJOR: &str = "79";
+const MAJOR: &str = "78";
 
 // ICU's `UNumberFormatStyle`, `ULocDataLocaleType`, `UNumberFormatSymbol` and `UCurrNameStyle` values used here.
 const DECIMAL: i32 = 1;
@@ -165,7 +165,7 @@ impl Spelling {
     macro_rules! function {
       ($library:expr, $name:literal) => {
         // SAFETY: the function of this name has the signature of the field it is kept in, as ICU's headers give it.
-        *unsafe { $library.get(concat!($name, "_79").as_bytes()) }
+        *unsafe { $library.get(concat!($name, "_78").as_bytes()) }
           .map_err(|why| format!("ICU has no {}: {why}", $name))?
       };
     }
