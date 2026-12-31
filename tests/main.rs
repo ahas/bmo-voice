@@ -22,6 +22,7 @@ mod other_languages;
 mod parts;
 mod proof;
 mod reading;
+mod rejoined;
 mod retry;
 mod road;
 mod scratch;

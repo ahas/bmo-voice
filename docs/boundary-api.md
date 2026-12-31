@@ -222,6 +222,8 @@ account's, everyone's among them, is 404 `not-found`.
 
 - **The sound is written to its file as it comes,** and the synthesis is told `synthesis.sounding` at its first
   sound, its briefing `briefing.sounding` right after it, each carrying `soundAt`. A line is told sounding once.
+- **A line its speech server takes up again** after a lost connection to its node comes on as the same sound, later
+  (「The speech API」).
 - **While the line is made, either `sound` route answers 200 with the whole sound from its start,** ignoring
   `Range` and carrying no length, and goes on as the file grows until the sound is whole. A sound broken off, by a
   failure of the speech API or by a stop, cuts the read without ending its body, so no half a sound reads as a
@@ -293,6 +295,8 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
   before the server answered it is asked again with its whole sound. A line with no first sound for 5 s has the node's
   `GET /v1/card` asked every 5 s, and each answer that the reader is `preparing`, getting ready or making the weights
   of a line's voice, starts the line clock again, within the speech answer's clock.
+- **A lost connection to a voice node** is taken up again every second for `server_restart_seconds` (「The speech
+  API」). Before its first sound a line a room or a talk waits on is still bounded by the line clock.
 - **A line that does not sound on the line clock,** or that its speech API answers 503, fails with one English
   sentence: what happened, the moment with its UTC offset since which no line has sounded, and why the latest one did
   not, which is the reason its card was waited on, or that the card is granted and the voice's reader does not stand
@@ -686,6 +690,12 @@ API's own, and its failures are this engine's (`code` and `error`).
   commands that each follow it for ten seconds and are followed by one that takes up where the last stopped. Each
   command answers within the node's answer clock, a call that says nothing for the speech answer's clock fails however
   long it has run, and a call let go of is ended on the node. A node out of reach is 500 `failed`, naming it.
+- **A lost connection does not end a call.** Where the hub or the ssh login is lost, or its agent is not attached,
+  what runs on the node goes on, and the answer is followed again from the byte it reached, for
+  `server_restart_seconds`. A line or a hearing whose `curl` is gone from the node is made once more: what was
+  already handed on is matched and dropped and the rest follows, an Ogg stream under the first one's serial number.
+  A sound made again that differs or ends short of it breaks the line off. A list is not waited for while its node
+  never answered.
 - **`input`** holds something to say in at most 10,000 characters, else 400 `bad-request`.
 - **`response_format`** is `opus`, which an absent one means, or `pcm`; any other is 400 `unsupported-format`. A field the
   table does not name is 400 `bad-request`.

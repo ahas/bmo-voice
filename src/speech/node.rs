@@ -18,11 +18,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use super::rejoined::Rejoined;
 use super::shell_word;
 use crate::context::Clocks;
 use crate::now_ms;
 use crate::units::Units;
-use crate::units::hub::{ExecEnd, HubTarget, hub_exec, hub_upload};
+use crate::units::hub::{Broken, ExecEnd, HubTarget, hub_exec, hub_upload};
 use crate::units::machines::Reach;
 
 /// The voice's own name: the service the card master grants its cards of, and the one a node's row may reserve
@@ -55,6 +56,9 @@ const LINE_BYTES: u64 = 256 * 1024;
 // The most bytes a hub node's command carries on its standing input: they go in one environment variable as base64,
 // which Linux holds to 128 KiB. A larger body goes up as a file.
 const HUB_INPUT_MOST: usize = 72 * 1024;
+
+// How long after the connection to a node was lost a call is taken up again.
+const RECONNECT_EVERY: Duration = Duration::from_secs(1);
 
 // ssh reports its own failure to connect, log in or keep the channel as this; every other code is the command's.
 const SSH_FAILED: i32 = 255;
@@ -99,7 +103,7 @@ pub struct NodeShell {
 impl NodeShell {
   /// Whether the node's shell runs a command now.
   pub async fn answers(&self) -> Result<(), NodeError> {
-    let ran = self.run("true", None).await.map_err(unreachable)?;
+    let ran = self.run("true", None).await.map_err(|why| unreachable(why.why()))?;
 
     if ran.code != Some(0) {
       return Err(unreachable(tail(ran.stderr.trim(), 300)));
@@ -115,7 +119,7 @@ impl NodeShell {
 
   // A call's body written into its folder on a hub node ahead of the call, through the hub's upload, which takes an
   // absolute path; the folder is asked for its own.
-  async fn stage(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+  async fn stage(&self, id: &str, bytes: &[u8]) -> Result<(), Broken> {
     let Reached::Hub(target) = &self.reached else {
       return Ok(());
     };
@@ -125,7 +129,9 @@ impl NodeShell {
     let ran = self.run_lines(&command, None, &mut |line| folder = line.to_owned()).await?;
 
     if ran.code != Some(0) || folder.is_empty() {
-      return Err(format!("the call folder was not made: {}", tail(ran.stderr.trim(), 300)));
+      let why = format!("the call folder was not made: {}", tail(ran.stderr.trim(), 300));
+
+      return Err(Broken::Failed(why));
     }
 
     let within = self.clocks.node_answer;
@@ -134,12 +140,12 @@ impl NodeShell {
       .clocks
       .within(within, hub_upload(target, &format!("{folder}/{id}.in"), bytes.to_vec()))
       .await
-      .unwrap_or_else(|| Err(format!("it took no upload within {}", span(within))))
+      .unwrap_or_else(|| Err(Broken::Failed(format!("it took no upload within {}", span(within)))))
   }
 
   // A failure to reach the node at all, or a command it did not answer within the clock, as the call's error; a
   // command that ran and failed is a run.
-  async fn run(&self, command: &str, input: Option<&[u8]>) -> Result<Ended, String> {
+  async fn run(&self, command: &str, input: Option<&[u8]>) -> Result<Ended, Broken> {
     self.run_lines(command, input, &mut |_| {}).await
   }
 
@@ -150,14 +156,14 @@ impl NodeShell {
     command: &str,
     input: Option<&[u8]>,
     on_line: &mut (dyn FnMut(&str) + Send),
-  ) -> Result<Ended, String> {
+  ) -> Result<Ended, Broken> {
     let within = self.clocks.node_answer;
 
     self
       .clocks
       .within(within, self.reached.stream(command, input, on_line))
       .await
-      .unwrap_or_else(|| Err(format!("it did not answer within {}", span(within))))
+      .unwrap_or_else(|| Err(Broken::Failed(format!("it did not answer within {}", span(within)))))
   }
 }
 
@@ -167,61 +173,9 @@ impl Reached {
     command: &str,
     input: Option<&[u8]>,
     on_line: &mut (dyn FnMut(&str) + Send),
-  ) -> Result<Ended, String> {
+  ) -> Result<Ended, Broken> {
     match self {
-      Self::Ssh { args, host } => {
-        let mut child = tokio::process::Command::new("ssh")
-          .args(args)
-          .arg(format!("bash -c {}", shell_word(command)))
-          .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-          .stdout(Stdio::piped())
-          .stderr(Stdio::piped())
-          .kill_on_drop(true)
-          .spawn()
-          .map_err(|why| format!("ssh could not be started: {why}"))?;
-
-        if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
-          stdin
-            .write_all(bytes)
-            .await
-            .map_err(|why| format!("ssh to {host} took no input: {why}"))?;
-        }
-
-        let mut said_on_stderr = child.stderr.take();
-        let complaint = tokio::spawn(async move {
-          let mut bytes = Vec::new();
-
-          if let Some(stream) = said_on_stderr.as_mut() {
-            let _ = stream.read_to_end(&mut bytes).await;
-          }
-
-          String::from_utf8_lossy(&bytes).into_owned()
-        });
-
-        if let Some(stdout) = child.stdout.take() {
-          let mut lines = tokio::io::BufReader::new(stdout).lines();
-
-          while let Some(line) =
-            lines.next_line().await.map_err(|why| format!("ssh to {host} failed: {why}"))?
-          {
-            if !line.trim().is_empty() {
-              on_line(&line);
-            }
-          }
-        }
-
-        let status = child.wait().await.map_err(|why| format!("ssh to {host} failed: {why}"))?;
-        let stderr = complaint.await.unwrap_or_default();
-
-        if status.code() == Some(SSH_FAILED) {
-          return Err(format!("ssh to {host} failed: {}", tail(stderr.trim(), 300)));
-        }
-
-        Ok(Ended {
-          code: status.code(),
-          stderr,
-        })
-      }
+      Self::Ssh { args, host } => ssh_stream(args, host, command, input, on_line).await,
       Self::Hub(target) => {
         let mut env = BTreeMap::new();
         let mut text = format!("{{\n{command}\n}} < /dev/null");
@@ -239,14 +193,85 @@ impl Reached {
             code: code.and_then(|code| i32::try_from(code).ok()),
             stderr,
           }),
-          ExecEnd::Error(why) => Err(why),
+          ExecEnd::Error(broken) => Err(broken),
         }
       }
-      Self::PowerShell(address) => {
-        Err(format!("{address} answers in Windows PowerShell and runs no bash command"))
-      }
+      Self::PowerShell(address) => Err(Broken::Failed(format!(
+        "{address} answers in Windows PowerShell and runs no bash command"
+      ))),
     }
   }
+}
+
+// A command on an ssh node. A last line with no newline is handed on only where the connection held.
+async fn ssh_stream(
+  args: &[String],
+  host: &str,
+  command: &str,
+  input: Option<&[u8]>,
+  on_line: &mut (dyn FnMut(&str) + Send),
+) -> Result<Ended, Broken> {
+  let failed = |why: std::io::Error| Broken::Failed(format!("ssh to {host} failed: {why}"));
+  let mut child = tokio::process::Command::new("ssh")
+    .args(args)
+    .arg(format!("bash -c {}", shell_word(command)))
+    .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+    .map_err(|why| Broken::Failed(format!("ssh could not be started: {why}")))?;
+  let mut fed = Ok(());
+
+  if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+    fed = stdin.write_all(bytes).await;
+  }
+
+  let mut said_on_stderr = child.stderr.take();
+  let complaint = tokio::spawn(async move {
+    let mut bytes = Vec::new();
+
+    if let Some(stream) = said_on_stderr.as_mut() {
+      let _ = stream.read_to_end(&mut bytes).await;
+    }
+
+    String::from_utf8_lossy(&bytes).into_owned()
+  });
+  let mut line = Vec::new();
+
+  if let Some(stdout) = child.stdout.take() {
+    let mut stdout = tokio::io::BufReader::new(stdout);
+
+    while stdout.read_until(b'\n', &mut line).await.map_err(failed)? > 0 && line.ends_with(b"\n") {
+      let text = String::from_utf8_lossy(&line);
+
+      if !text.trim().is_empty() {
+        on_line(text.trim_end_matches(['\r', '\n']));
+      }
+
+      line.clear();
+    }
+  }
+
+  let status = child.wait().await.map_err(failed)?;
+  let stderr = complaint.await.unwrap_or_default();
+
+  if status.code() == Some(SSH_FAILED) {
+    return Err(Broken::Lost(format!("ssh to {host} failed: {}", tail(stderr.trim(), 300))));
+  }
+
+  fed.map_err(|why| Broken::Failed(format!("ssh to {host} took no input: {why}")))?;
+
+  let rest = String::from_utf8_lossy(&line);
+
+  if !rest.trim().is_empty() {
+    on_line(&rest);
+  }
+
+  Ok(Ended {
+    code: status.code(),
+    stderr,
+  })
 }
 
 fn tail(text: &str, most: usize) -> String {
@@ -539,7 +564,9 @@ impl Sent {
 /// One call of the speech server on its node, made there by curl under the node's own copy of the token, and its
 /// answer read as the server writes it, however long, failing once it says nothing for the speech answer's clock.
 /// The call is ended on the node as its pieces are let go of, however far it had come. One that ends with a curl exit of
-/// `again_on` before any answer is asked again until the restart's clock runs out.
+/// `again_on` before any answer is asked again until the restart's clock runs out. A lost connection to the node is
+/// taken up again within that clock, and a call with any `again_on` whose asker is gone is made once more, handing on
+/// only what was not handed on yet (`rejoined`).
 pub fn speech_stream(
   shell: &NodeShell,
   method: &str,
@@ -554,7 +581,22 @@ pub fn speech_stream(
   tokio::spawn(async move {
     let bound = shell.clocks.speech_answer;
     let heard = Mutex::new(shell.clocks.now());
-    let relayed = relay(&shell, &method, &url, body.as_ref(), again_on, &sender, &heard);
+    let request = Request {
+      method: &method,
+      url: &url,
+      body: body.as_ref(),
+      again_on,
+    };
+    let relayed = Relay {
+      shell: &shell,
+      request,
+      sender: &sender,
+      heard: &heard,
+      sound: Rejoined::default(),
+      timed: false,
+      lost: None,
+    }
+    .run();
     let since = || *heard.lock().unwrap_or_else(PoisonError::into_inner);
     let failure = match unless_silent(&shell.clocks, bound, since, relayed).await {
       Some(Ok(())) => return,
@@ -590,82 +632,208 @@ pub(crate) async fn unless_silent<T>(
   }
 }
 
-// A call started and followed, a command at a time, until the asker's end is told or the pieces are let go of.
-async fn relay(
-  shell: &NodeShell,
-  method: &str,
-  url: &str,
-  body: Option<&Sent>,
-  again_on: &[u8],
-  sender: &mpsc::UnboundedSender<Result<Piece, String>>,
-  heard: &Mutex<Instant>,
-) -> Result<(), String> {
-  let call = Call::new(shell);
-  let large = body.filter(|body| !shell.carries(&body.bytes));
+// What one call of the speech server is asked with.
+struct Request<'a> {
+  method: &'a str,
+  url: &'a str,
+  body: Option<&'a Sent>,
+  again_on: &'a [u8],
+}
 
-  if let Some(body) = large {
-    tokio::select! {
-      () = sender.closed() => return Ok(()),
-      staged = shell.stage(&call.id, &body.bytes) => staged?,
+// How one call on the node came to its end.
+enum Followed {
+  Done,
+  /// Its asker is not there and wrote no end.
+  Gone,
+}
+
+// A call of the speech server as its listener has it, across the commands and the calls on the node that carry it.
+struct Relay<'a> {
+  shell: &'a NodeShell,
+  request: Request<'a>,
+  sender: &'a mpsc::UnboundedSender<Result<Piece, String>>,
+  heard: &'a Mutex<Instant>,
+  sound: Rejoined,
+  timed: bool,
+  // Since when the connection to the node has been lost.
+  lost: Option<Instant>,
+}
+
+impl Relay<'_> {
+  // The call made on the node, and made once more where its asker is gone and it may be asked again.
+  async fn run(mut self) -> Result<(), String> {
+    let mut remade = false;
+
+    loop {
+      let call = Call::new(self.shell);
+
+      match self.follow(&call).await? {
+        Followed::Done => {
+          call.end();
+
+          return Ok(());
+        }
+        Followed::Gone if remade || self.request.again_on.is_empty() => {
+          return Err("curl on the node ended without writing its end".to_owned());
+        }
+        Followed::Gone => {
+          eprintln!("voice: a call's asker on the node is gone; the call is made again");
+          remade = true;
+          self.sound.restart();
+        }
+      }
     }
   }
 
-  let kind = body.map(|body| body.kind);
-  let mut command = start_command(&call.id, method, url, kind, large.is_some(), &shell.clocks, again_on);
-  let mut input = body.filter(|_| large.is_none()).map(|body| body.bytes.as_slice());
-  let mut offset = 0_u64;
-  let mut timed = false;
+  // One call started and followed, a command at a time, until its asker's end is told or the listener has gone.
+  async fn follow(&mut self, call: &Call) -> Result<Followed, String> {
+    let Request {
+      method,
+      url,
+      body,
+      again_on,
+    } = self.request;
+    let large = body.filter(|body| !self.shell.carries(&body.bytes));
+    let kind = body.map(|body| body.kind);
+    let mut command =
+      start_command(&call.id, method, url, kind, large.is_some(), &self.shell.clocks, again_on);
+    let mut input = body.filter(|_| large.is_none()).map(|body| body.bytes.as_slice());
+    let mut offset = 0_u64;
+    let mut following = false;
 
-  loop {
-    let mut stopped: Option<Said> = None;
-    let mut on_line = |line: &str| match said(line) {
-      Some(Said::Piece(Piece::Timing(_))) if timed => {}
-      Some(Said::Piece(piece)) => {
-        match &piece {
-          Piece::Timing(_) => timed = true,
-          Piece::Data(bytes) => {
-            offset += bytes.len() as u64;
-            *heard.lock().unwrap_or_else(PoisonError::into_inner) = shell.clocks.now();
+    if let Some(body) = large {
+      let staged = tokio::select! {
+        () = self.sender.closed() => return Ok(Followed::Done),
+        staged = self.shell.stage(&call.id, &body.bytes) => staged,
+      };
+
+      match staged {
+        Ok(()) => {}
+        Err(Broken::Lost(why)) if !again_on.is_empty() => {
+          if !self.wait_out(why).await? {
+            return Ok(Followed::Done);
           }
-          Piece::Refused { .. } => {}
+
+          (command, input, following) = (follow_command(&call.id, 0), None, true);
         }
-
-        let _ = sender.send(Ok(piece));
-      }
-      Some(stop) => stopped = Some(stop),
-      None => {}
-    };
-    let slice = shell.run_lines(&command, input, &mut on_line);
-    let ran = tokio::select! {
-      () = sender.closed() => return Ok(()),
-      ran = slice => ran?,
-    };
-
-    match stopped {
-      Some(Said::Ended { code, status, text }) => {
-        if code != "0" {
-          return Err(format!("curl on the node ended {code}: {text}"));
-        }
-
-        let status: u16 = status.parse().map_err(|_| format!("the node said the status {status:?}"))?;
-
-        if !(200..300).contains(&status) {
-          let _ = sender.send(Ok(Piece::Refused { status, said: text }));
-        }
-
-        call.end();
-
-        return Ok(());
-      }
-      Some(Said::Gone) => return Err("curl on the node ended without writing its end".to_owned()),
-      Some(_) => {}
-      None => {
-        return Err(format!("the command on the node said no more: {}", tail(ran.stderr.trim(), 300)));
+        Err(broken) => return Err(broken.why()),
       }
     }
 
-    command = follow_command(&call.id, offset);
-    input = None;
+    loop {
+      let shell = self.shell;
+      let sender = self.sender;
+      let mut stopped: Option<Said> = None;
+      let mut broken_sound = None;
+      let mut on_line = |line: &str| {
+        let Some(said) = said(line) else {
+          return;
+        };
+
+        if self.lost.take().is_some() {
+          eprintln!("voice: the connection to a voice node is back; its call is followed on");
+        }
+
+        match said {
+          Said::Piece(Piece::Data(bytes)) => {
+            offset += bytes.len() as u64;
+            *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = shell.clocks.now();
+
+            match self.sound.take(&bytes) {
+              Ok(fresh) if !fresh.is_empty() => {
+                let _ = sender.send(Ok(Piece::Data(fresh)));
+              }
+              Ok(_) => {}
+              Err(why) => broken_sound = Some(why),
+            }
+          }
+          Said::Piece(Piece::Timing(_)) if self.timed => {}
+          Said::Piece(piece) => {
+            self.timed = true;
+
+            let _ = sender.send(Ok(piece));
+          }
+          stop => stopped = Some(stop),
+        }
+      };
+      let slice = shell.run_lines(&command, input, &mut on_line);
+      let ran = tokio::select! {
+        () = sender.closed() => return Ok(Followed::Done),
+        ran = slice => ran,
+      };
+
+      if let Some(why) = broken_sound {
+        return Err(why.to_string());
+      }
+
+      let lost = match (ran, stopped) {
+        (Ok(_), Some(Said::Ended { code, status, text })) => {
+          self.ended(&code, &status, text)?;
+
+          return Ok(Followed::Done);
+        }
+        (Ok(_), Some(Said::Gone)) => return Ok(Followed::Gone),
+        (Ok(_), Some(_)) => None,
+        (Ok(ran), None) => {
+          let why = format!("the command on the node said no more: {}", tail(ran.stderr.trim(), 300));
+
+          if !following {
+            return Err(why);
+          }
+
+          Some(why)
+        }
+        // A call that may not be asked again is not waited for before the node ever answered it.
+        (Err(Broken::Lost(why)), _) if following || !again_on.is_empty() => Some(why),
+        (Err(broken), _) => return Err(broken.why()),
+      };
+
+      if let Some(why) = lost
+        && !self.wait_out(why).await?
+      {
+        return Ok(Followed::Done);
+      }
+
+      (command, input, following) = (follow_command(&call.id, offset), None, true);
+    }
+  }
+
+  // One wait for a lost connection: false where the listener has gone meanwhile, and the loss's reason as the failure
+  // once it has lasted the restart's clock.
+  async fn wait_out(&mut self, why: String) -> Result<bool, String> {
+    let now = self.shell.clocks.now();
+    let since = *self.lost.get_or_insert(now);
+
+    if now - since >= self.shell.clocks.server_restart {
+      return Err(why);
+    }
+
+    tokio::select! {
+      () = self.sender.closed() => Ok(false),
+      () = self.shell.clocks.until(now + RECONNECT_EVERY) => Ok(true),
+    }
+  }
+
+  // The asker's end as the node told it.
+  fn ended(&self, code: &str, status: &str, text: String) -> Result<(), String> {
+    if code != "0" {
+      return Err(format!("curl on the node ended {code}: {text}"));
+    }
+
+    let status: u16 = status.parse().map_err(|_| format!("the node said the status {status:?}"))?;
+
+    if (200..300).contains(&status) {
+      return self.sound.end().map_err(|why| why.to_string());
+    }
+
+    // A refusal after sound was handed on breaks that sound off.
+    if !self.sound.is_empty() {
+      return Err(format!("the speech server answered {status} to the call made again"));
+    }
+
+    let _ = self.sender.send(Ok(Piece::Refused { status, said: text }));
+
+    Ok(())
   }
 }
 

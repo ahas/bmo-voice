@@ -19,6 +19,7 @@ pub mod parts;
 pub mod passages;
 pub mod pauses;
 pub mod proof;
+pub mod rejoined;
 pub mod runtime;
 pub mod services;
 pub mod sherpa;

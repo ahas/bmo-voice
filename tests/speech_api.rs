@@ -64,6 +64,8 @@ pub(crate) struct Server {
   /// Where the reader stands as `GET /v1/card` says, and how often it was asked.
   reader: Mutex<Option<&'static str>>,
   card_asks: AtomicUsize,
+  /// What the voice `pieces` sounds from its second call on, where not as at first.
+  again: Mutex<Option<Vec<u8>>>,
   /// Set where the server is one that takes no `names`.
   pub(crate) takes_no_names: AtomicBool,
   /// Set where the server is one that takes a WAV alone, with no lines said before it.
@@ -182,7 +184,8 @@ fn in_thirds(server: &Arc<Server>) -> Response {
 }
 
 fn in_halves(server: &Arc<Server>, whole: bool) -> Response {
-  let sound = sound();
+  let again = server.again.lock().unwrap().clone();
+  let sound = again.filter(|_| server.asked.lock().unwrap().len() > 1).unwrap_or_else(sound);
   let half = sound.len() / 2;
   let server = Arc::clone(server);
   let guard = Arc::new(Dropped(Arc::clone(&server.let_go)));
@@ -422,6 +425,19 @@ pub(crate) struct ShellNode {
   uploads: Mutex<Vec<String>>,
   /// Where set, a command removing a call's files never answers.
   holds_removals: AtomicBool,
+  /// Set to drop the next stream once it has said sound, as a hub shutting down does, in the middle of a line.
+  cuts: AtomicBool,
+  /// How many commands and uploads are answered as to an agent not attached.
+  away: AtomicUsize,
+}
+
+impl ShellNode {
+  fn turns_away(&self) -> bool {
+    self
+      .away
+      .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+      .is_ok()
+  }
 }
 
 async fn hub_upload(
@@ -429,6 +445,10 @@ async fn hub_upload(
   Query(query): Query<HashMap<String, String>>,
   bytes: Bytes,
 ) -> Response {
+  if node.turns_away() {
+    return StatusCode::CONFLICT.into_response();
+  }
+
   std::fs::write(&query["path"], &bytes).expect("the node takes the file");
   node.uploads.lock().unwrap().push(query["path"].clone());
 
@@ -444,7 +464,7 @@ async fn shell_exec(
 ) -> Response {
   let agent = query["agent"].clone();
 
-  if agent == "node-down" {
+  if agent == "node-down" || node.turns_away() {
     return StatusCode::CONFLICT.into_response();
   }
 
@@ -478,13 +498,28 @@ async fn shell_exec(
   let (said, hears) = mpsc::unbounded_channel::<String>();
 
   // Each line the command writes goes out as it is written, as a hub streams it.
+  let node = Arc::clone(&node);
+
   tokio::spawn(async move {
     let mut lines = BufReader::new(stdout).lines();
 
-    while let Ok(Some(line)) = lines.next_line().await {
-      let chunk = STANDARD.encode(format!("{line}\n"));
+    let stdout_event = |text: String| {
+      let chunk = STANDARD.encode(text);
 
-      let _ = said.send(format!("event: stdout\ndata: {}\n\n", json!({ "chunk": { "base64": chunk } })));
+      format!("event: stdout\ndata: {}\n\n", json!({ "chunk": { "base64": chunk } }))
+    };
+
+    while let Ok(Some(line)) = lines.next_line().await {
+      let _ = said.send(stdout_event(format!("{line}\n")));
+
+      if line.starts_with("B ") && node.cuts.swap(false, Ordering::SeqCst) {
+        let ended = json!({ "reason": "hub shutting down" });
+        let _ = said.send(stdout_event(line[..line.len() / 2].to_owned()));
+        let _ = said.send(format!("event: ended\ndata: {ended}\n\n"));
+
+        // The command is ended with the connection; what it started apart goes on.
+        return;
+      }
     }
 
     let code = child.wait().await.ok().and_then(|status| status.code()).unwrap_or(1);
@@ -544,6 +579,8 @@ pub(crate) async fn served_on_nodes_with(
     inputs: Mutex::default(),
     uploads: Mutex::default(),
     holds_removals: AtomicBool::default(),
+    cuts: AtomicBool::default(),
+    away: AtomicUsize::default(),
   });
   let routes = Router::new()
     .route("/exec", post(shell_exec))
@@ -1582,4 +1619,184 @@ async fn a_room_and_a_talk_are_not_given_up_while_the_reader_gets_ready() {
     (StatusCode::SERVICE_UNAVAILABLE, &json!("reader-away")),
     "{refused}"
   );
+}
+
+// The sound under another stream serial number, as a speech server writes a line it is asked again.
+fn sounded_again(serial: u32) -> Vec<u8> {
+  let mut reader = ogg::PacketReader::new(std::io::Cursor::new(sound()));
+  let mut bytes = Vec::new();
+  let mut writer = ogg::PacketWriter::new(&mut bytes);
+
+  while let Some(packet) = reader.read_packet().expect("the sound reads") {
+    let end = if packet.last_in_stream() {
+      ogg::PacketWriteEndInfo::EndStream
+    } else {
+      ogg::PacketWriteEndInfo::EndPage
+    };
+    let position = packet.absgp_page();
+
+    writer.write_packet(packet.data, serial, end, position).expect("it is written");
+  }
+
+  drop(writer);
+  bytes
+}
+
+// The process groups of the askers standing on the node, ended as an agent that restarts ends them.
+fn kill_askers(node: &ShellNode) {
+  for file in std::fs::read_dir(node.home.join("bmo-voice/spoken")).into_iter().flatten().flatten() {
+    let path = file.path();
+
+    if path.extension().is_some_and(|kind| kind == "pid") {
+      let pid = std::fs::read_to_string(path).unwrap_or_default();
+      let _ = std::process::Command::new("kill")
+        .args(["-KILL", "--", &format!("-{}", pid.trim())])
+        .status();
+    }
+  }
+}
+
+// The line `pieces` streamed with its first sound heard, what comes after it, and what stands behind it.
+struct Streaming {
+  server: Arc<Server>,
+  node: Arc<ShellNode>,
+  stand: Arc<demands::Stand>,
+  body: axum::body::BodyDataStream,
+  heard: Vec<u8>,
+  _scratch: Scratch,
+}
+
+impl Streaming {
+  async fn begun(clocks: Clocks, set: impl FnOnce(&Server, &ShellNode)) -> Self {
+    let scratch = Scratch::new().await;
+    let server = Arc::new(Server::default());
+    let at = speech_server(Arc::clone(&server)).await;
+    let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+    let (served, node) = served_on_nodes_with(&scratch, at, Some(master), &[], clocks).await;
+
+    set(&server, &node);
+
+    let mut body = say_streaming(&router(served), "pieces").await.into_body().into_data_stream();
+    let heard = body.next().await.expect("a first piece").expect("it reads").to_vec();
+
+    Self {
+      server,
+      node,
+      stand,
+      body,
+      heard,
+      _scratch: scratch,
+    }
+  }
+
+  // Whether the sound came to a whole end, its rest added to what was heard.
+  async fn to_its_end(&mut self) -> bool {
+    loop {
+      match tokio::time::timeout(Duration::from_secs(20), self.body.next()).await.expect("it ended") {
+        Some(Ok(piece)) => self.heard.extend_from_slice(&piece),
+        Some(Err(_)) => return false,
+        None => return true,
+      }
+    }
+  }
+}
+
+#[tokio::test]
+async fn a_line_whose_connection_is_lost_is_followed_on_and_asked_of_the_server_once() {
+  let mut line = Streaming::begun(Clocks::default(), |_, node| {
+    node.cuts.store(true, Ordering::SeqCst);
+  })
+  .await;
+
+  line.node.away.store(2, Ordering::SeqCst);
+  line.server.release.notify_one();
+
+  assert!(line.to_its_end().await, "the line broke off with its connection");
+  assert_eq!(line.heard, sound());
+  assert_eq!(line.server.asked.lock().unwrap().len(), 1);
+  until("the call outlived its sound", async || left_on(&line.node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_connection_lost_past_the_restart_clock_fails_the_line_and_gives_the_card_back() {
+  let clocks = Clocks {
+    server_restart: Duration::from_secs(1),
+    ..Clocks::default()
+  };
+  let mut line = Streaming::begun(clocks, |_, node| node.cuts.store(true, Ordering::SeqCst)).await;
+
+  line.node.away.store(usize::MAX, Ordering::SeqCst);
+
+  assert!(!line.to_its_end().await, "half a line ended as a whole one");
+  until("the card was not given back", async || *line.stand.given.lock().unwrap() == [101]).await;
+  kill_askers(&line.node);
+}
+
+#[tokio::test]
+async fn an_asker_gone_after_the_first_sound_has_the_line_made_again_with_nothing_repeated() {
+  let mut line = Streaming::begun(Clocks::default(), |server, _| {
+    *server.again.lock().unwrap() = Some(sounded_again(2));
+  })
+  .await;
+
+  kill_askers(&line.node);
+  until("the first call was not let go of", async || line.server.let_go.load(Ordering::SeqCst)).await;
+  until("the line was not asked again", async || line.server.asked.lock().unwrap().len() == 2).await;
+  line.server.release.notify_one();
+
+  assert!(line.to_its_end().await, "the line made again broke off");
+  assert_eq!(line.heard, sound());
+}
+
+#[tokio::test]
+async fn a_line_made_again_that_differs_from_what_was_heard_does_not_end_as_a_whole_one() {
+  let mut other = sounded_again(2);
+  // A byte of the first page's body, which was heard.
+  other[30] ^= 1;
+  let mut line = Streaming::begun(Clocks::default(), |server, _| {
+    *server.again.lock().unwrap() = Some(other);
+  })
+  .await;
+
+  kill_askers(&line.node);
+  until("the line was not asked again", async || line.server.asked.lock().unwrap().len() == 2).await;
+  line.server.release.notify_one();
+
+  assert!(!line.to_its_end().await, "a differing sound ended as a whole one");
+}
+
+#[tokio::test]
+async fn a_line_and_a_hearing_asked_while_the_node_is_away_are_made_once_it_is_back() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (_, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &["node-a"]).await;
+  let context = &served.context;
+  let shell = node_shell(&context.units, "node-a".to_owned(), &context.clocks)
+    .await
+    .expect("the node's shell");
+  let address = format!("http://{at}");
+
+  // Too large for a command's input, so it goes up ahead of its call.
+  node.away.store(2, Ordering::SeqCst);
+
+  let heard =
+    api::hear(&context.clocks, &address, &shell, vec![0; 100 * 1024], api::Asked::default()).await;
+
+  assert!(heard.is_ok(), "the hearing failed with the node's connection");
+  assert_eq!(server.heard.lock().unwrap().len(), 1);
+
+  // A list is not waited for.
+  node.away.store(usize::MAX, Ordering::SeqCst);
+
+  let listed =
+    tokio::time::timeout(Duration::from_secs(10), api::models(&context.clocks, &address, &shell));
+
+  assert!(listed.await.expect("the list was waited for").is_err());
+  node.away.store(2, Ordering::SeqCst);
+
+  let (status, _, bytes) = say(&router(served), Some(TOKEN), asked_for("model-b", "tester")).await;
+
+  assert_eq!((status, bytes), (StatusCode::OK, sound()));
 }
