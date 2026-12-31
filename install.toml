@@ -13,6 +13,11 @@ what = "Builds the service, the unit command, the script studio's server and the
 
 [[needs]]
 build = true
+program = "cc"
+what = "A C toolchain, whose linker Cargo links the binaries with and which compiles the bundled SQLite: the `build-essential` package."
+
+[[needs]]
+build = true
 program = "bzip2"
 what = "Unpacks the pinned sherpa-onnx libraries, which tell a live talk its words so far; the bzip2 package."
 
