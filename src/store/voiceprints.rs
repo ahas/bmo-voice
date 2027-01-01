@@ -2,8 +2,8 @@
 //! voice, the print held as the sum of their utterances' embeddings, only as AES-256-GCM ciphertext under a key the
 //! service keeps in its own file.
 
-use aes_gcm::aead::{Aead, KeyInit, OsRng, Payload};
-use aes_gcm::{AeadCore, Aes256Gcm, Nonce};
+use aes_gcm::Aes256Gcm;
+use aes_gcm::aead::{Aead, Generate, KeyInit, Nonce, Payload};
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, TransactionTrait};
 use sha2::{Digest, Sha256};
 
@@ -208,12 +208,12 @@ impl Seal {
   pub fn new(token: &str) -> Self {
     let digest = Sha256::digest(token.as_bytes());
 
-    Self(Aes256Gcm::new(&digest))
+    Self(Aes256Gcm::new(&<[u8; 32]>::from(digest).into()))
   }
 
   /// A print sealed under a nonce of its own, as the row keeps it: the nonce and the ciphertext.
   pub fn seal(&self, key: &str, model: &str, print: &[f32]) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let nonce = Nonce::<Aes256Gcm>::generate();
     let plain: Vec<u8> = print.iter().flat_map(|value| value.to_le_bytes()).collect();
     let sealed = self
       .0
@@ -233,14 +233,12 @@ impl Seal {
   pub fn open(&self, row: &Row) -> Result<Vec<f32>, String> {
     let unopened = || format!("the voice print of {} does not open under the print key", row.key);
 
-    if row.nonce.len() != 12 {
-      return Err(unopened());
-    }
+    let nonce = <&Nonce<Aes256Gcm>>::try_from(row.nonce.as_slice()).map_err(|_| unopened())?;
 
     let plain = self
       .0
       .decrypt(
-        Nonce::from_slice(&row.nonce),
+        nonce,
         Payload {
           msg: &row.sealed,
           aad: &bound(&row.key, &row.model),
