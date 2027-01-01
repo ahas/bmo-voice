@@ -509,10 +509,14 @@ any other way.
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
 | `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it or alerts are joined into it |
+| `GET /briefings/{briefingId}/pieces` | `from`, a byte of the sound | `{engineWaitMs, nodeWaitMs?}`; 404 where no record of that piece is kept |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
 | `POST /briefings/{briefingId}/stop` | | the briefing |
 | `PUT /briefings/{briefingId}/heard` | `phase`, `placeMs`, `agoMs` | 204 (「Where a talk is heard」) |
 
+- **The waits of a piece** are how long the piece of a briefing's sound after the byte `from` was waited for behind
+  the piece before it: `engineWaitMs` as the engine got it, and `nodeWaitMs` as the node wrote it, left out where the
+  line's node said nothing. They are kept in memory for the sounds being made and the last finished ones.
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
   `chatId`, `messageId` (the line, null while it awaits one), `kind`, `title` (null where none was given),
   `voiceName`, `text` (the written words), `spoken` (the words the voice says, its synthesis's own, null until they

@@ -1099,6 +1099,59 @@
         ]
       }
     },
+    "/briefings/{briefingId}/pieces": {
+      "get": {
+        "operationId": "readBriefingPiece",
+        "tags": [
+          "briefings"
+        ],
+        "summary": "How long the piece of a briefing's sound after the byte `from` was waited for; 404 where no record of it is kept.",
+        "responses": {
+          "200": {
+            "description": "How long the piece of a briefing's sound after the byte `from` was waited for; 404 where no record of it is kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PieceWait"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "briefingId",
+            "in": "path",
+            "required": true,
+            "description": "The briefing's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    },
     "/transcriptions": {
       "post": {
         "operationId": "createTranscription",
@@ -4060,6 +4113,28 @@
           }
         },
         "description": "The line a briefing speaks, or none to let it go without one."
+      },
+      "PieceWait": {
+        "type": "object",
+        "properties": {
+          "engineWaitMs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "nodeWaitMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "engineWaitMs"
+        ],
+        "description": "How long the piece of a briefing's sound after a byte was waited for, counted on each clock from the piece before\nit: as the engine got it, and, where the line's node said, as the node wrote it."
       },
       "NewTranscription": {
         "type": "object",

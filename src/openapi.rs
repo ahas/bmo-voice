@@ -17,9 +17,10 @@ use crate::wire::{
   Event, EventQuery, Health, HeardWord, Hearing, HearingCorrection, HearingEvent, LiveTalks, ModelList,
   NewAlignment, NewBriefing, NewEncoding, NewHeard, NewHearingCorrection, NewLearning, NewScriptReading,
   NewSpeech, NewSpeechService, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription,
-  NewVoice, NewVoiceName, Page, RoomHeld, ScriptReading, SpeechProvider, SpeechService,
-  SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested, SpokenConversion,
-  Synthesis, Transcription, Voice, VoiceName, VoicePage, VoicePrint, VoiceServer, WireError,
+  NewVoice, NewVoiceName, Page, PieceQuery, PieceWait, RoomHeld, ScriptReading, SpeechProvider,
+  SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested,
+  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePage, VoicePrint, VoiceServer,
+  WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -700,6 +701,22 @@ pub fn openapi() -> Value {
         },
       }),
       &["unauthorized", "not-found"],
+    ),
+  );
+  path(
+    "/briefings/{briefingId}/pieces",
+    "get",
+    operation(
+      "readBriefingPiece",
+      "briefings",
+      "How long the piece of a briefing's sound after the byte `from` was waited for; 404 where no record of it is kept.",
+      Asked {
+        parameters: [vec![briefing_key()], query::<PieceQuery>(&mut generator)].concat(),
+        body: None,
+      },
+      200,
+      json_answer::<PieceWait>(&mut generator),
+      &["unauthorized", "bad-request", "not-found"],
     ),
   );
   path(
