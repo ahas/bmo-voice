@@ -18,6 +18,7 @@ use crate::script::spelling::Spelling;
 use crate::script::words;
 use crate::settings::Settings;
 use crate::store;
+use crate::talk_heard::TalkHeard;
 use crate::units::Units;
 use crate::wire::{SynthesisWait, WaitOn};
 
@@ -37,6 +38,8 @@ pub struct Context {
   pub transcribing: Arc<tokio::sync::Mutex<()>>,
   pub clocks: Clocks,
   pub stops: Stops,
+  /// Where the lines of live talks are heard, and the talks standing.
+  pub heard: TalkHeard,
   pub cards: crate::speech::card::Shared,
   pub away: crate::speech::away::Away,
   pub sounds: crate::speech::growing::Growing,
@@ -357,6 +360,7 @@ impl Context {
       transcribing: Default::default(),
       clocks: Clocks::default(),
       stops: Stops::default(),
+      heard: TalkHeard::default(),
       cards: crate::speech::card::Shared::default(),
       away: Default::default(),
       sounds: Default::default(),

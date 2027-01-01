@@ -53,6 +53,7 @@ mod support;
 mod synth_entry;
 mod synthesis_clocks;
 mod synthesis_record;
+mod talk_heard;
 mod tracker;
 mod transcriber_card;
 mod transcriptions;

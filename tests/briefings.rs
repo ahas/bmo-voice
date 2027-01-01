@@ -151,6 +151,7 @@ pub(crate) async fn served_with(
       ..clocks
     },
     stops: Default::default(),
+    heard: Default::default(),
     cards: Default::default(),
     away: Default::default(),
     sounds: Default::default(),

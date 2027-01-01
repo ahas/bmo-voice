@@ -72,7 +72,7 @@ whatever bearer carries it. It reaches these routes alone; any other is refused 
 
 | Route | Who | What is told |
 |---|---|---|
-| `GET /events` | the administrator | the briefing kinds, of the rooms the person reads |
+| `GET /events` | the administrator | `briefing.created`, `.sounding`, `.ended`, `.changed` and `briefings.stopped`, of the rooms the person reads |
 | `GET /briefings`, `GET /briefings/{briefingId}`, its `/sound` | anyone | the briefings of the rooms the person reads; another's reads as one that does not stand |
 | `GET /hearing-corrections`, `PUT` and `DELETE /hearing-corrections/{heard}` | the administrator | the corrections |
 | `DELETE /accounts/{account}` and `/org-units/{unit}`, their `GET …/removal` | the administrator | a permanent removal's counts and what it took |
@@ -123,6 +123,9 @@ asking `Accept: application/json`.
 | `briefing.ended` | the briefing, state `done`, `failed` or `stopped` |
 | `briefing.changed` | the briefing, after its line was named or let go |
 | `briefings.stopped` | `chatId`, the room whose briefings were stopped or null for every room, `kind`, the kind stopped or null for every kind, and `briefingIds`, those it stopped |
+| `briefing.heard` | `briefing`, the whole line, `phase`, `placeMs` and `placedAt`: where a live talk's line is heard (「Where a talk is heard」) |
+| `live-talk.opened` | `talk`, `account` and `agents`: a live talk stands, or its agents changed (「Where a talk is heard」) |
+| `live-talk.closed` | the same: its last socket closed |
 
 - **A frame's `event` is the kind,** its `id` the event number, a signed 64-bit integer that only grows,
   and its `data` is `{"id", "kind", "at", "data"}`, the inner `data` being the member.
@@ -508,6 +511,7 @@ any other way.
 | `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it or alerts are joined into it |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
 | `POST /briefings/{briefingId}/stop` | | the briefing |
+| `PUT /briefings/{briefingId}/heard` | `phase`, `placeMs`, `agoMs` | 204 (「Where a talk is heard」) |
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
   `chatId`, `messageId` (the line, null while it awaits one), `kind`, `title` (null where none was given),
@@ -519,7 +523,8 @@ any other way.
   growth a caller that waits for the sound tells that the line still goes on.
 - **`askedBy`** is who the caller said asks the line, kept as given, null where it named none.
 - **`talkAccount`** is the account whose live talk the line was said in, as the caller numbers it, null where it was
-  said in none; the engine keeps it as given.
+  said in none; the engine keeps it as given, and takes a hearing stream's word of where the line is heard from that
+  account alone (「Where a talk is heard」).
 - **`finishedAfter`,** epoch milliseconds, lists only what a listener plays by itself, a `summary` or a `speech`
   the engine spoke whose `plays` holds and that is `done`, and whose `finishedAt` is later, ordered by `finishedAt`
   and then by id. `after` still names the last briefing read, and the page starts past it in that order.
@@ -711,7 +716,7 @@ a written line as it is made. A fourth times the words of a kept sound.
 | Route | Body | Answer |
 |---|---|---|
 | `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, language?, languageSure?, timings, speaker?}`: what was heard, the sound's length, its language, whether that language can be relied on, the stages of the hearing, and who spoke where a talk is named |
-| `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>&expected=<key,…>&names=<name,…>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
+| `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>&expected=<key,…>&names=<name,…>&agents=<name,…>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
 | `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 | `POST /alignments` | `audio`: a WAV or an OGG/Opus of at most 10 MiB in base64; `text` | 200, `{marks: [{text, start_ms, end_ms}]}`: each word of the text and when it is said |
 
@@ -897,6 +902,33 @@ a written line as it is made. A fourth times the words of a kept sound.
   A caller that goes away closes the call of the speech API.
 - **A speech stream of laughter or crying alone** (`docs/voice-plan.md`, 「Written laughter and crying」), of a voice or
   a service, is answered 200 with an empty `audio/pcm`; nothing is asked to say it.
+
+## Where a talk is heard
+
+A live talk's line, a briefing with a `talkAccount`, is sounded by a device this engine does not see. Whoever sends
+its sound there says where it is heard, and the engine tells that to whoever follows the events, as one that shows
+the speaker speaking does. It is held in memory alone.
+
+| Route | Answer |
+|---|---|
+| `GET /live-talks` | `{at, talks, lines}`: the talks standing, each `{talk, account, agents}`, and the last `briefing.heard` data of each line not ended, as of `at`, by the engine's clock |
+
+- **A word** is `phase`, `playing`, `paused` or `ended`, and two integers: `placeMs`, the place of the line that was at the ear, which
+  may be negative and stands within a day of its start, and `agoMs`, at most 60000, how long before the word that
+  was. A hearing stream takes it as the text message `{"heard": {"briefingId", "phase", "placeMs", "agoMs"}}`, and
+  takes it only for a line whose `talkAccount` is the account its `Owner-Key` names; any other is passed over. A
+  unit that sends the sound itself says it as `PUT /briefings/{briefingId}/heard`: a line of no talk is 409
+  `conflict`, no such line 404 `not-found`, and a number past its bound 400 `bad-request`.
+- **Its sayer says it again each second while it plays.** `briefing.heard` is told only where the `phase` changes,
+  or where the place stands more than 80 ms from where the last telling leads, a playing line going on with the
+  clock and any other standing still. Its data is `{briefing, phase, placeMs, placedAt}`: at `placedAt`, epoch
+  milliseconds by the engine's clock, `placeMs` of the line was at the ear. `ended` of a line nothing was told of
+  tells nothing.
+- **A playing line unsaid for three seconds, or whose last sayer was a socket that closed,** is told `paused` at its
+  latest place. A line that is not playing and goes unsaid for ten minutes is held no more.
+- **A talk is its `talk` and its `account`,** and stands while a hearing stream of it is open. `agents`, opaque names
+  as `askedBy` is, are those its open sockets name together. `live-talk.opened` is told as its first socket opens and
+  again where its agents change, and `live-talk.closed` as its last one closes.
 
 ## Voice prints
 

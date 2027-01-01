@@ -14,12 +14,12 @@ use crate::mcp::{ENTRY, MCP, PLUGIN, tools};
 use crate::speech::services::{BAD_ANSWER, KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE};
 use crate::wire::{
   AccountCounts, AccountRemoved, Alignment, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding,
-  Event, EventQuery, Health, Hearing, HearingCorrection, HearingEvent, ModelList, NewAlignment,
-  NewBriefing, NewEncoding, NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech,
-  NewSpeechService, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription, NewVoice,
-  NewVoiceName, Page, RoomHeld, ScriptReading, SpeechProvider, SpeechService, SpeechServiceChange,
-  SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested, SpokenConversion, Synthesis, Transcription,
-  Voice, VoiceName, VoicePage, VoicePrint, VoiceServer, WireError,
+  Event, EventQuery, Health, HeardWord, Hearing, HearingCorrection, HearingEvent, LiveTalks, ModelList,
+  NewAlignment, NewBriefing, NewEncoding, NewHeard, NewHearingCorrection, NewLearning, NewScriptReading,
+  NewSpeech, NewSpeechService, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription,
+  NewVoice, NewVoiceName, Page, RoomHeld, ScriptReading, SpeechProvider, SpeechService,
+  SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested, SpokenConversion,
+  Synthesis, Transcription, Voice, VoiceName, VoicePage, VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -256,6 +256,91 @@ fn operation(
   }
 
   operation
+}
+
+// `GET /hearing-streams`: the socket's query, and what goes in and out over it.
+fn hearing_stream(generator: &mut SchemaGenerator) -> Value {
+  let asked = |name: &str, required: bool, kind: &str, description: &str| {
+    json!({ "name": name, "in": "query", "required": required, "description": description,
+            "schema": { "type": kind } })
+  };
+  let mut stream = operation(
+    "openHearingStream",
+    "speech",
+    "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound, the lines said before and the voices held to be people's in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech or a device's speech out.",
+    Asked {
+      parameters: vec![
+        asked(
+          "language",
+          false,
+          "string",
+          "The spoken language's code; where absent the ear tells it from the sound.",
+        ),
+        asked("talk", true, "string", "The talk, a name its caller chooses, 1 to 64 characters."),
+        asked(
+          "silenceMs",
+          true,
+          "integer",
+          "The silence of a part's voice after which whether it has finished is judged.",
+        ),
+        asked("patienceMs", true, "integer", "The pause that ends a part whatever it sounds like."),
+        asked(
+          "service",
+          false,
+          "integer",
+          "The registered speech service that hears, for the person `Owner-Key` names.",
+        ),
+        asked(
+          "expected",
+          false,
+          "string",
+          "The keys of the voices the caller expects, separated by commas.",
+        ),
+        asked("agents", false, "string", "The agents the talk is with, separated by commas."),
+      ],
+      body: None,
+    },
+    101,
+    json!({}),
+    &calling(&["unauthorized", "bad-request", "failed", "service-gone", "service-not-allowed"]),
+  );
+
+  stream["x-messages"] = json!({
+    "in": { "heard": generator.subschema_for::<HeardWord>() },
+    "out": generator.subschema_for::<HearingEvent>(),
+  });
+
+  stream
+}
+
+fn hear_briefing(generator: &mut SchemaGenerator) -> Value {
+  operation(
+    "hearBriefing",
+    "briefings",
+    "Say where a live talk's line is heard, as the unit that sends its sound; it is told where it changes what was told.",
+    Asked {
+      parameters: vec![briefing_key()],
+      body: Some(generator.subschema_for::<NewHeard>().to_value()),
+    },
+    204,
+    json!({}),
+    &["unauthorized", "bad-request", "not-found", "conflict"],
+  )
+}
+
+fn read_live_talks(generator: &mut SchemaGenerator) -> Value {
+  operation(
+    "readLiveTalks",
+    "speech",
+    "The live talks standing and where each line not ended is heard.",
+    Asked {
+      parameters: Vec::new(),
+      body: None,
+    },
+    200,
+    json_answer::<LiveTalks>(generator),
+    &["unauthorized"],
+  )
 }
 
 /// The OpenAPI document.
@@ -876,54 +961,9 @@ pub fn openapi() -> Value {
     ),
   );
 
-  let asked = |name: &str, required: bool, kind: &str, description: &str| {
-    json!({ "name": name, "in": "query", "required": required, "description": description,
-            "schema": { "type": kind } })
-  };
-  let mut stream = operation(
-    "openHearingStream",
-    "speech",
-    "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound, the lines said before and the voices held to be people's in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech or a device's speech out.",
-    Asked {
-      parameters: vec![
-        asked(
-          "language",
-          false,
-          "string",
-          "The spoken language's code; where absent the ear tells it from the sound.",
-        ),
-        asked("talk", true, "string", "The talk, a name its caller chooses, 1 to 64 characters."),
-        asked(
-          "silenceMs",
-          true,
-          "integer",
-          "The silence of a part's voice after which whether it has finished is judged.",
-        ),
-        asked("patienceMs", true, "integer", "The pause that ends a part whatever it sounds like."),
-        asked(
-          "service",
-          false,
-          "integer",
-          "The registered speech service that hears, for the person `Owner-Key` names.",
-        ),
-        asked(
-          "expected",
-          false,
-          "string",
-          "The keys of the voices the caller expects, separated by commas.",
-        ),
-      ],
-      body: None,
-    },
-    101,
-    json!({}),
-    &calling(&["unauthorized", "bad-request", "failed", "service-gone", "service-not-allowed"]),
-  );
-
-  stream["x-messages"] = json!({
-    "out": generator.subschema_for::<HearingEvent>(),
-  });
-  path("/hearing-streams", "get", stream);
+  path("/hearing-streams", "get", hearing_stream(&mut generator));
+  path("/briefings/{briefingId}/heard", "put", hear_briefing(&mut generator));
+  path("/live-talks", "get", read_live_talks(&mut generator));
 
   path(
     "/voiceprints/{key}/learnings",

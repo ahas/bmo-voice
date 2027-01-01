@@ -94,6 +94,7 @@ async fn served(scratch: &Scratch, names: Retries) -> Served {
       ..Clocks::default()
     },
     stops: Default::default(),
+    heard: Default::default(),
     cards: Default::default(),
     away: Default::default(),
     sounds: Default::default(),

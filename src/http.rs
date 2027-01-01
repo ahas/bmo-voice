@@ -23,6 +23,7 @@ mod briefings;
 mod events;
 mod hearing_streams;
 mod live_speech;
+mod live_talks;
 mod screen;
 mod speaking;
 mod speech_api;
@@ -183,6 +184,8 @@ pub fn router(served: Served) -> Router {
     .route("/briefings/{briefingId}/line", post(briefings::name_line))
     .route("/briefings/{briefingId}/stop", post(briefings::stop_briefing))
     .route("/briefings/{briefingId}/sound", get(briefings::briefing_sound))
+    .route("/briefings/{briefingId}/heard", put(briefings::hear_briefing))
+    .route("/live-talks", get(live_talks::live_talks))
     .route("/transcriptions", post(transcriptions::create_transcription))
     .route("/transcriptions/{transcriptionId}", get(transcriptions::read_transcription))
     .route("/encodings", post(voices::create_encoding))

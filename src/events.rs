@@ -33,9 +33,15 @@ pub const BRIEFING_ENDED: &str = "briefing.ended";
 pub const BRIEFING_CHANGED: &str = "briefing.changed";
 /// The kind an event of a stop of a room's briefings, or of every room's.
 pub const BRIEFINGS_STOPPED: &str = "briefings.stopped";
+/// The kind an event of where a live talk's line is heard.
+pub const BRIEFING_HEARD: &str = "briefing.heard";
+/// The kind an event of a live talk that stands, or whose agents changed.
+pub const LIVE_TALK_OPENED: &str = "live-talk.opened";
+/// The kind an event of a live talk whose last socket closed.
+pub const LIVE_TALK_CLOSED: &str = "live-talk.closed";
 
 /// Every kind the service publishes, in the order the document lists them.
-pub const KINDS: [&str; 10] = [
+pub const KINDS: [&str; 13] = [
   SYNTHESIS_CREATED,
   SYNTHESIS_SOUNDING,
   SYNTHESIS_ENDED,
@@ -46,6 +52,9 @@ pub const KINDS: [&str; 10] = [
   BRIEFING_ENDED,
   BRIEFING_CHANGED,
   BRIEFINGS_STOPPED,
+  BRIEFING_HEARD,
+  LIVE_TALK_OPENED,
+  LIVE_TALK_CLOSED,
 ];
 
 // How many events a live reader may fall behind before it is let go, to resume from the window.

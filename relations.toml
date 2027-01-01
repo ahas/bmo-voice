@@ -341,6 +341,12 @@ object = "voice/route:events"
 why = "Speech events are followed."
 
 [[relation]]
+subject = "receiver/speech:events"
+relation = "viewer"
+object = "voice/route:live-talks"
+why = "One who follows speech events reads the talks standing."
+
+[[relation]]
 subject = "receiver/speech:voices"
 relation = "viewer"
 object = "voice/route:voices"

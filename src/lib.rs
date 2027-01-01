@@ -21,6 +21,7 @@ pub mod speech;
 pub mod speech_check;
 pub mod store;
 pub mod studio;
+pub mod talk_heard;
 pub mod units;
 pub mod wire;
 

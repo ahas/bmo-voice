@@ -16,8 +16,6 @@ import type { EngineBriefing, EngineEvent, ExactMessageId } from "./engine";
 import type { LeftWaiting, Page } from "./one-voice";
 import type { QuietRoute, WayDeps } from "./quiet-sound";
 
-export type LiveVoicePhase = "playing" | "paused" | "ended";
-
 // How long after its first sound, or its end where none is told, a briefing the tab hears of late still comes to the
 // player; one older is left to its line, so a stream handing back what it kept does not queue the day's briefings.
 export const BRIEFING_SHOWN_MS = 30 * 60_000;
@@ -25,7 +23,8 @@ export const BRIEFING_SHOWN_MS = 30 * 60_000;
 // A voice briefing heard on the voice engine's stream and played in the console (docs/briefing-player.md): a summary
 // or a spoken line that is to play by itself. It stands as a small player of its own while it plays, one tab of the
 // browser plays it, and stop-listening ends it and every one waiting behind it here. A line of the account's live talk
-// plays with no player. The engine stopping a room's briefings, or every room's, silences that room's here as well.
+// sounds on the device that talks alone. The engine stopping a room's briefings, or every room's, silences that room's
+// here as well.
 
 export interface HeardBriefing {
   id: number;
@@ -201,8 +200,6 @@ export interface SoundHandlers {
   delayed?: () => void;
   // It gave the browser's turn up, as it stood still or its page froze, and asks for it again by itself.
   gaveWay: () => void;
-  // It was to play on and has run out of data; `playing` tells that it goes on.
-  starved?: () => void;
   // It played on, or, where `played` is false, more of its data came.
   moved?: (played: boolean) => void;
   // Enough of its data has come to play.
@@ -222,8 +219,6 @@ export interface BriefingSound extends Playing {
   readonly ready: boolean;
   // Whether it stands at its end with no more of its data to come, where playing it starts it over.
   readonly atEnd: boolean;
-  // Where it stands, in seconds from its start, whether or not its length is known.
-  readonly second: number;
   play: () => Promise<void>;
   release: () => void;
   levels: (into: Uint8Array<ArrayBuffer>) => boolean;
@@ -285,13 +280,6 @@ const EARLY_KEPT = 8;
 
 // The breath between one briefing ending and the next one waiting behind it starting.
 export const BRIEFING_PAUSE_MS = 600;
-
-// How long a line of a live talk waits for another tab's voice before it is dropped: it is heard on the device that
-// talks already, and said much later here it would only confuse.
-export const TALK_WAIT_MS = 3_000;
-
-// How long a line of a live talk that gave its turn up may stay away before it is dropped, so the tab's next line plays.
-export const TALK_AWAY_MS = 15_000;
 
 // How long a briefing played to its end stays in the player before it goes (docs/web.md, 「Messages」, the briefing's
 // player).
@@ -389,9 +377,6 @@ export interface DeskDeps {
   talkHere?: (chatId: number) => boolean;
   // Whether the account holds the room's live talk, on any of its devices; it answers false rather than failing.
   talkHeld: (chatId: number) => Promise<boolean>;
-  // How a talk's line stands on this device, told to the account's other tabs, with the second it is heard at as it
-  // plays.
-  sounds: (chatId: number, briefingId: number, phase: LiveVoicePhase, second?: number) => void;
   channel: (hear: (word: ClaimWord) => void) => ClaimChannel | null;
   log: HeardLog;
   // The browser's other tabs, where the tabs take turns; none where each plays its own.
@@ -422,10 +407,6 @@ interface Playable {
   src: string;
   to: string;
   title: string | null;
-  // The briefing's id where it is a talk's line, which plays with no player; null otherwise.
-  talkLine: number | null;
-  // When it came to this tab.
-  cameAt: number;
   // The briefing as it was heard; none for the trial voice.
   heard: HeardBriefing | null;
 }
@@ -444,7 +425,7 @@ interface Current {
   stopped: boolean;
   // Whether what waited behind it as it stopped has been offered to the other tabs.
   offered: boolean;
-  // Whether it gave the browser's turn up and asks for it again by itself; a talk's line is told by `awayAt`.
+  // Whether it gave the browser's turn up and asks for it again by itself.
   returns: boolean;
   // Whether it has stopped once, after which its room is no longer this tab's for its sake: the room's next ones may
   // stand in another tab by then.
@@ -452,14 +433,6 @@ interface Current {
   byItself: boolean;
   // Whether it was pressed to play and has given no sound since.
   pressed: boolean;
-  // When a talk's line gave the browser's turn up; none once it has asked for it again.
-  awayAt: number | null;
-  // What was last told of a talk's line, none while it has not been heard.
-  told: LiveVoicePhase | null;
-  // Whether its sound has run out of data and not gone on since.
-  starved: boolean;
-  // Whether its place is to be told again as it first moves: its clock may still stand as it tells it plays.
-  placeDue: boolean;
 }
 
 interface Waiting {
@@ -565,9 +538,6 @@ export class BriefingDesk {
       this.cut.delete(playable.key);
 
       if (isOld(heard, this.deps.now())) {
-        // A talk's line has no player to stand in.
-        if (playable.talkLine !== null) return;
-
         this.shelved.add(playable.key);
       }
     }
@@ -611,11 +581,11 @@ export class BriefingDesk {
     this.deps.log.add(claimed, this.deps.now());
     this.channel?.post({ kind: "taken", key: claimed, tab: this.deps.tab });
 
-    const talkLine = (await held) && heard.speech;
+    const ofTalk = (await held) && heard.speech;
 
-    // The tab may have closed, or the briefing been stopped, while the talk was asked about. The tab that talks plays
-    // its talk's lines itself; one taken here is not played again after the talk.
-    if (this.closed || this.stopped(heard) || this.talkedHere(heard) || (talkLine && this.inTalk())) return null;
+    // The tab may have closed, or the briefing been stopped, while the talk was asked about. The device that talks
+    // sounds its talk's lines itself; one taken here is not played again after the talk.
+    if (ofTalk || this.closed || this.stopped(heard) || this.talkedHere(heard)) return null;
 
     return {
       key,
@@ -623,8 +593,6 @@ export class BriefingDesk {
       src: this.deps.src(heard.id),
       to: heard.messageId === null ? `/rooms/${heard.chatId}` : `/rooms/${heard.chatId}?at=${heard.messageId}`,
       title: heard.title,
-      talkLine: talkLine ? heard.id : null,
-      cameAt: this.deps.now(),
       heard
     };
   }
@@ -638,7 +606,7 @@ export class BriefingDesk {
     // Every press asks under this one key, so what delayed the last says nothing of this one.
     this.late.delete(BRIEFING_TRIAL_KEY);
 
-    this.line({ key: BRIEFING_TRIAL_KEY, chatId: null, src, to, title: null, talkLine: null, cameAt: this.deps.now(), heard: null }, false);
+    this.line({ key: BRIEFING_TRIAL_KEY, chatId: null, src, to, title: null, heard: null }, false);
   }
 
   // Takes the trial voice out from among those waiting, and nothing else.
@@ -751,7 +719,6 @@ export class BriefingDesk {
 
   // Played now, or behind the one playing, those already waiting and those that may come back from an offer.
   private line(playable: Playable, byItself: boolean): void {
-    if (playable.talkLine !== null) void this.dropLate(playable);
     if (!this.inTalk() && this.behindLate()) this.late.add(playable.key);
 
     if (this.current !== null || this.waiting.length > 0 || this.offering.length > 0) {
@@ -887,7 +854,6 @@ export class BriefingDesk {
     const muted = this.silenced(current.playable.key, current.byItself);
 
     current.sound.muted = muted;
-    this.tell(current);
 
     if (muted) {
       if (current.held) void this.play(current);
@@ -948,14 +914,14 @@ export class BriefingDesk {
     return this.current === null ? this.waiting : [this.current, ...this.waiting];
   }
 
-  // A talk's line has no player to stay in, and the trial voice is asked for at a press.
-  private owe({ key, talkLine, heard }: Playable): void {
+  // The trial voice is asked for at a press.
+  private owe({ key, heard }: Playable): void {
     this.late.add(key);
-    if (talkLine === null && heard !== null) this.owed.add(key);
+    if (heard !== null) this.owed.add(key);
   }
 
-  private keepFromTalk({ key, talkLine, heard }: Playable): void {
-    if (!this.inTalk() || !this.late.has(key) || talkLine !== null || heard === null) return;
+  private keepFromTalk({ key, heard }: Playable): void {
+    if (!this.inTalk() || !this.late.has(key) || heard === null) return;
 
     this.owed.add(key);
     this.shelved.add(key);
@@ -1164,21 +1130,6 @@ export class BriefingDesk {
           this.sounded = true;
           playAlone(current.sound, this.deps.players());
         }
-
-        current.starved = false;
-        current.placeDue = true;
-        this.tell(current, "playing");
-      },
-      moved: (played) => {
-        if (!played || !current.placeDue) return;
-
-        current.placeDue = false;
-        this.tell(current, "playing");
-      },
-      starved: () => {
-        current.starved = true;
-        current.placeDue = false;
-        this.tell(current);
       },
       paused: () => {
         current.pressed = false;
@@ -1188,36 +1139,25 @@ export class BriefingDesk {
         current.held = true;
         this.asked(current);
         this.move(current, "waiting");
-        this.tell(current);
-        void this.dropAllLate();
       },
       delayed: () => this.delayed(),
       gaveWay: () => {
-        if (playable.talkLine !== null) {
-          void this.awaitReturn(current);
-
-          return;
-        }
-
         current.returns = true;
         this.paused(current);
       },
-      // A talk's line has no player to stay in, so it goes at once.
       ended: () => {
         current.played = true;
-
-        if (playable.talkLine === null) void this.settle(current);
-        else this.finish(key);
+        void this.settle(current);
       },
       thawed: () => this.thawed(current),
       failed: () => this.fail(current, null)
     });
 
     sound.muted = silent;
-    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, returns: false, roomLeft: false, byItself, pressed: false, awayAt: null, told: null, starved: false, placeDue: false };
+    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, returns: false, roomLeft: false, byItself, pressed: false };
     this.current = current;
 
-    if (playable.talkLine === null) this.show(current, held || shelved ? "paused" : "loading");
+    this.show(current, held || shelved ? "paused" : "loading");
 
     // The sound starts by itself as it comes (docs/web.md, 「Messages」, the briefing's player): a briefing is meant to
     // be heard, not waited for, unless the page's own sound stands in the way; that one is played by `resume` once it
@@ -1250,21 +1190,11 @@ export class BriefingDesk {
     });
   }
 
-  // A talk's line paused by another player has no press to go on with: it waits out the page's sound, and goes where
-  // something else paused it.
   private paused(current: Current): void {
     if (current.over) return;
 
-    this.tell(current);
-
-    if (current.playable.talkLine === null) {
-      this.move(current, "paused");
-      this.standStill(current);
-    } else if (this.deps.pagePlaying()) {
-      current.held = true;
-    } else {
-      this.finish(current.playable.key);
-    }
+    this.move(current, "paused");
+    this.standStill(current);
   }
 
   // The freeze stopped it, and nothing here plays it on but a press; one held back is played by `resume`.
@@ -1273,23 +1203,6 @@ export class BriefingDesk {
 
     this.owe(current.playable);
     this.paused(current);
-  }
-
-  // A talk's line that gave the turn up keeps its place, and the lines after it, until its sound asks again; one that
-  // stays away too long goes. A frozen page keeps it until it thaws.
-  private async awaitReturn(current: Current): Promise<void> {
-    if (current.over) return;
-
-    this.tell(current);
-
-    if (this.frozen) return;
-
-    const awayAt = this.deps.now();
-
-    current.awayAt = awayAt;
-    await this.deps.wait(TALK_AWAY_MS);
-
-    if (!current.over && current.awayAt === awayAt) this.finish(current.playable.key);
   }
 
   // It will not go on by itself, so its room and what waits behind it are for the tabs that can play.
@@ -1304,7 +1217,6 @@ export class BriefingDesk {
 
   // It plays or waits its turn, so it is no longer away, nor a shelved one nobody has pressed.
   private asked(current: Current): void {
-    current.awayAt = null;
     current.returns = false;
     this.shelved.delete(current.playable.key);
     this.goOn(current);
@@ -1319,24 +1231,6 @@ export class BriefingDesk {
     if (!this.inTalk()) this.deps.others?.free();
   }
 
-  // A talk's line told as it changes, from when it is first heard until it ends. `playing` tells it again though it
-  // was told to play, as its place may have moved since.
-  private tell(current: Current, news?: "playing" | "ended"): void {
-    const { chatId, talkLine } = current.playable;
-    const { sound } = current;
-
-    if (chatId === null || talkLine === null || current.told === "ended") return;
-
-    const stands = sound.muted || sound.paused || current.starved ? "paused" : "playing";
-    const phase = news === "ended" ? news : stands;
-
-    if (phase === current.told && !(news === "playing" && phase === "playing")) return;
-    if (current.told === null && phase !== "playing") return;
-
-    current.told = phase;
-    this.deps.sounds(chatId, talkLine, phase, phase === "playing" ? sound.second : undefined);
-  }
-
   // Played to its end: gone after a moment, whatever paused or moved it while it played, unless it was played again in
   // that moment.
   private async settle(current: Current): Promise<void> {
@@ -1349,43 +1243,6 @@ export class BriefingDesk {
     if (current.over || current.held || !current.sound.paused) return;
 
     this.finish(current.playable.key);
-  }
-
-  // A line that has been here a while goes where this tab has waited for another tab's voice since before it came.
-  private async dropLate(line: Playable): Promise<void> {
-    const { others } = this.deps;
-
-    if (others === undefined) return;
-
-    await this.talkWaitFrom(line.cameAt);
-
-    const askedAt = others.askedAt();
-
-    // A wait begun later has its own while, which `dropAllLate` ends.
-    if (askedAt !== null && askedAt <= line.cameAt) this.dropLines((one) => one === line);
-  }
-
-  // Every line that has been here a while goes once this tab has waited that long for another tab's voice.
-  private async dropAllLate(): Promise<void> {
-    const askedAt = this.deps.others?.askedAt() ?? null;
-
-    if (askedAt === null) return;
-
-    await this.talkWaitFrom(askedAt);
-
-    if (this.deps.others?.askedAt() === askedAt) {
-      this.dropLines((one) => one.talkLine !== null && one.cameAt + TALK_WAIT_MS <= this.deps.now());
-    }
-  }
-
-  private async talkWaitFrom(from: number): Promise<void> {
-    for (let left = TALK_WAIT_MS; left > 0; left = from + TALK_WAIT_MS - this.deps.now()) await this.deps.wait(left);
-  }
-
-  private dropLines(late: (playable: Playable) => boolean): void {
-    this.queue(this.waiting.filter((one) => !late(one.playable)));
-
-    if (this.current !== null && late(this.current.playable)) this.finish(this.current.playable.key);
   }
 
   private move(current: Current, phase: BriefingPhase): void {
@@ -1413,13 +1270,8 @@ export class BriefingDesk {
       }
 
       if (refusedUnasked(error)) {
-        // A talk's line has no player to press.
-        if (current.playable.talkLine === null) {
-          this.move(current, "blocked");
-          this.standStill(current);
-        } else {
-          this.finish(current.playable.key);
-        }
+        this.move(current, "blocked");
+        this.standStill(current);
       } else {
         this.fail(current, error);
       }
@@ -1482,9 +1334,9 @@ export class BriefingDesk {
   }
 
   // Whether an engine starting again may have cut the sound off: it was told by its first sound, and its end has not
-  // been told or came with a whole sound. A talk's line has no player to stay in, and one kept for a press stays so.
-  private mayBeCut({ playable: { key, heard, talkLine }, played }: Current): boolean {
-    if (heard?.sounding !== true || talkLine !== null || played || this.shelved.has(key)) return false;
+  // been told or came with a whole sound. One kept for a press stays so.
+  private mayBeCut({ playable: { key, heard }, played }: Current): boolean {
+    if (heard?.sounding !== true || played || this.shelved.has(key)) return false;
 
     return this.ends.has(key) ? this.ends.get(key) === true && !this.owed.has(key) : true;
   }
@@ -1507,7 +1359,6 @@ export class BriefingDesk {
   private putAway(current: Current): void {
     current.over = true;
     this.current = null;
-    this.tell(current, "ended");
     current.sound.pause();
     current.sound.release();
     this.deps.shown.write(null);
@@ -1571,8 +1422,7 @@ export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}
   element.addEventListener("pause", () => {
     if (element.ended) return;
     // Paused while still starting, the phone holds it, which is no pause to the player.
-    if (way.starting) on.starved?.();
-    else on.paused();
+    if (!way.starting) on.paused();
   }, options);
   element.addEventListener("timeupdate", () => {
     if (element.currentTime === playedTo) return;
@@ -1581,7 +1431,6 @@ export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}
     on.moved?.(true);
   }, options);
   element.addEventListener("progress", () => on.moved?.(false), options);
-  element.addEventListener("waiting", () => on.starved?.(), options);
   element.addEventListener("canplay", () => on.ready?.(), options);
   element.addEventListener("canplaythrough", () => on.ready?.(), options);
   element.addEventListener("ended", () => on.ended(), options);
@@ -1627,9 +1476,6 @@ export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}
     get atEnd() {
       return element.currentTime >= element.duration;
     },
-    get second() {
-      return element.currentTime;
-    },
     // Within the press that asks for it, so nothing is awaited between.
     play: () => {
       if (element.error !== null) loadAgain();
@@ -1649,39 +1495,14 @@ export function elementSound(src: string, on: SoundHandlers, beside: Beside = {}
   };
 }
 
-// How long the console's server is given to answer about a talk, and to take what one of its lines sounds.
+// How long the console's server is given to answer about a talk.
 const TALK_ASK_MS = 2_000;
 
-// How far the console server's clock stands ahead of this device's, as the last answer that told its own showed.
-let serverAheadMs = 0;
-
 function askTalkHeld(chatId: number): Promise<boolean> {
-  const sentAt = Date.now();
-
-  return $fetch<{ on: boolean; at?: number }>(consoleAddress(`/api/rooms/${chatId}/live-talk`), { timeout: TALK_ASK_MS, retry: 0 }).then(
-    // A console server of an older release tells no clock.
-    ({ on, at }) => {
-      if (at !== undefined) serverAheadMs = at - (sentAt + Date.now()) / 2;
-
-      return on;
-    },
+  return $fetch<{ on: boolean }>(consoleAddress(`/api/rooms/${chatId}/live-talk`), { timeout: TALK_ASK_MS, retry: 0 }).then(
+    ({ on }) => on,
     () => false
   );
-}
-
-// What a talk's lines sound here, sent one after another so the other tabs hear it in order. A send that fails moves
-// nothing on this device, whose sound goes on.
-function talkVoiceSender(): DeskDeps["sounds"] {
-  let sent: Promise<unknown> = Promise.resolve();
-
-  return (chatId, briefingId, phase, second) => {
-    // The server's time as the second was read, not as the send's turn comes.
-    const place = second === undefined ? {} : { second, at: Date.now() + serverAheadMs };
-
-    sent = sent
-      .then(() => $fetch(consoleAddress(`/api/rooms/${chatId}/live-voice`), { method: "POST", body: { briefingId, phase, ...place }, timeout: TALK_ASK_MS }))
-      .catch(() => {});
-  };
 }
 
 const CHANNEL = "bmo-briefing";
@@ -1785,12 +1606,11 @@ export function useBriefings(t: Translate): void {
       talking: () => talking.value,
       talkHere: talks.has,
       talkHeld: askTalkHeld,
-      sounds: talkVoiceSender(),
       channel: browserChannel,
       log: storedLog(),
       tab: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-      // The tab that talks takes its talk's lines before any other tab of the browser plays them again, and with them
-      // every new briefing; what another tab offers it takes last (`rankFor`).
+      // The tab that talks takes every new briefing, its talk's lines among them so that no other tab does; what
+      // another tab offers it takes last (`rankFor`).
       rank: () => (talking.value ? -1 : tabRank()),
       now: Date.now,
       wait: sleep,

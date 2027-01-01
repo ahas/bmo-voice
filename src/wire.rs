@@ -44,7 +44,8 @@ pub struct Event {
   /// The event number, which only grows.
   pub id: i64,
   /// `synthesis.created`, `synthesis.ended`, `transcription.ended`, `voice.changed`, `briefing.created`,
-  /// `briefing.ended`, `briefing.changed` or `briefings.stopped`.
+  /// `briefing.ended`, `briefing.changed`, `briefings.stopped`, `briefing.heard`,
+  /// `live-talk.opened` or `live-talk.closed`.
   pub kind: String,
   /// When it happened, in epoch milliseconds.
   pub at: i64,
@@ -1012,6 +1013,78 @@ pub struct BriefingStop {
   /// The kind; every kind where absent.
   #[serde(default)]
   pub kind: Option<BriefingKind>,
+}
+
+/// How a live talk's line stands on the device it sounds on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HeardPhase {
+  Playing,
+  Paused,
+  Ended,
+}
+
+/// Where a line is heard, as the one that sounds it says: `agoMs` before it says so, the line's `placeMs`, which
+/// may be negative, was at the ear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewHeard {
+  pub phase: HeardPhase,
+  pub place_ms: i64,
+  /// At most 60,000.
+  pub ago_ms: u64,
+}
+
+/// The same said over a hearing stream, as `{"heard": …}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeardWord {
+  pub briefing_id: i64,
+  pub phase: HeardPhase,
+  pub place_ms: i64,
+  pub ago_ms: u64,
+}
+
+impl HeardWord {
+  /// What is said of the line, apart from which it is.
+  pub fn said(self) -> NewHeard {
+    NewHeard {
+      phase: self.phase,
+      place_ms: self.place_ms,
+      ago_ms: self.ago_ms,
+    }
+  }
+}
+
+/// Where a live talk's line is heard, told as `briefing.heard`: at `placedAt`, epoch milliseconds by the engine's
+/// clock, the line's `placeMs` was at the ear.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefingHeard {
+  pub briefing: Briefing,
+  pub phase: HeardPhase,
+  pub place_ms: i64,
+  pub placed_at: i64,
+}
+
+/// A live talk that stands, told as `live-talk.opened` and `live-talk.closed`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTalk {
+  pub talk: String,
+  /// The account of the person who talks; null where the socket named none.
+  pub account: Option<i64>,
+  /// The agents the talk is with, opaque names as `askedBy` is.
+  pub agents: Vec<String>,
+}
+
+/// The talks standing and the last `briefing.heard` of each line not ended, as of `at`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveTalks {
+  pub at: i64,
+  pub talks: Vec<LiveTalk>,
+  pub lines: Vec<BriefingHeard>,
 }
 
 /// What a stop came to, told as `briefings.stopped` for the listeners to fall silent.

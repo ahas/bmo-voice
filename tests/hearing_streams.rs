@@ -30,7 +30,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-use super::briefings::TOKEN;
+use super::briefings::{TOKEN, call};
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
 use super::speech_api::{
@@ -41,14 +41,14 @@ use super::speech_services::engine;
 use super::support::lay_onnx_runtime;
 use super::voiceprints::{KEY, keyed, learn, send};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const STREAM: &str = "/hearing-streams?language=ko&talk=7-1&silenceMs=300&patienceMs=1200";
 const UNNAMED: &str = "/hearing-streams?talk=7-1&silenceMs=300&patienceMs=1200";
 
 /// Judges every pause `probability`, once `open` lets it.
 #[derive(Debug)]
-struct Stub {
+pub(crate) struct Stub {
   probability: f32,
   open: Semaphore,
   asked: Mutex<u32>,
@@ -65,7 +65,7 @@ impl Judge for Stub {
   }
 }
 
-fn stub(probability: f32, open: bool) -> Arc<Stub> {
+pub(crate) fn stub(probability: f32, open: bool) -> Arc<Stub> {
   Arc::new(Stub {
     probability,
     open: Semaphore::new(usize::from(open)),
@@ -82,7 +82,12 @@ async fn serve(router: Router) -> SocketAddr {
   at
 }
 
-async fn open(at: SocketAddr, path: &str, token: &str, person: Option<&str>) -> Result<Socket, u16> {
+pub(crate) async fn open(
+  at: SocketAddr,
+  path: &str,
+  token: &str,
+  person: Option<&str>,
+) -> Result<Socket, u16> {
   let mut request = format!("ws://{at}{path}").into_client_request().expect("a request");
   let headers = request.headers_mut();
 
@@ -272,11 +277,12 @@ async fn said_before(socket: &mut Socket, lines: &[&str]) {
     .expect("it goes");
 }
 
-struct Stand {
+pub(crate) struct Stand {
   server: Arc<Server>,
   master: Arc<demands::Stand>,
-  engine: SocketAddr,
-  router: Router,
+  pub(crate) engine: SocketAddr,
+  pub(crate) router: Router,
+  pub(crate) db: sea_orm::DatabaseConnection,
   node: Arc<super::speech_api::ShellNode>,
 }
 
@@ -312,7 +318,7 @@ impl Ears for Slow {
 }
 
 // The engine with the stand-in ears, speech server and `judge`.
-async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
+pub(crate) async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
   stand_hearing(scratch, judge, Arc::new(Amplitudes)).await
 }
 
@@ -321,6 +327,13 @@ async fn stand_hearing(scratch: &Scratch, judge: Arc<Stub>, ears: Arc<dyn Ears>)
   let at = speech_server(Arc::clone(&server)).await;
 
   stand_at(scratch, judge, ears, server, at, Clocks::default(), WordsEar::default()).await
+}
+
+pub(crate) async fn stand_timed(scratch: &Scratch, clocks: Clocks) -> Stand {
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+
+  stand_at(scratch, stub(0.95, true), Arc::new(Amplitudes), server, at, clocks, WordsEar::default()).await
 }
 
 // The same engine with the speech server at `at`, which `server` answers for where it listens.
@@ -346,6 +359,7 @@ async fn stand_at(
   context.languages = Arc::new(Languages::shipped().spelled_by(Some(super::other_languages::icu())));
   place_models(context);
 
+  let db = context.db.clone();
   let router = router(served);
 
   Stand {
@@ -353,6 +367,7 @@ async fn stand_at(
     master,
     engine: serve(router.clone()).await,
     router,
+    db,
     node,
   }
 }
@@ -1896,5 +1911,51 @@ async fn words_the_card_doubts_are_not_told_by_the_model_either_until_it_is_sure
   assert!(
     partial["text"].as_str().is_some_and(|text| text.len() >= 7 && text.starts_with('x')),
     "{partial}"
+  );
+}
+
+#[tokio::test]
+async fn a_talk_stands_from_its_first_socket_to_its_last_with_the_agents_its_sockets_name() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let talk = |agents: &str| format!("{STREAM}&agents={agents}");
+  let standing = async |agents: Value| {
+    until("the talk stands so", async || {
+      let (_, answered) = call(&stand.router, "GET", "/live-talks", None).await;
+
+      answered["talks"] == agents
+    })
+    .await;
+  };
+  let one = json!([{ "talk": "7-1", "account": 7, "agents": ["tester"] }]);
+  let both = json!([{ "talk": "7-1", "account": 7, "agents": ["helper", "tester"] }]);
+
+  let mut first = open(stand.engine, &talk("tester"), TOKEN, Some("7")).await.expect("the socket opens");
+  standing(one.clone()).await;
+  let mut again = open(stand.engine, &talk("tester"), TOKEN, Some("7")).await.expect("the socket opens");
+  let mut other = open(stand.engine, &talk("helper"), TOKEN, Some("7")).await.expect("the socket opens");
+  standing(both).await;
+  other.close(None).await.expect("it closes");
+  standing(one).await;
+  again.close(None).await.expect("it closes");
+  first.close(None).await.expect("it closes");
+  standing(json!([])).await;
+
+  let (_, page) = call(&stand.router, "GET", "/events?kinds=live-talk.opened,live-talk.closed", None).await;
+  let told: Vec<(&Value, &Value)> = page["items"]
+    .as_array()
+    .expect("the events")
+    .iter()
+    .map(|event| (&event["kind"], &event["data"]["agents"]))
+    .collect();
+
+  assert_eq!(
+    told,
+    [
+      (&json!("live-talk.opened"), &json!(["tester"])),
+      (&json!("live-talk.opened"), &json!(["helper", "tester"])),
+      (&json!("live-talk.opened"), &json!(["tester"])),
+      (&json!("live-talk.closed"), &json!(["tester"])),
+    ]
   );
 }

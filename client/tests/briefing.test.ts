@@ -26,7 +26,6 @@ class StandInSound implements BriefingSound {
   muted = false;
   ready = true;
   atEnd = false;
-  second = 0;
   played = 0;
 
   constructor(readonly src: string, readonly on: SoundHandlers) {}
@@ -97,7 +96,6 @@ function depsOf(
     pagePlaying,
     muted,
     talkHeld: async () => false,
-    sounds: () => undefined,
     channel: () => null,
     log: { has: (key) => heard.has(key), add: (key) => void heard.add(key) },
     tab: "tab-a",
@@ -676,11 +674,10 @@ describe("the engine's stop", () => {
   });
 });
 
-// A desk of an account whose live talk may be held: what each line sounds is written down as it is told.
+// A desk of an account whose live talk may be held.
 function talkLineDesk(over: Partial<DeskDeps> = {}, sound: (src: string, on: SoundHandlers) => StandInSound = (src, on) => new StandInSound(src, on)) {
   let shown: BriefingShown | null = null;
   const sounds: StandInSound[] = [];
-  const told: string[] = [];
   const deps: DeskDeps = {
     ...depsOf(
       () => shown,
@@ -693,74 +690,26 @@ function talkLineDesk(over: Partial<DeskDeps> = {}, sound: (src: string, on: Sou
       }
     ),
     talkHeld: async () => true,
-    sounds: (chatId, briefingId, phase, second) => void told.push(`${chatId}/${briefingId} ${phase}${second === undefined ? "" : ` at ${second}`}`),
     ...over
   };
 
-  return { desk: new BriefingDesk(deps), shown: () => shown, sounds, told };
+  return { desk: new BriefingDesk(deps), shown: () => shown, sounds };
 }
 
 const line = (id: number) => ({ id, chatId: 42, messageId: null, at: NOW - 1_000, title: null, speech: true });
 
 describe("a live talk's line", () => {
-  test("sounds with no player, told as it plays, stands paused and ends, each once", async () => {
-    let muted = false;
-    const held = talkLineDesk({ muted: () => muted });
+  test("sounds nowhere here, and not once the talk is over", async () => {
+    let held = true;
+    const desk = talkLineDesk({ talkHeld: async () => held });
 
-    await held.desk.hear(line(7));
-    expect(held.sounds[0]?.played).toBe(1);
-    expect(held.shown()).toBeNull();
+    await desk.desk.hear(line(7));
+    held = false;
+    await desk.desk.hear(line(7));
 
-    muted = true;
-    held.desk.followMute();
-    held.desk.followMute();
-    muted = false;
-    held.desk.followMute();
-    held.sounds[0]!.on.ended();
-
-    expect(held.told).toEqual(["42/7 playing at 0", "42/7 paused", "42/7 playing at 0", "42/7 ended"]);
-    expect(held.desk.playing()).toBeNull();
-  });
-
-  test("tells its place as it plays, first moves, runs out of data, goes on and ends", async () => {
-    let muted = false;
-    const held = talkLineDesk({ muted: () => muted });
-
-    await held.desk.hear(line(7));
-
-    const sound = held.sounds[0]!;
-
-    sound.second = 0.25;
-    sound.on.moved?.(false);
-    sound.on.moved?.(true);
-    sound.second = 0.5;
-    sound.on.moved?.(true);
-    sound.second = 1.5;
-    sound.on.starved?.();
-    sound.on.moved?.(true);
-    muted = true;
-    held.desk.followMute();
-    muted = false;
-    held.desk.followMute();
-    sound.second = 1.75;
-    sound.on.playing();
-    sound.second = 2;
-    sound.on.moved?.(true);
-    sound.on.ended();
-
-    expect(held.told).toEqual(["42/7 playing at 0", "42/7 playing at 0.25", "42/7 paused", "42/7 playing at 1.75", "42/7 playing at 2", "42/7 ended"]);
-  });
-
-  test("tells nothing from a device that muted the briefings", async () => {
-    const held = talkLineDesk({ muted: () => true });
-
-    await held.desk.hear(line(7));
-    held.sounds[0]!.on.moved?.(true);
-    held.sounds[0]!.on.starved?.();
-    held.sounds[0]!.on.ended();
-
-    expect(held.sounds[0]?.played).toBe(1);
-    expect(held.told).toEqual([]);
+    expect(desk.sounds).toEqual([]);
+    expect(desk.desk.playing()).toBeNull();
+    expect(desk.shown()).toBeNull();
   });
 
   test("is a briefing with its player where the account holds no talk", async () => {
@@ -769,44 +718,6 @@ describe("a live talk's line", () => {
     await held.desk.hear(line(7));
 
     expect(held.shown()?.key).toBe("briefing:7");
-    expect(held.told).toEqual([]);
-  });
-
-  test("is left to the tab that talks, and does not play once the talk is over", async () => {
-    let talking = true;
-    const held = talkLineDesk({ talking: () => talking });
-
-    await held.desk.hear(line(7));
-    talking = false;
-    await held.desk.hear(line(7));
-
-    expect(held.sounds).toEqual([]);
-  });
-
-  test("goes where the browser refuses it, and the next one plays", async () => {
-    let made = 0;
-    const held = talkLineDesk({}, (src, on) => new (made++ === 0 ? RefusingSound : StandInSound)(src, on));
-
-    await Promise.all([held.desk.hear(line(7)), held.desk.hear(line(8))]);
-    await settled();
-
-    expect(held.sounds[1]?.played).toBe(1);
-    expect(held.told).toEqual(["42/8 playing at 0"]);
-  });
-
-  test("paused by another player waits out the page's sound, and goes where the page plays none", async () => {
-    let page = false;
-    const held = talkLineDesk({ pagePlaying: () => page });
-
-    await held.desk.hear(line(7));
-    page = true;
-    held.sounds[0]!.pause();
-    page = false;
-    held.desk.resume();
-    held.sounds[0]!.pause();
-
-    expect(held.told).toEqual(["42/7 playing at 0", "42/7 paused", "42/7 playing at 0", "42/7 paused", "42/7 ended"]);
-    expect(held.desk.playing()).toBeNull();
   });
 
   test("keeps the order told where a later answer comes first", async () => {
@@ -815,9 +726,9 @@ describe("a live talk's line", () => {
     const hearing = [held.desk.hear(line(7)), held.desk.hear(line(8))];
 
     await settled();
-    answers[1]!(true);
+    answers[1]!(false);
     await settled();
-    answers[0]!(true);
+    answers[0]!(false);
     await Promise.all(hearing);
 
     expect(held.desk.playing()).toBe("briefing:7");

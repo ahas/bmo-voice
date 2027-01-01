@@ -354,7 +354,6 @@ function turnOf(
       },
       moved: (playedOn) => {
         movedAt = now();
-        on.moved?.(playedOn);
 
         if (!playedOn) return;
 
@@ -554,9 +553,6 @@ function turnOf(
       },
       get atEnd() {
         return inner.atEnd;
-      },
-      get second() {
-        return inner.second;
       },
       play: async () => {
         if (endsNow()) {

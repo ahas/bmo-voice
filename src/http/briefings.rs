@@ -30,9 +30,10 @@ use crate::script::reading::Language;
 use crate::speech::alerts::{Placed, place_as_said, place_in_spoken, place_in_text};
 use crate::store::briefings::{Stopped, Stops};
 use crate::store::{self, StoreError, voices};
+use crate::talk_heard::{NotTaken, Sayer, Word};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Live, NewBriefing, Page, RoomHeld,
-  SpeechKind, SynthesisState,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Live, NewBriefing, NewHeard, Page,
+  RoomHeld, SpeechKind, SynthesisState,
 };
 
 // The briefing whose synthesis holds a key, answered 200; a key a synthesis that speaks no briefing holds is a
@@ -571,6 +572,31 @@ pub(super) async fn briefing_sound(
   }
 
   sound_file(&kept, format!("briefing {id} has no sound"), request).await
+}
+
+/// `PUT /briefings/{briefingId}/heard`: where a unit that sends a line's sound itself says it is heard.
+pub(super) async fn hear_briefing(
+  State(served): State<Served>,
+  Path(id): Path<i64>,
+  read: Result<Json<NewHeard>, JsonRejection>,
+) -> Result<StatusCode, Refused> {
+  let word = Word::taken(id, body_of(read)?)
+    .ok_or_else(|| Refused::bad_request("agoMs or placeMs is past its bound"))?;
+
+  served
+    .context
+    .heard
+    .take(&served.context, &served.events, Sayer::Unit, word)
+    .await
+    .map_err(|why| match why {
+      NotTaken::NoBriefing => Refused::not_found(format!("there is no briefing {id}")),
+      NotTaken::NoTalk | NotTaken::OthersTalk => {
+        Refused::new(StatusCode::CONFLICT, "conflict", format!("briefing {id} is no line of a live talk"))
+      }
+      NotTaken::Store(why) => why.into(),
+    })?;
+
+  Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /room-holdings/{room}`.

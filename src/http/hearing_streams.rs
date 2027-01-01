@@ -16,6 +16,7 @@ use futures_util::future::{BoxFuture, FutureExt, Shared};
 use futures_util::stream::{FuturesOrdered, FuturesUnordered, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use super::live_speech::{MOST_TALK, enrolled_people, language_code, print_of, put_right};
 use super::speech_api::{self, Granted};
@@ -36,7 +37,8 @@ use crate::speech::sounds::{self, Sounds};
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked, registered};
 use crate::speech::tracker::{Cost, Heard as Voices, Rules};
 use crate::speech::turn;
-use crate::wire::{HeardPause, HeardSound, HearingEvent, Speaker, SpeechKind};
+use crate::talk_heard::{self as heard, NotTaken, Sayer};
+use crate::wire::{HeardPause, HeardSound, HeardWord, HearingEvent, LiveTalk, Speaker, SpeechKind};
 
 /// The longest silence a talk may wait out before a part ends.
 const MOST_PATIENCE_MS: u64 = 60_000;
@@ -69,17 +71,24 @@ pub(super) struct StreamQuery {
   /// The names the caller would have heard rightly, the most wanted first, separated by commas.
   #[serde(default)]
   names: String,
+  /// The agents the talk is with, separated by commas.
+  #[serde(default)]
+  agents: String,
 }
+
+/// The most words of where a line is heard that may wait to be taken; one past them is let go.
+const MOST_HEARD_WAITING: usize = 64;
 
 /// The most names one hearing listens for; a longer list is apt to be read back from a short sound.
 const MOST_NAMES: usize = 4;
 
-/// A text message of the socket: the lines said just before what the talk hears next, or the number of a voice to
-/// hold a person's.
+/// A text message of the socket: the lines said just before what the talk hears next, the number of a voice to
+/// hold a person's, or where a line of the talk is heard.
 #[derive(Deserialize)]
 struct Word {
   lines: Option<Vec<String>>,
   person: Option<u32>,
+  heard: Option<HeardWord>,
 }
 
 // The names a talk listens for: each as written and as every language says it, since the one spoken is not known.
@@ -186,8 +195,48 @@ pub(super) async fn hearing_streams(
   Ok(
     upgrade
       .max_message_size(MOST_MESSAGE)
-      .on_upgrade(move |socket| async move { talk(socket, served, person, asked, names).await }),
+      .on_upgrade(move |socket| held_talk(socket, served, person, asked, names)),
   )
+}
+
+// The talk heard over `socket`, standing for as long as it is, what it says of where its lines are heard taken
+// beside the hearing so the sound never waits on it.
+async fn held_talk(
+  socket: WebSocket,
+  served: Served,
+  person: Option<i64>,
+  asked: StreamQuery,
+  names: Vec<String>,
+) {
+  let standing = LiveTalk {
+    talk: asked.talk.clone(),
+    account: person,
+    agents: asked
+      .agents
+      .split(',')
+      .map(str::trim)
+      .filter(|agent| !agent.is_empty())
+      .map(str::to_owned)
+      .collect(),
+  };
+  let (context, events) = (Arc::clone(&served.context), served.events.clone());
+  let number = context.heard.open(&events, standing).await;
+  let (words, mut said) = mpsc::channel(MOST_HEARD_WAITING);
+  let sayer = Sayer::Socket {
+    socket: number,
+    account: person,
+  };
+  let taken = async {
+    while let Some(word) = said.recv().await {
+      // Another account's line, and one that is no talk's, is passed over.
+      if let Err(NotTaken::Store(why)) = context.heard.take(&context, &events, sayer, word).await {
+        eprintln!("voice: where a talk's line is heard was not taken: {why}");
+      }
+    }
+  };
+
+  tokio::join!(talk(socket, served, person, asked, names, words), taken);
+  context.heard.close(&events, number).await;
 }
 
 // Why a hearing gave nothing, kept so every waiter on it is told.
@@ -935,6 +984,28 @@ impl<'a> Talk<'a> {
     }
   }
 
+  // A text message of the socket; one of any other shape says nothing the sound does not.
+  fn told(&mut self, said: &str, words: &mpsc::Sender<heard::Word>) {
+    let Ok(word) = serde_json::from_str::<Word>(said) else {
+      return;
+    };
+
+    if let Some(lines) = word.lines {
+      self.lines = Arc::new(lines);
+    }
+
+    if let Some(person) = word.person {
+      self.restore(person);
+    }
+
+    if let Some(said) = word.heard
+      && let Some(word) = heard::Word::taken(said.briefing_id, said.said())
+    {
+      // One past what may wait is let go: a later word says where the line is.
+      let _ = words.try_send(word);
+    }
+  }
+
   // What was heard of the part being said is of no part any more.
   fn forget_said(&mut self) {
     self.said = Said::default();
@@ -1348,6 +1419,7 @@ async fn talk(
   person: Option<i64>,
   asked: StreamQuery,
   names: Vec<String>,
+  words: mpsc::Sender<heard::Word>,
 ) {
   let ear = match asked.service {
     Some(id) => match speech_services::used(&served, person, id, SpeechKind::Hearing).await {
@@ -1439,18 +1511,7 @@ async fn talk(
             half = rest.first().copied();
             talk.receive(samples.iter().map(|&sample| i16::from_le_bytes(sample)).collect());
           }
-          // Text of any other kind says nothing the sound does not.
-          Some(Ok(Message::Text(said))) => {
-            if let Ok(word) = serde_json::from_str::<Word>(&said) {
-              if let Some(lines) = word.lines {
-                talk.lines = Arc::new(lines);
-              }
-
-              if let Some(person) = word.person {
-                talk.restore(person);
-              }
-            }
-          }
+          Some(Ok(Message::Text(said))) => talk.told(&said, &words),
           Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
           Some(Ok(Message::Close(_)) | Err(_)) | None => break,
         }

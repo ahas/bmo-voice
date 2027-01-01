@@ -1835,13 +1835,104 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "agents",
+            "in": "query",
+            "required": false,
+            "description": "The agents the talk is with, separated by commas.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "x-messages": {
+          "in": {
+            "heard": {
+              "$ref": "#/components/schemas/HeardWord"
+            }
+          },
           "out": {
             "$ref": "#/components/schemas/HearingEvent"
           }
         }
+      }
+    },
+    "/briefings/{briefingId}/heard": {
+      "put": {
+        "operationId": "hearBriefing",
+        "tags": [
+          "briefings"
+        ],
+        "summary": "Say where a live talk's line is heard, as the unit that sends its sound; it is told where it changes what was told.",
+        "responses": {
+          "204": {
+            "description": "Say where a live talk's line is heard, as the unit that sends its sound; it is told where it changes what was told.",
+            "content": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "conflict",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "briefingId",
+            "in": "path",
+            "required": true,
+            "description": "The briefing's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHeard"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/live-talks": {
+      "get": {
+        "operationId": "readLiveTalks",
+        "tags": [
+          "speech"
+        ],
+        "summary": "The live talks standing and where each line not ended is heard.",
+        "responses": {
+          "200": {
+            "description": "The live talks standing and where each line not ended is heard.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveTalks"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "forbidden",
+          "access-unchecked"
+        ]
       }
     },
     "/voiceprints/{key}/learnings": {
@@ -2497,7 +2588,10 @@
     "briefing.sounding",
     "briefing.ended",
     "briefing.changed",
-    "briefings.stopped"
+    "briefings.stopped",
+    "briefing.heard",
+    "live-talk.opened",
+    "live-talk.closed"
   ],
   "x-tools": [
     {
@@ -2792,7 +2886,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`synthesis.created`, `synthesis.ended`, `transcription.ended`, `voice.changed`, `briefing.created`,\n`briefing.ended`, `briefing.changed` or `briefings.stopped`."
+            "description": "`synthesis.created`, `synthesis.ended`, `transcription.ended`, `voice.changed`, `briefing.created`,\n`briefing.ended`, `briefing.changed`, `briefings.stopped`, `briefing.heard`,\n`live-talk.opened` or `live-talk.closed`."
           },
           "at": {
             "type": "integer",
@@ -4703,6 +4797,44 @@
         ],
         "description": "One word of an alignment."
       },
+      "HeardWord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "briefingId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/HeardPhase"
+          },
+          "placeMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "agoMs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "briefingId",
+          "phase",
+          "placeMs",
+          "agoMs"
+        ],
+        "description": "The same said over a hearing stream, as `{\"heard\": …}`."
+      },
+      "HeardPhase": {
+        "type": "string",
+        "enum": [
+          "playing",
+          "paused",
+          "ended"
+        ],
+        "description": "How a live talk's line stands on the device it sounds on."
+      },
       "HearingEvent": {
         "oneOf": [
           {
@@ -5064,6 +5196,112 @@
           "at"
         ],
         "description": "A pause within a part."
+      },
+      "NewHeard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "phase": {
+            "$ref": "#/components/schemas/HeardPhase"
+          },
+          "placeMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "agoMs": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "At most 60,000."
+          }
+        },
+        "required": [
+          "phase",
+          "placeMs",
+          "agoMs"
+        ],
+        "description": "Where a line is heard, as the one that sounds it says: `agoMs` before it says so, the line's `placeMs`, which\nmay be negative, was at the ear."
+      },
+      "LiveTalks": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "talks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveTalk"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefingHeard"
+            }
+          }
+        },
+        "required": [
+          "at",
+          "talks",
+          "lines"
+        ],
+        "description": "The talks standing and the last `briefing.heard` of each line not ended, as of `at`."
+      },
+      "LiveTalk": {
+        "type": "object",
+        "properties": {
+          "talk": {
+            "type": "string"
+          },
+          "account": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The account of the person who talks; null where the socket named none."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The agents the talk is with, opaque names as `askedBy` is."
+          }
+        },
+        "required": [
+          "talk",
+          "agents"
+        ],
+        "description": "A live talk that stands, told as `live-talk.opened` and `live-talk.closed`."
+      },
+      "BriefingHeard": {
+        "type": "object",
+        "properties": {
+          "briefing": {
+            "$ref": "#/components/schemas/Briefing"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/HeardPhase"
+          },
+          "placeMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "placedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "briefing",
+          "phase",
+          "placeMs",
+          "placedAt"
+        ],
+        "description": "Where a live talk's line is heard, told as `briefing.heard`: at `placedAt`, epoch milliseconds by the engine's\nclock, the line's `placeMs` was at the ear."
       },
       "NewLearning": {
         "type": "object",
