@@ -32,7 +32,7 @@ type Piece = io::Result<Vec<u8>>;
 /// A stand-in speech API whose one answer is the pieces the test sends it, with a timing header on it.
 struct Pieces(Mutex<Option<mpsc::UnboundedReceiver<Piece>>>);
 
-async fn speech(State(pieces): State<std::sync::Arc<Pieces>>, Json(_): Json<Value>) -> Response {
+async fn speech(State(pieces): State<Arc<Pieces>>, Json(_): Json<Value>) -> Response {
   let receiver = pieces.0.lock().unwrap().take().expect("the API is asked once");
   let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
     receiver.recv().await.map(|piece| (piece, receiver))
@@ -54,7 +54,7 @@ async fn api() -> (mpsc::UnboundedSender<Piece>, SocketAddr) {
   let (sender, receiver) = mpsc::unbounded_channel();
   let router = Router::new()
     .route("/v1/audio/speech", post(speech))
-    .with_state(std::sync::Arc::new(Pieces(Mutex::new(Some(receiver)))));
+    .with_state(Arc::new(Pieces(Mutex::new(Some(receiver)))));
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
   let at = listener.local_addr().expect("its address");
 
