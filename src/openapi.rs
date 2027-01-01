@@ -344,6 +344,40 @@ fn read_live_talks(generator: &mut SchemaGenerator) -> Value {
   )
 }
 
+/// The reads of a briefing's sound: the sound itself and the waits of its pieces.
+fn briefing_sound_routes(generator: &mut SchemaGenerator) -> [(&'static str, Value); 2] {
+  let sound = operation(
+    "readBriefingSound",
+    "briefings",
+    "A briefing's sound, OGG/Opus, with Range; `audio/wav` while a registered service is saying the line.",
+    Asked {
+      parameters: vec![briefing_key()],
+      body: None,
+    },
+    200,
+    json!({
+      "application/octet-stream": {
+        "schema": { "type": "string", "contentEncoding": "binary" },
+      },
+    }),
+    &["unauthorized", "not-found"],
+  );
+  let piece = operation(
+    "readBriefingPiece",
+    "briefings",
+    "How long the piece of a briefing's sound after the byte `from` was waited for; 404 where no record of it is kept.",
+    Asked {
+      parameters: [vec![briefing_key()], query::<PieceQuery>(generator)].concat(),
+      body: None,
+    },
+    200,
+    json_answer::<PieceWait>(generator),
+    &["unauthorized", "bad-request", "not-found"],
+  );
+
+  [("/briefings/{briefingId}/sound", sound), ("/briefings/{briefingId}/pieces", piece)]
+}
+
 /// The OpenAPI document.
 pub fn openapi() -> Value {
   let mut generator = generator(SCHEMAS, Contract::Deserialize);
@@ -683,42 +717,9 @@ pub fn openapi() -> Value {
       &["unauthorized", "not-found"],
     ),
   );
-  path(
-    "/briefings/{briefingId}/sound",
-    "get",
-    operation(
-      "readBriefingSound",
-      "briefings",
-      "A briefing's sound, OGG/Opus, with Range; `audio/wav` while a registered service is saying the line.",
-      Asked {
-        parameters: vec![briefing_key()],
-        body: None,
-      },
-      200,
-      json!({
-        "application/octet-stream": {
-          "schema": { "type": "string", "contentEncoding": "binary" },
-        },
-      }),
-      &["unauthorized", "not-found"],
-    ),
-  );
-  path(
-    "/briefings/{briefingId}/pieces",
-    "get",
-    operation(
-      "readBriefingPiece",
-      "briefings",
-      "How long the piece of a briefing's sound after the byte `from` was waited for; 404 where no record of it is kept.",
-      Asked {
-        parameters: [vec![briefing_key()], query::<PieceQuery>(&mut generator)].concat(),
-        body: None,
-      },
-      200,
-      json_answer::<PieceWait>(&mut generator),
-      &["unauthorized", "bad-request", "not-found"],
-    ),
-  );
+  for (name, operation) in briefing_sound_routes(&mut generator) {
+    path(name, "get", operation);
+  }
   path(
     "/transcriptions",
     "post",
