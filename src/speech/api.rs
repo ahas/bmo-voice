@@ -374,6 +374,8 @@ impl Answering {
 pub struct Sound {
   pub timing: Option<String>,
   pub first: Vec<u8>,
+  /// When the node wrote `first` (Unix ms), where it said.
+  pub first_written: Option<u64>,
   pub rest: Pieces,
 }
 
@@ -407,10 +409,10 @@ pub async fn speak_stream(
   let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)), SPEAKING_AGAIN);
   let mut timing = None;
 
-  let first = loop {
+  let (first, first_written) = loop {
     match rest.recv().await {
       Some(Ok(Piece::Timing(said))) => timing = Some(said),
-      Some(Ok(Piece::Data(bytes))) => break bytes,
+      Some(Ok(Piece::Data(bytes, written))) => break (bytes, written),
       Some(Ok(Piece::Refused { status, said })) => {
         let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
 
@@ -426,6 +428,7 @@ pub async fn speak_stream(
   Ok(Sound {
     timing,
     first,
+    first_written,
     rest,
   })
 }

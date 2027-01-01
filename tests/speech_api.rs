@@ -1046,6 +1046,7 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
   let sound = asked(SoundFormat::Pcm).await.unwrap_or_else(|why| panic!("{why}"));
 
   assert_eq!(sound.first, [1, 0, 2, 0]);
+  assert!(sound.first_written.is_some(), "the node says when it wrote what it sends");
   assert_eq!(server.asked.lock().unwrap()[0].1["response_format"], "pcm");
   assert!(asked(SoundFormat::Opus).await.is_err());
 }

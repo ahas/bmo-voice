@@ -4,7 +4,8 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -14,6 +15,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use bmo_voice::context::Clocks;
 use bmo_voice::http::Served;
+use bmo_voice::speech::growing::{Growing, Waited};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -22,6 +24,7 @@ use tower::ServiceExt;
 use super::briefings::{SPOKEN, TOKEN, call, ended};
 use super::scratch::Scratch;
 use super::speech_road::{NAMED, engine, sound};
+use super::synthesis_clocks::{HandClock, long_on};
 use bmo_voice::wire::Event;
 
 type Piece = io::Result<Vec<u8>>;
@@ -272,4 +275,71 @@ async fn a_stop_cuts_the_read_of_a_sound_still_being_made() {
       .join(format!("{}.ogg", briefing["synthesisId"]))
       .exists()
   );
+}
+
+#[tokio::test]
+async fn a_late_pieces_wait_is_answered_while_the_line_is_made_and_after_it_ended() {
+  let scratch = Scratch::new().await;
+  let (pieces, at) = api().await;
+  let hand = HandClock::new();
+  let (served, engine) = engine(&scratch, at, NAMED, long_on(&hand)).await;
+  let mut events = served.events.listen();
+  let (first, rest) = pages();
+  let (_, briefing) = call(
+    &engine,
+    "POST",
+    "/briefings",
+    Some(json!({ "voiceName": "voice-api", "text": "A line.", "spoken": SPOKEN, "language": "ko",
+                 "chatId": -500, "kind": "summary" })),
+  )
+  .await;
+  let id = briefing["id"].as_i64().expect("an id");
+  let after_first = format!("/briefings/{id}/pieces?from={}", first.len());
+
+  pieces.send(Ok(first.clone())).expect("the API is listening");
+  heard(&mut events, "synthesis.sounding").await;
+
+  let mut growing = started(&engine, format!("/briefings/{id}/sound")).await.boxed();
+
+  growing.next().await.expect("the first sound").expect("bytes");
+  assert_eq!(call(&engine, "GET", &after_first, None).await.0, StatusCode::NOT_FOUND, "not there yet");
+
+  hand.advance(Duration::from_millis(700));
+  pieces.send(Ok(rest)).expect("the API is listening");
+  growing.next().await.expect("the rest").expect("bytes");
+
+  assert_eq!(call(&engine, "GET", &after_first, None).await.1, json!({ "engineWaitMs": 700 }));
+
+  drop(pieces);
+  ended(&engine, id).await;
+
+  assert_eq!(call(&engine, "GET", &after_first, None).await.1, json!({ "engineWaitMs": 700 }));
+}
+
+#[tokio::test]
+async fn a_pieces_wait_is_counted_as_its_node_wrote_it_and_as_it_came_here() {
+  let scratch = Scratch::new().await;
+  let hand = HandClock::new();
+  let clocks = long_on(&hand);
+  let sounds = Growing::default();
+  let line = ("talk".to_owned(), "7".to_owned());
+  let mut sound = sounds.begin(7, &scratch.root.join("7.ogg"), &clocks).await.expect("a sound");
+
+  sound.of_line(line.clone());
+  sounds.node_begins(line.clone());
+  sounds.node_wrote(&line, 4, 1_000);
+  sound.write(&[0; 4]).await.expect("written");
+  sounds.node_wrote(&line, 2, 1_200);
+  hand.advance(Duration::from_millis(900));
+  sound.write(&[0; 2]).await.expect("written");
+  sound.finish();
+
+  assert_eq!(
+    sounds.waited(7, 4),
+    Some(Waited {
+      engine_ms: 900,
+      node_ms: Some(200),
+    })
+  );
+  assert_eq!(sounds.waited(7, 6), None, "nothing follows the last byte");
 }

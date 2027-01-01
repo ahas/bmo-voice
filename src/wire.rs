@@ -975,6 +975,23 @@ pub struct NewBriefing {
   pub ahead_of: Vec<i64>,
 }
 
+/// The byte of a briefing's sound whose following piece is asked about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceQuery {
+  pub from: u64,
+}
+
+/// How long the piece of a briefing's sound after a byte was waited for, counted on each clock from the piece before
+/// it: as the engine got it, and, where the line's node said, as the node wrote it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceWait {
+  pub engine_wait_ms: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub node_wait_ms: Option<u64>,
+}
+
 /// A page of briefings, narrowed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

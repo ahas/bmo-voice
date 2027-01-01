@@ -814,7 +814,7 @@ class OpeningTest(unittest.TestCase):
         self.assertEqual(silent.rest().size, 0)
 
     def test_a_line_is_read_in_small_blocks_until_enough_of_it_has_gone_out(self) -> None:
-        self.assertEqual([reading.block_frames(sent) for sent in (0.0, 0.49, 0.5, 3.0)], [4, 4, 11, 11])
+        self.assertEqual([reading.block_frames(sent) for sent in (0.0, 1.49, 1.5, 3.0)], [4, 4, 11, 11])
 
 
 class HearingTest(unittest.TestCase):

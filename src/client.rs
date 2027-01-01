@@ -12,8 +12,9 @@ use serde::de::DeserializeOwned;
 
 use crate::wire::{
   Briefing, Health, HearingCorrection, NewBriefing, NewHearingCorrection, NewScriptReading,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, ScriptReading,
-  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePage, VoiceServer, WireError,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, PieceQuery,
+  PieceWait, ScriptReading, SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePage,
+  VoiceServer, WireError,
 };
 
 /// The query of a route that takes none.
@@ -221,6 +222,11 @@ impl VoiceClient {
   /// `GET /briefings/{briefingId}`.
   pub async fn briefing(&self, briefing_id: i64) -> Called<Briefing> {
     self.get(&["briefings", &briefing_id.to_string()], &NO_QUERY).await
+  }
+
+  /// `GET /briefings/{briefingId}/pieces`.
+  pub async fn briefing_piece(&self, briefing_id: i64, from: u64) -> Called<PieceWait> {
+    self.get(&["briefings", &briefing_id.to_string(), "pieces"], &PieceQuery { from }).await
   }
 
   /// `POST /script-readings`.

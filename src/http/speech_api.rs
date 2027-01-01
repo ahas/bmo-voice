@@ -25,7 +25,7 @@ use crate::speech::node::{self, NodeShell, Piece};
 use crate::speech::{api, away, card};
 use crate::store::voices;
 use crate::units::cards::Ask;
-use crate::wire::{ModelList, NewSpeech};
+use crate::wire::{Live, ModelList, NewSpeech};
 
 /// `POST /v1/audio/speech`: a line's sound, OGG/Opus or bare samples, answered as one stream from its first sound on, the stages up to
 /// that sound in the `Speech-Timing` header.
@@ -57,7 +57,8 @@ pub(super) async fn speech(
 
   let language = named_language(&served.context.languages, asked.language.as_deref())?;
   let spoken = forwarded(&served.context, &asked, language, format).await?;
-  let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded)));
+  let written = NodeWritten::of(&served.context, asked.live.as_ref());
+  let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded, written)));
 
   answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
 
@@ -70,23 +71,51 @@ pub(super) async fn speech(
 
 pub(super) const TIMING: &str = "speech-timing";
 
+// When the node wrote each piece of a live talk's line, kept for the pieces that line is later asked about.
+struct NodeWritten(Option<(Arc<Context>, (String, String))>);
+
+impl NodeWritten {
+  fn of(context: &Arc<Context>, live: Option<&Live>) -> Self {
+    Self(live.map(|live| {
+      let line = (live.talk.clone(), live.line.clone());
+
+      context.sounds.node_begins(line.clone());
+
+      (Arc::clone(context), line)
+    }))
+  }
+
+  fn piece(&self, bytes: &[u8], written: Option<u64>) {
+    if let (Some((context, line)), Some(written)) = (&self.0, written) {
+      context.sounds.node_wrote(line, bytes.len() as u64, written);
+    }
+  }
+}
+
 // A line's sound handed on piece by piece. The line's card is given back as the stream ends, as it is let go of
 // because its caller went, and as it fails; a sound that breaks off after its first byte fails the stream, which
 // ends the caller's connection without ending its body, so no half a sound reads as a whole one.
 fn handed_on(
   sound: api::Sound,
   demanded: Demanded,
+  written: NodeWritten,
 ) -> impl futures_util::Stream<Item = Result<Vec<u8>, std::io::Error>> {
-  futures_util::stream::unfold(Some((sound.first, sound.rest, demanded)), |state| async move {
-    let (first, mut rest, demanded) = state?;
+  written.piece(&sound.first, sound.first_written);
+
+  futures_util::stream::unfold(Some((sound.first, sound.rest, demanded, written)), |state| async move {
+    let (first, mut rest, demanded, written) = state?;
 
     if !first.is_empty() {
-      return Some((Ok(first), Some((Vec::new(), rest, demanded))));
+      return Some((Ok(first), Some((Vec::new(), rest, demanded, written))));
     }
 
     loop {
       match rest.recv().await {
-        Some(Ok(Piece::Data(bytes))) => return Some((Ok(bytes), Some((Vec::new(), rest, demanded)))),
+        Some(Ok(Piece::Data(bytes, at))) => {
+          written.piece(&bytes, at);
+
+          return Some((Ok(bytes), Some((Vec::new(), rest, demanded, written))));
+        }
         Some(Ok(Piece::Timing(_))) => {}
         Some(Ok(Piece::Refused { status, said })) => {
           return Some((Err(cut(&format!("the speech server answered {status}: {said}"))), None));

@@ -33,7 +33,7 @@ use crate::store::{self, StoreError, voices};
 use crate::talk_heard::{NotTaken, Sayer, Word};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Live, NewBriefing, NewHeard, Page,
-  RoomHeld, SpeechKind, SynthesisState,
+  PieceQuery, PieceWait, RoomHeld, SpeechKind, SynthesisState,
 };
 
 // The briefing whose synthesis holds a key, answered 200; a key a synthesis that speaks no briefing holds is a
@@ -548,6 +548,26 @@ async fn told_stopped(
   }
 
   Ok(items)
+}
+
+/// `GET /briefings/{briefingId}/pieces`.
+pub(super) async fn briefing_piece(
+  State(served): State<Served>,
+  screen: Option<Extension<Screen>>,
+  Path(id): Path<i64>,
+  read: Result<Query<PieceQuery>, QueryRejection>,
+) -> Result<Json<PieceWait>, Refused> {
+  let from = query_of(read)?.from;
+  let briefing = readable(&served, screen, id).await?;
+  let waited = briefing
+    .synthesis_id
+    .and_then(|synthesis| served.context.sounds.waited(synthesis, from))
+    .ok_or_else(|| Refused::not_found(format!("no piece of briefing {id} after byte {from} is kept")))?;
+
+  Ok(Json(PieceWait {
+    engine_wait_ms: waited.engine_ms,
+    node_wait_ms: waited.node_ms,
+  }))
 }
 
 /// `GET /briefings/{briefingId}/sound`.

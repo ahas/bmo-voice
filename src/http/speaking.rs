@@ -550,7 +550,11 @@ async fn speak_with_alerts(
 
         samples = alert_bytes(before, &samples_of(&piece));
 
-        let mut sound = context.sounds.begin(id, &out.with_extension("wav")).await.map_err(failed)?;
+        let mut sound = context
+          .sounds
+          .begin(id, &out.with_extension("wav"), &context.clocks)
+          .await
+          .map_err(failed)?;
 
         sound.pass();
         sound.write(&[header.as_slice(), &samples].concat()).await.map_err(failed)?;
@@ -614,7 +618,11 @@ async fn speak_by_api(
         Silence::Failed(why) => why.why,
       })?;
   let unwritten = |why: std::io::Error| format!("the speech API's sound could not be written: {why}");
-  let mut sound = context.sounds.begin(id, out).await.map_err(unwritten)?;
+  let mut sound = context.sounds.begin(id, out, &context.clocks).await.map_err(unwritten)?;
+
+  if let Some(live) = line.live {
+    sound.of_line((live.talk.clone(), live.line.clone()));
+  }
 
   sound.write(&answering.first).await.map_err(unwritten)?;
 
@@ -657,7 +665,7 @@ async fn speak_by_service(
     .map_err(|why| reached.failed(why).error)?;
   let unwritten = |why: std::io::Error| format!("the speech service's sound could not be written: {why}");
   let growing = out.with_extension("wav");
-  let mut sound = context.sounds.begin(id, &growing).await.map_err(unwritten)?;
+  let mut sound = context.sounds.begin(id, &growing, &context.clocks).await.map_err(unwritten)?;
 
   sound.pass();
 

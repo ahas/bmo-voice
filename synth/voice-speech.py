@@ -202,7 +202,7 @@ CARD_PROVIDER = ("CUDAExecutionProvider",
                  {"cudnn_conv_algo_search": "HEURISTIC", "arena_extend_strategy": "kSameAsRequested"})
 # How long libsndfile may hold an OGG page back, in milliseconds (its SFC_SET_OGG_PAGE_LATENCY_MS, 0x1302); the
 # default holds about a second of sound before the first byte of the stream goes out.
-PAGE_LATENCY_MS = 100.0
+PAGE_LATENCY_MS = 60.0
 # How often the answer looks at the caller's end while it waits for the next piece: a caller that goes away
 # mid-line must be noticed even when no write is there to fail.
 CALLER_POLL_S = 0.25

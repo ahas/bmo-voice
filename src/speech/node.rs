@@ -401,31 +401,39 @@ fn start_command(
 
 // Follows a started call from the byte `from` of its body for a few seconds, a line for each thing the node learns,
 // and ends with the one line that says why it stopped. A line is `T`, the speech server's own `Speech-Timing`; `B`,
-// the next bytes of a 2xx answer's body in base64, no more than `SLICE_BYTES` in one command; and then `E`, the
-// asker's exit, the answer's status (`000` where there is none) and curl's complaint or the start of a body that is
-// not a 2xx; `W`, the time is up with the call going on; or `G`, the asker ended without writing its exit.
+// when the node last wrote them (Unix ms) and the next bytes of a 2xx answer's body in base64, no more than
+// `SLICE_BYTES` in one command; and then `E`, the asker's exit, the answer's status (`000` where there is none) and
+// curl's complaint or the start of a body that is not a 2xx; `W`, the time is up with the call going on; or `G`, the
+// asker ended without writing its exit. Once a 2xx answer's head is whole, only the body's size and the asker's exit
+// are looked at, often, since each look is a wait the listener hears.
 fn follow_lines(id: &str, from: u64) -> String {
   [
     format!(r#"c="$d/"{}"#, shell_word(id)),
     format!("off={from}; sent=0; end=$(( $(date +%s) + {FOLLOW_SECONDS} ))"),
+    "s=; whole=; pause=0.05; turns=0".to_owned(),
     "while :; do".to_owned(),
     r#"  [ -e "$c.lock" ] || { echo G; exit 0; }"#.to_owned(),
     r#"  fin=0; [ -f "$c.code" ] && fin=1"#.to_owned(),
-    r#"  s=$(awk '/^HTTP/ && $2 != 100 {s=$2} END {print s}' "$c.head" 2>/dev/null)"#.to_owned(),
-    r#"  case $s in [0-9][0-9][0-9]) ;; *) s= ;; esac"#.to_owned(),
-    r#"  if [ -n "$s" ]; then"#.to_owned(),
-    r#"    t=$(grep -i -m1 '^speech-timing:' "$c.head" | cut -d: -f2- | tr -d '\r'); [ -n "$t" ] && echo "T $t""#
+    // The size is read before the head: a body that has bytes has its head behind it.
+    r#"  at=$(stat -c '%s %.3Y' "$c.out" 2>/dev/null); size=${at%% *}; size=${size:-0}; at=${at#* }"#.to_owned(),
+    r#"  if [ -z "$whole" ]; then"#.to_owned(),
+    r#"    s=$(awk '/^HTTP/ && $2 != 100 {s=$2} END {print s}' "$c.head" 2>/dev/null)"#.to_owned(),
+    r#"    case $s in [0-9][0-9][0-9]) ;; *) s= ;; esac"#.to_owned(),
+    r#"    if [ -n "$s" ]; then"#.to_owned(),
+    r#"      t=$(grep -i -m1 '^speech-timing:' "$c.head" | cut -d: -f2- | tr -d '\r'); [ -n "$t" ] && echo "T $t""#
       .to_owned(),
-    r#"    case $s in 2??)"#.to_owned(),
-    r#"      size=$(stat -c %s "$c.out" 2>/dev/null || echo 0)"#.to_owned(),
-    r#"      while [ "$off" -lt "$size" ]; do"#.to_owned(),
-    format!(r#"        [ "$sent" -ge {SLICE_BYTES} ] && {{ echo W; exit 0; }}"#),
-    format!(r#"        n=$((size - off)); [ "$n" -gt {LINE_BYTES} ] && n={LINE_BYTES}"#),
-    r#"        printf 'B '; tail -c +$((off + 1)) "$c.out" | head -c "$n" | base64 -w0; echo"#.to_owned(),
-    r#"        off=$((off + n)); sent=$((sent + n))"#.to_owned(),
-    "      done ;;".to_owned(),
-    "    esac".to_owned(),
+    r#"      case $s in 2??) [ "$size" -gt 0 ] && { whole=1; pause=0.01; } ;; esac"#.to_owned(),
+    "    fi".to_owned(),
     "  fi".to_owned(),
+    r#"  case $s in 2??)"#.to_owned(),
+    r#"    while [ "$off" -lt "$size" ]; do"#.to_owned(),
+    format!(r#"      [ "$sent" -ge {SLICE_BYTES} ] && {{ echo W; exit 0; }}"#),
+    format!(r#"      n=$((size - off)); [ "$n" -gt {LINE_BYTES} ] && n={LINE_BYTES}"#),
+    r#"      printf 'B %s%s ' "${at%.*}" "${at#*.}"; tail -c +$((off + 1)) "$c.out" | head -c "$n" | base64 -w0; echo"#
+      .to_owned(),
+    r#"      off=$((off + n)); sent=$((sent + n))"#.to_owned(),
+    "    done ;;".to_owned(),
+    "  esac".to_owned(),
     r#"  if [ $fin = 1 ]; then"#.to_owned(),
     r#"    e=$(cat "$c.code")"#.to_owned(),
     r#"    if [ "$e" != 0 ]; then echo "E $e ${s:-000} $(tail -c 300 "$c.err" | tr '\n' ' ')""#.to_owned(),
@@ -435,9 +443,13 @@ fn follow_lines(id: &str, from: u64) -> String {
     "  fi".to_owned(),
     // The lock is tried first, since the asker writes its exit before letting go; and on a descriptor opened to read,
     // since flock on a path makes the file again after the call was removed.
-    r#"  if { flock -n -s 8; } 2>/dev/null 8< "$c.lock" && [ ! -f "$c.code" ]; then echo G; exit 0; fi"#.to_owned(),
-    r#"  [ "$(date +%s)" -ge "$end" ] && { echo W; exit 0; }"#.to_owned(),
-    "  sleep 0.05".to_owned(),
+    r#"  turns=$((turns + 1))"#.to_owned(),
+    r#"  if [ "$turns" -ge 5 ]; then"#.to_owned(),
+    r#"    turns=0"#.to_owned(),
+    r#"    if { flock -n -s 8; } 2>/dev/null 8< "$c.lock" && [ ! -f "$c.code" ]; then echo G; exit 0; fi"#.to_owned(),
+    r#"    [ "$(date +%s)" -ge "$end" ] && { echo W; exit 0; }"#.to_owned(),
+    "  fi".to_owned(),
+    r#"  sleep "$pause""#.to_owned(),
     "done".to_owned(),
   ]
   .join("\n")
@@ -504,8 +516,8 @@ impl Drop for Call {
 pub enum Piece {
   /// The speech server's own `Speech-Timing` header, as it wrote it.
   Timing(String),
-  /// The next bytes of a 2xx answer's body.
-  Data(Vec<u8>),
+  /// The next bytes of a 2xx answer's body, and when the node last wrote them (Unix ms), where it said.
+  Data(Vec<u8>, Option<u64>),
   /// An answer that is not a 2xx: its status and the start of its body. It ends the call.
   Refused { status: u16, said: String },
 }
@@ -530,7 +542,14 @@ fn said(line: &str) -> Option<Said> {
 
   match tag {
     "T" => Some(Said::Piece(Piece::Timing(rest.trim().to_owned()))),
-    "B" => STANDARD.decode(rest.trim()).ok().map(|bytes| Said::Piece(Piece::Data(bytes))),
+    "B" => {
+      let (written, bytes) = rest.split_once(' ')?;
+
+      STANDARD
+        .decode(bytes.trim())
+        .ok()
+        .map(|bytes| Said::Piece(Piece::Data(bytes, written.parse().ok())))
+    }
     "E" => {
       let mut words = rest.splitn(3, ' ');
 
@@ -738,13 +757,13 @@ impl Relay<'_> {
         }
 
         match said {
-          Said::Piece(Piece::Data(bytes)) => {
+          Said::Piece(Piece::Data(bytes, written)) => {
             offset += bytes.len() as u64;
             *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = shell.clocks.now();
 
             match self.sound.take(&bytes) {
               Ok(fresh) if !fresh.is_empty() => {
-                let _ = sender.send(Ok(Piece::Data(fresh)));
+                let _ = sender.send(Ok(Piece::Data(fresh, written)));
               }
               Ok(_) => {}
               Err(why) => broken_sound = Some(why),
@@ -855,7 +874,7 @@ pub async fn speech_on_node(
 
   while let Some(piece) = pieces.recv().await {
     match piece? {
-      Piece::Data(bytes) => sound.extend_from_slice(&bytes),
+      Piece::Data(bytes, _) => sound.extend_from_slice(&bytes),
       Piece::Refused { status, said } => return Ok((status, said.into_bytes())),
       Piece::Timing(_) => {}
     }

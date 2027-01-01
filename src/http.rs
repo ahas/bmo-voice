@@ -184,6 +184,7 @@ pub fn router(served: Served) -> Router {
     .route("/briefings/{briefingId}/line", post(briefings::name_line))
     .route("/briefings/{briefingId}/stop", post(briefings::stop_briefing))
     .route("/briefings/{briefingId}/sound", get(briefings::briefing_sound))
+    .route("/briefings/{briefingId}/pieces", get(briefings::briefing_piece))
     .route("/briefings/{briefingId}/heard", put(briefings::hear_briefing))
     .route("/live-talks", get(live_talks::live_talks))
     .route("/transcriptions", post(transcriptions::create_transcription))

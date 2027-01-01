@@ -21,7 +21,7 @@ HOP = 2048
 # a block its decoding starts from.
 BLOCK_FRAMES = 11
 FIRST_FRAMES = 4
-FIRST_S = 0.5
+FIRST_S = 1.5
 LEFT_FRAMES = 8
 # About 10 s: what of a reading the next bundle carries on from.
 CARRY_FRAMES = round(10 * RATE / HOP)
