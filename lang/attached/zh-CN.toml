@@ -1,5 +1,0 @@
-# What the console shows of this service, stated in its attachment (bmo-app-sdk's `docs/attach.md`).
-[words]
-"removal.unit" = "语音"
-"removal.kind.speechServices" = "语音服务"
-"removal.kind.voices" = "声音"
