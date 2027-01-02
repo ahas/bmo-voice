@@ -70,6 +70,8 @@ pub(crate) struct Server {
   pub(crate) takes_no_names: AtomicBool,
   /// Set where the server is one that takes a WAV alone, with no lines said before it.
   pub(crate) takes_no_lines: AtomicBool,
+  /// Set where the server is one that takes no `before`.
+  pub(crate) takes_no_before: AtomicBool,
   /// Set where the server is one that takes no `heard`.
   pub(crate) takes_no_heard: AtomicBool,
   /// Set where the server is one that takes no `spoken`.
@@ -80,6 +82,8 @@ pub(crate) struct Server {
   pub(crate) names_language: Mutex<Option<String>>,
   /// Whether that language is sure, where the server says.
   pub(crate) language_sure: Mutex<Option<bool>>,
+  /// Whether another language than the spoken one is clear, where the server says.
+  pub(crate) language_clear: Mutex<Option<bool>>,
   /// What a hearing says of a WAV of at least so many bytes, the shortest first; "heard" where none is named.
   pub(crate) says: Mutex<Vec<(usize, &'static str)>>,
 }
@@ -120,6 +124,11 @@ async fn hearing(
     return (StatusCode::BAD_REQUEST, "a hearing's query names no language spoken").into_response();
   }
 
+  if server.takes_no_before.load(Ordering::SeqCst) && String::from_utf8_lossy(&sound).contains("\"before\"")
+  {
+    return (StatusCode::BAD_REQUEST, "a JSON hearing is {audio, lines}").into_response();
+  }
+
   if server.takes_no_lines.load(Ordering::SeqCst) && kind == "application/json" {
     return (StatusCode::BAD_REQUEST, "a sound to hear is a WAV").into_response();
   }
@@ -144,6 +153,10 @@ async fn hearing(
 
   if let Some(sure) = *server.language_sure.lock().unwrap() {
     heard["languageSure"] = sure.into();
+  }
+
+  if let Some(clear) = *server.language_clear.lock().unwrap() {
+    heard["languageClear"] = clear.into();
   }
 
   if let Some(likely) = *server.words_likely.lock().unwrap() {

@@ -11,7 +11,7 @@ Every request carries the server's bearer token:
   as soon as it is made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON.
   A `language` is the two or three letters of the line's language, `und` where nothing names it;
 - `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&heard=<code>&names=<name,...>&spoken=<code>`: a WAV body
-  answered as `{text, seconds, language?, languageSure?, wordsLikely?, timings}`, the text empty where the sound holds
+  answered as `{text, seconds, language?, languageSure?, wordsLikely?, languageClear?, timings}`, the text empty where the sound holds
   nothing to hear; without a
   `language` the model names the one it hears, and the answer's `language` is its English name; `languageSure` says
   whether that name can be relied on, always so where the query gave it; a `prefix` is what was heard of the sound's
@@ -20,9 +20,13 @@ Every request carries the server's bearer token:
   another; `names` are names to listen for in a sound of up to 3 s, written only where the sound bears them; a sound of
   up to 3 s is answered empty where the model hears no words in it. The body may also be JSON, `{audio, lines}`: the WAV in
   base64 and up to 3 lines of up to 200 characters said just before, which a sound of up to 3 s is heard after and
-  nothing keeps; `spoken`, taken without a `language`, is the language the speaker was last surely heard in, which such
+  nothing keeps; beside them `before: {audio, text}`, taken with `spoken`, is a WAV of up to 5 s and the up to 200
+  characters the speaker last said in it, which a short sound not clearly in another language may be heard to go on
+  from, neither kept nor journalled; `spoken`, taken without a `language`, is the language the speaker was last surely heard in, which such
   a sound may be written in; where its language stays unsure, `wordsLikely` says whether the words written without
   what was said before are likely and those written after it are the same, letter case, punctuation and spacing aside;
+  where a short sound heard after lines or names is surely in another language than `spoken`, `languageClear` says
+  whether its name stands clearly above that of `spoken`;
 - `POST /v1/audio/alignments` `{audio, units}`: a WAV or OGG/Opus in base64 and the words said in it, in order, answered
   as `{marks: [{text, start_ms, end_ms}]}`, the aligner's (`voice-aligner.py`) on the processor; a sound that cannot be
   read is a 422 `unreadable-sound` and an aligner that cannot be asked a 503 `aligner-away`;
@@ -144,6 +148,9 @@ SHORT_SECONDS = 3
 # language is left only for one named that far above the next.
 OWN_SECONDS = 1.6
 OWN_GAP = 0.5
+# A short sound surely named another language than the one spoken is clearly another where its name's log probability,
+# after what was said before, stands this far above the spoken one's.
+CLEAR_GAP = 2.0
 # A naming alone is sure where the sound's seconds squared, times that gap with MOST_NAME_GAP of it at most, passes
 # SURE_STRENGTH; seconds over SURE_SECONDS count as that many.
 MOST_NAME_GAP = 8
@@ -156,6 +163,11 @@ LIKELY_AT_LEAST = -0.15
 # The most lines a sound is heard after, and the most characters of each.
 MOST_LINES = 3
 MOST_LINE = 200
+# The longest sound a short one may be heard as going on from.
+MOST_BEFORE_SECONDS = 5
+# The least probability that what was said before goes on with a short sound's words in the language spoken for them to
+# be taken over those of another it is not clearly in.
+GOES_ON_AT_LEAST = 0.5
 # The tokens an answer ends on.
 END_TOKEN, TEXT_END_TOKEN = "<|im_end|>", "<|endoftext|>"
 # An answer opens `language <name><asr_text>`, the name `None` where it hears no speech.
@@ -570,28 +582,42 @@ def mono_sound(raw: bytes, formats: tuple[str, ...], refused: Refused):
     return sound if rate == HEAR_RATE else soxr.resample(sound, rate, HEAR_RATE)
 
 
-def heard_body(raw: bytes) -> tuple[bytes, list[str]]:
-    """A hearing's JSON body as its WAV and the lines said before, each made one line free of the model's marks."""
-    refused = Refused(400, "bad-request", f"a JSON hearing is {{audio, lines}}: a WAV in base64 and up to {MOST_LINES} "
-                                          f"lines of up to {MOST_LINE} characters")
+def heard_body(raw: bytes) -> tuple[bytes, list[str], tuple[bytes, str] | None]:
+    """A hearing's JSON body as its WAV, the lines said before and, where it has one, the WAV and words its voice last
+    said, each text made one line free of the model's marks."""
+    refused = Refused(400, "bad-request", f"a JSON hearing is {{audio, lines, before?}}: a WAV in base64, up to "
+                                          f"{MOST_LINES} lines of up to {MOST_LINE} characters and, before, "
+                                          f"{{audio, text}} of as many characters")
+
+    def plain(line) -> str:
+        if not isinstance(line, str) or len(line) > MOST_LINE:
+            raise refused
+
+        return " ".join(line.split()).replace("<|", "<")
 
     try:
         body = json.loads(raw)
 
-        if not isinstance(body, dict) or set(body) != {"audio", "lines"}:
+        if not isinstance(body, dict) or set(body) - {"before"} != {"audio", "lines"}:
             raise refused
 
-        sound, lines = base64.b64decode(body["audio"], validate=True), body["lines"]
+        sound, lines, before = base64.b64decode(body["audio"], validate=True), body["lines"], body.get("before")
+
+        if "before" in body:
+            if not isinstance(before, dict) or set(before) != {"audio", "text"}:
+                raise refused
+
+            before = base64.b64decode(before["audio"], validate=True), plain(before["text"])
+
+            if not before[1]:
+                raise refused
     except (ValueError, TypeError):
         raise refused from None
 
-    if not isinstance(lines, list) or len(lines) > MOST_LINES \
-            or not all(isinstance(line, str) and len(line) <= MOST_LINE for line in lines):
+    if not isinstance(lines, list) or len(lines) > MOST_LINES:
         raise refused
 
-    lines = [" ".join(line.split()).replace("<|", "<") for line in lines]
-
-    return sound, [line for line in lines if line]
+    return sound, [line for line in map(plain, lines) if line], before
 
 
 def aligned_body(raw: bytes) -> tuple[bytes, list[str]]:
@@ -703,10 +729,11 @@ class Hearer:
 
     def hear(self, sound, language: str | None, prefix: str | None = None, names: list[str] | None = None,
              lines: list[str] | None = None, heard_in: str | None = None,
-             spoken: str | None = None) -> tuple[str, str | None, bool, bool | None, str]:
+             spoken: str | None = None,
+             before: tuple | None = None) -> tuple[str, str | None, bool, bool | None, bool | None, str]:
         """The sound's words, their language's English name where one is known, whether that language is sure, whether
-        the words are likely, told of a short sound heard after lines or names whose language is unsure, and the device
-        they were heard on. A held card is asked to carry on first, as before a piece, so a resting turn is not
+        the words are likely, told of a short sound heard after lines or names whose language is unsure, whether a short
+        sound surely in another language than the one `spoken` is clearly so, and the device they were heard on. A held card is asked to carry on first, as before a piece, so a resting turn is not
         taken for an idle one. A language given starts the answer in it; otherwise the model names one, which for a
         short sound is weighed against the one it names after the lines and names. The words of a short sound of an unsure
         language are likely where the answer made without them is, token for token, and the one made after them holds the
@@ -714,7 +741,9 @@ class Hearer:
         sound's start, in the given language or in `heard_in`: the answer goes on from it unless the sound is clearly
         named another, and the words handed back are both. A short sound is answered empty where no words are heard in it, and where
         lines said before or names to listen for are given, a second answer is made after them beside the first; where
-        the two name other languages, the one `spoken` last is written in before the context's."""
+        the two name other languages, the one `spoken` last is written in before the context's. Where both name one
+        other than it, not clearly, and `before` holds the sound and words the speaker last said, the sound is written
+        in the language spoken too, and that answer is taken where those words likely go on with it."""
         from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
 
         import torch
@@ -739,22 +768,22 @@ class Hearer:
 
         def taken(answers, logits, name: str | None, sure: bool, start: list[int]):
             if short and self._wordless(logits, 0, answers[0]):
-                return "", name, sure, None
+                return "", name, sure, None, None
 
             if not context:
-                return self._words([start + answers[0]])[0], name, sure, None
+                return self._words([start + answers[0]])[0], name, sure, None, None
 
             plain, followed = self._words(answers[:2])
             likely = None if sure else same_words(plain, followed) and self._words_likely(logits, answers[0])
 
             if likely:
-                return plain, name, sure, likely
+                return plain, name, sure, likely, None
 
             short_by = self._likelihood(logits, 0, answers[0]) - self._likelihood(logits, 1, answers[1])
 
             words = followed if short_by <= most_short(plain, followed, names, bool(lines)) else plain
 
-            return words, name, sure, likely
+            return words, name, sure, likely, None
 
         def lead(chances: dict[str, float], name: str) -> float:
             return chances[name] - sorted(chances.values())[-2]
@@ -783,7 +812,7 @@ class Hearer:
             plain = max(bare, key=bare.get)
 
             if plain == NO_LANGUAGE:
-                return "", None, False, None
+                return "", None, False, None, None
 
             other = max(chances[1], key=chances[1].get) if context else NO_LANGUAGE
             gap = lead(bare, plain)
@@ -797,14 +826,34 @@ class Hearer:
                 name, sure = own or other, False
 
             start = kept if name == heard_in else []
-            inputs = self._go_on(model, inputs, cache, per_language, [written(name, start)] * len(per_language))
+            rows, endings = per_language, [written(name, start)] * len(per_language)
+            # Both hearings name another language than the spoken one, not clearly.
+            doubted = (before is not None and own is not None and other == plain != own
+                       and chances[1][plain] - chances[1][own] < CLEAR_GAP)
+
+            if doubted:
+                rows, endings = [*rows, 0], [*endings, written(own, [])]
+
+            inputs = self._go_on(model, inputs, cache, rows, endings)
             likely = None if short else Likely()
             answers, logits = decode(model, inputs, cache, likely)
 
             if likely:
                 sure = sure or worded(gap, answers[0], likely)
 
-            return taken(answers, logits, name, sure, start)
+            words, _, sure, likely, clear = taken(answers, logits, name, sure, start)
+
+            if doubted and words:
+                spoken_words = self._words([answers[-1]])[0]
+
+                if spoken_words and not same_words(words, spoken_words) \
+                        and self._goes_on(model, sound, before, own, spoken_words):
+                    return spoken_words, own, True, None, None
+
+            if words and sure and own and name != own:
+                clear = chances[1][name] - chances[1][own] >= CLEAR_GAP
+
+            return words, name, sure, likely, clear
 
         def in_the_heard(model):
             # The language heard and the prefix are written on at once, and one pass over the whole of it names the
@@ -856,6 +905,37 @@ class Hearer:
         with self.processor_lock:
             return *take(self.processor_copy), "processor"
 
+    def _goes_on(self, model, sound, before: tuple, language: str, text: str) -> bool:
+        """Whether what was said before likely goes on with these words in the sound: by the probability, the end
+        included, of the words after it, written on with a space or without, the two sounds heard as one."""
+        import torch
+
+        earlier, said = before
+        head = f"{self.turn}language {language}<asr_text>{said}"
+        inputs = self._inputs(model, np.concatenate([earlier, sound]), [head] * 2)
+        endings = [[*self.cutter.encode(words, add_special_tokens=False), self.end] for words in (f" {text}", text)]
+        longer = {**inputs, **self._written(model, inputs, [0, 1], endings)}
+
+        with torch.inference_mode():
+            scores = model(**longer, position_ids=self._positions(longer), use_cache=False).logits
+
+        width, longest = len(longer["input_ids"][0]), max(map(len, endings))
+        odds = []
+
+        for row, ending in enumerate(endings):
+            # The first token follows the prompt's last, which the padding parts it from where this ending is short.
+            places = [width - longest - 1, *range(width - len(ending), width - 1)]
+            chances = scores[row][places].float().log_softmax(-1)
+            odds.append(sum(float(chances[at][token]) for at, token in enumerate(ending)))
+
+        return float(np.logaddexp(*odds)) >= math.log(GOES_ON_AT_LEAST)
+
+    def _positions(self, inputs):
+        """Each row numbered from its own start, as a decoding that goes on from a cache numbers it."""
+        mask = inputs["attention_mask"]
+
+        return (mask.cumsum(-1) - 1) * mask
+
     def _kept(self, prefix: str) -> list[int]:
         """The tokens of a prefix the answer goes on from: all but its last ones, and more where a character would
         be left cut."""
@@ -898,13 +978,10 @@ class Hearer:
         model keeps of the prompts, and each prompt's logits at its end."""
         import torch
 
-        # Each row is numbered from its own start, as the decoding that goes on from this cache numbers it.
-        mask = inputs["attention_mask"]
-        positions = (mask.cumsum(-1) - 1) * mask
         kept = 1 if place is None else torch.tensor([place, len(inputs["input_ids"][0]) - 1], device=model.device)
 
         with torch.inference_mode():
-            named = model(**inputs, position_ids=positions, use_cache=True, logits_to_keep=kept)
+            named = model(**inputs, position_ids=self._positions(inputs), use_cache=True, logits_to_keep=kept)
 
         rows = named.logits[:, 0].float().log_softmax(-1)
 
@@ -1776,18 +1853,29 @@ class Service:
         if prefix is not None and language is None and heard is None:
             raise Refused(400, "bad-request", "a hearing with a prefix names its language or the one it was heard in")
 
-        raw, lines = heard_body(raw) if kind == "application/json" else (raw, [])
+        raw, lines, before = heard_body(raw) if kind == "application/json" else (raw, [], None)
 
-        sound = mono_sound(raw, ("WAV", "WAVEX"), Refused(400, "bad-request", "a sound to hear is a WAV"))
-        text, name, sure, likely, device, began = "", None, False, None, "none", time.monotonic()
+        if before is not None and spoken is None:
+            raise Refused(400, "bad-request", "what was said before goes with the language spoken")
+
+        unread = Refused(400, "bad-request", "a sound to hear is a WAV")
+        sound = mono_sound(raw, ("WAV", "WAVEX"), unread)
+
+        if before is not None:
+            before = mono_sound(before[0], ("WAV", "WAVEX"), unread), before[1]
+
+            if len(before[0]) > MOST_BEFORE_SECONDS * HEAR_RATE:
+                raise Refused(400, "bad-request", f"what was said before holds at most {MOST_BEFORE_SECONDS} s")
+
+        text, name, sure, likely, clear, device, began = "", None, False, None, None, "none", time.monotonic()
 
         if not silent(sound):
             if self.card_allowed:
                 self.card.want()
 
             try:
-                text, name, sure, likely, device = self.hearer.hear(
-                    sound, language, prefix, names, lines, heard, spoken)
+                text, name, sure, likely, clear, device = self.hearer.hear(
+                    sound, language, prefix, names, lines, heard, spoken, before)
             except ValueError as why:
                 raise Refused(400, "bad-request", str(why)) from None
             except Exception as failure:
@@ -1803,6 +1891,7 @@ class Service:
         return {"text": text, "seconds": round(len(sound) / HEAR_RATE, 3),
                 **({"language": name, "languageSure": sure} if name else {}),
                 **({} if likely is None else {"wordsLikely": likely}),
+                **({} if clear is None else {"languageClear": clear}),
                 "timings": {"hearMs": hear_ms, "device": device}}
 
     def align(self, raw: bytes) -> dict:

@@ -68,6 +68,8 @@ pub struct Cut {
   pub lull: Option<u64>,
   /// Whether another voice spoke after its own fell silent, so that sound heard past its end holds other words.
   pub mixed: bool,
+  /// Whether its sound holds speech not known to be its voice's: another voice's, or one no number is given to.
+  pub shared: bool,
   /// The number of the voice it is.
   pub owner: u32,
   /// The frames of its sound in which that voice speaks.
@@ -309,6 +311,7 @@ impl Parts {
           unfinished: false,
           lull: lull.take_if(|lull| *lull < to),
           mixed: true,
+          shared: self.shared(open.owner, from, to),
           owner: open.owner,
           spoken,
           alone: self.alone_of(open.owner, from, to, |voices| voices.len() == 1),
@@ -596,6 +599,7 @@ impl Parts {
     let from = self.from;
     let own = self.spoken(open.owner, at);
     let alone = self.alone_of(open.owner, from, at, |_| true);
+    let shared = self.shared(open.owner, from, at);
     let mut samples = self.samples();
 
     samples.truncate(self.frame(at) * FRAME_SAMPLES);
@@ -608,6 +612,7 @@ impl Parts {
       unfinished,
       lull,
       mixed,
+      shared,
       owner: open.owner,
       spoken: own,
       alone,
@@ -615,6 +620,13 @@ impl Parts {
       opening: self.openings(open.owner),
       began: open.began,
       ended: open.ended,
+    })
+  }
+
+  // Whether a frame from `from` to `to` holds speech of another than `voice`, or of nobody known.
+  fn shared(&self, voice: u32, from: u64, to: u64) -> bool {
+    (self.frame(from)..self.frame(to)).any(|at| {
+      self.unnumbered[at] || self.others[at] || self.voices[at].iter().any(|&other| other != voice)
     })
   }
 

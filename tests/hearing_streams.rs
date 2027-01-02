@@ -270,6 +270,22 @@ fn heard_after(server: &Server) -> Vec<(usize, Option<Value>)> {
     .collect()
 }
 
+// What the last hearing asked went with as said before: the samples of its WAV and its words.
+fn went_before(server: &Server) -> Option<(usize, String)> {
+  let heard = server.heard.lock().unwrap();
+  let (kind, _, body) = heard.last().expect("something was heard");
+
+  if kind != "application/json" {
+    return None;
+  }
+
+  let body: Value = serde_json::from_slice(body).expect("a JSON hearing");
+  let before = body.get("before")?;
+  let wav = STANDARD.decode(before["audio"].as_str().expect("its sound")).expect("in base64");
+
+  Some(((wav.len() - 44) / 2, before["text"].as_str().expect("its words").to_owned()))
+}
+
 async fn said_before(socket: &mut Socket, lines: &[&str]) {
   socket
     .send(Message::text(json!({ "lines": lines }).to_string()))
@@ -1124,6 +1140,133 @@ async fn a_short_sound_goes_with_the_language_its_voice_was_surely_heard_in() {
 
   assert_eq!(part["text"], "heard", "{part}");
   assert!(asked.iter().any(|(query, _)| !query.contains("spoken=")), "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_language_not_clearly_another_takes_over_only_where_the_next_part_is_in_it_too() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  *stand.server.language_sure.lock().unwrap() = Some(true);
+
+  // What each part says, what it is heard in and whether clearly, and the language and own line it goes with.
+  for (says, language, clear, spoken, own) in [
+    ("one", "Korean", None, None, "The kettle is on."),
+    ("two", "English", Some(false), Some("Korean"), "one"),
+    ("three", "Korean", None, Some("Korean"), "one"),
+    ("four", "English", Some(false), Some("Korean"), "three"),
+    ("five", "English", Some(false), Some("Korean"), "three"),
+    ("six", "Korean", Some(false), Some("English"), "five"),
+    ("seven", "Korean", Some(true), Some("English"), "five"),
+    ("eight", "English", None, Some("Korean"), "seven"),
+    ("nine", "English", None, Some("English"), "eight"),
+  ] {
+    *stand.server.says.lock().unwrap() = vec![(0, says)];
+    *stand.server.names_language.lock().unwrap() = Some(language.to_owned());
+    *stand.server.language_clear.lock().unwrap() = clear;
+
+    let (part, asked) = said_part(&stand, &mut socket, 400, FIRST).await;
+
+    assert_eq!(part["text"], says, "{part}");
+
+    for (query, lines) in asked {
+      let first = lines.as_ref().and_then(|lines| lines[0].as_str());
+
+      assert_eq!(first, Some(own), "{says} {lines:?}");
+      assert!(
+        spoken.is_none_or(|spoken| query.contains(&format!("spoken={spoken}"))),
+        "{says} {query}"
+      );
+    }
+  }
+}
+
+// Says `ms` of `who`, heard as `says`, and answers what its hearing went with as said before.
+async fn said_as(
+  stand: &Stand,
+  socket: &mut Socket,
+  ms: usize,
+  who: i16,
+  says: &'static str,
+) -> Option<String> {
+  *stand.server.says.lock().unwrap() = vec![(0, says)];
+
+  let (part, _) = said_part(stand, socket, ms, who).await;
+
+  assert_eq!(part["text"], says, "{part}");
+
+  went_before(&stand.server).map(|(samples, text)| {
+    assert!((25_600..=80_000).contains(&samples), "{text}: {samples}");
+
+    text
+  })
+}
+
+#[tokio::test]
+async fn a_short_sound_goes_with_the_sound_its_own_voice_last_said_in_the_language_spoken() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+  let spoken = |language: &str| *stand.server.names_language.lock().unwrap() = Some(language.to_owned());
+
+  spoken("Korean");
+  *stand.server.language_sure.lock().unwrap() = Some(true);
+
+  assert_eq!(said_as(&stand, &mut socket, 2_000, FIRST, "a long one").await, None);
+  assert_eq!(
+    said_as(&stand, &mut socket, 400, FIRST, "a short one").await.as_deref(),
+    Some("a long one")
+  );
+  // Neither a short part nor one too long takes the place of the one kept, and another voice has none of it.
+  assert_eq!(said_as(&stand, &mut socket, 400, SECOND, "theirs").await, None);
+  assert_eq!(said_as(&stand, &mut socket, 6_000, FIRST, "too long a one").await, None);
+  assert_eq!(
+    said_as(&stand, &mut socket, 400, FIRST, "short again").await.as_deref(),
+    Some("a long one")
+  );
+  assert_eq!(said_as(&stand, &mut socket, 2_000, SECOND, "their long one").await, None);
+  assert_eq!(
+    said_as(&stand, &mut socket, 400, SECOND, "theirs again").await.as_deref(),
+    Some("their long one")
+  );
+  assert_eq!(
+    said_as(&stand, &mut socket, 400, FIRST, "first again").await.as_deref(),
+    Some("a long one")
+  );
+
+  stand.server.takes_no_before.store(true, Ordering::SeqCst);
+  said_as(&stand, &mut socket, 400, FIRST, "still heard").await;
+  stand.server.takes_no_before.store(false, Ordering::SeqCst);
+
+  // The voice's language changing lets its sound go.
+  spoken("English");
+  said_as(&stand, &mut socket, 400, FIRST, "in another").await;
+  assert_eq!(said_as(&stand, &mut socket, 400, FIRST, "after it").await, None);
+
+  // It goes with the talk's socket.
+  let mut again = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  spoken("Korean");
+  said_as(&stand, &mut again, 400, SECOND, "anew").await;
+  assert_eq!(said_as(&stand, &mut again, 400, SECOND, "anew once more").await, None);
+}
+
+#[tokio::test]
+async fn a_part_another_voice_speaks_in_is_never_kept_to_be_sent_again() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  *stand.server.names_language.lock().unwrap() = Some("Korean".to_owned());
+  *stand.server.language_sure.lock().unwrap() = Some(true);
+  sound(&mut socket, 1_000, FIRST).await;
+  sound(&mut socket, 400, BOTH).await;
+  sound(&mut socket, 800, FIRST).await;
+  sound(&mut socket, 1_600, NOBODY).await;
+  until_silent(&mut socket).await;
+
+  assert_eq!(said_as(&stand, &mut socket, 400, FIRST, "a short one").await, None);
 }
 
 #[tokio::test]

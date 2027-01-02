@@ -4721,6 +4721,13 @@
             ],
             "description": "Whether the words of a short sound whose language is unsure are likely, where the speech server says."
           },
+          "languageClear": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a short sound surely in another language than the speaker's last is clearly so, where the speech server says; absent counts as true."
+          },
           "timings": {
             "description": "What the hearing took, stage by stage."
           },

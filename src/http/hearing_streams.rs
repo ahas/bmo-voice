@@ -24,7 +24,7 @@ use super::speech_services::{self, Reached};
 use super::talk_words::PartWords;
 use super::{Refused, Served, query_of};
 use crate::callers;
-use crate::context::Context;
+use crate::context::{Clocks, Context};
 use crate::policy::{POLICY, TalkPolicy};
 use crate::script::convert;
 use crate::script::laughter::Noises;
@@ -53,6 +53,9 @@ const MOST_SHORT: u64 = 3_000 * PER_MS;
 const MOST_LINES: usize = 3;
 const MOST_LINE: usize = 200;
 /// The sound between two tellings that no part holds any before it, while nobody speaks.
+/// The sound of a part kept for its voice's next short ones to go on from: no shorter, and no longer than the
+/// speech server takes.
+const BEFORE_SOUND: std::ops::RangeInclusive<u64> = 1_600 * PER_MS..=5_000 * PER_MS;
 const QUIET_EVERY: u64 = 5_000 * PER_MS;
 /// The least between two lines the log is told of one lag.
 const BEHIND_EVERY: Duration = Duration::from_secs(10);
@@ -286,6 +289,8 @@ struct Words {
   language: Option<String>,
   /// Whether that language can be relied on, where the ear says.
   language_sure: Option<bool>,
+  /// Whether a short sound surely in another language than the one spoken is clearly so, where the ear says.
+  language_clear: Option<bool>,
   /// Whether the words can be passed on. Not those in an unsure language of a short sound heard after lines or names,
   /// nor of a long one unless that language is the one last heard surely.
   words_sure: bool,
@@ -297,6 +302,57 @@ struct Words {
 struct Onward {
   heard: Option<String>,
   prefix: String,
+}
+
+// What the speech server on the node hears in a WAV. One not up to date refuses what it does not take, which is
+// left out a part at a time so the sound is still heard; also answers whether lines or names went with the answer.
+async fn heard_down(
+  clocks: &Clocks,
+  address: &str,
+  granted: &Granted,
+  wav: &[u8],
+  mut beside: api::Asked<'_>,
+) -> (Result<Vec<u8>, api::Unspoken>, bool) {
+  let hear = async |beside| api::hear(clocks, address, &granted.shell, wav.to_vec(), beside).await;
+  let mut heard = hear(beside).await;
+  let refused = |heard: &Result<Vec<u8>, api::Unspoken>| {
+    heard.as_ref().is_err_and(|why| why.status == Some(StatusCode::BAD_REQUEST))
+  };
+  let node = &granted.node;
+
+  if beside.before.is_some() && refused(&heard) {
+    eprintln!(
+      "voice: the speech server on {node} refused what was said before, so none goes with the part"
+    );
+    beside.before = None;
+    heard = hear(beside).await;
+  }
+
+  if beside.spoken.is_some() && refused(&heard) {
+    eprintln!("voice: the speech server on {node} refused the language spoken, so none goes with the part");
+    beside.spoken = None;
+    heard = hear(beside).await;
+  }
+
+  if beside.heard.is_some() && refused(&heard) {
+    eprintln!("voice: the speech server on {node} refused the language heard, so the part is heard afresh");
+    (beside.prefix, beside.heard) = (None, None);
+    heard = hear(beside).await;
+  }
+
+  if !beside.lines.is_empty() && refused(&heard) {
+    eprintln!("voice: the speech server on {node} refused the lines, so none go with the part");
+    beside.lines = &[];
+    heard = hear(beside).await;
+  }
+
+  if !beside.names.is_empty() && refused(&heard) {
+    eprintln!("voice: the speech server on {node} refused the names, so none are listened for");
+    (beside.names, beside.lines) = (&[], &[]);
+    heard = hear(beside).await;
+  }
+
+  (heard, !beside.names.is_empty() || !beside.lines.is_empty())
 }
 
 type Hearing<'a> = Shared<BoxFuture<'a, Result<Words, Unheard>>>;
@@ -344,6 +400,8 @@ struct Settled<'a> {
   opening: u64,
   /// Where each lull its voice went on after began, and the hearing made at it.
   pauses: Vec<(u64, Hearing<'a>)>,
+  /// Its sound, where it is its voice's alone and of a length to be kept.
+  sound: Option<Vec<i16>>,
 }
 
 // What the part being said has had heard of it.
@@ -387,6 +445,10 @@ struct Talk<'a> {
   /// The language each voice was last surely heard in, and the one last surely heard from anyone.
   last_languages: HashMap<Tracked, String>,
   last_language: Option<String>,
+  /// The other language each voice's last part was surely but not clearly in, which its next one confirms.
+  unconfirmed: HashMap<Tracked, String>,
+  /// The latest such sound and words of each voice's language, held here alone and let go with the talk.
+  last_said: HashMap<Tracked, Arc<api::Before>>,
   /// The tracker that numbers the voices heard.
   tracker: u64,
   /// The language codes the model that tells the words so far takes; none where the talk has no such model.
@@ -539,6 +601,49 @@ impl<'a> Talk<'a> {
     .boxed()
   }
 
+  // What the next hearings go on from after a part of `voice`. A line whose language is in doubt would lead the next
+  // short sound of its voice the same way, so nothing of it is carried; nor of one surely but not clearly in another
+  // language than the voice spoke, unless its part before was in that language too.
+  fn carry(&mut self, voice: Tracked, text: &str, words: &Words, sound: Option<&[i16]>) {
+    let unconfirmed = self.unconfirmed.remove(&voice);
+
+    if words.language_sure == Some(false) {
+      return;
+    }
+
+    if let Some(language) = &words.language {
+      let spoken = self.last_languages.get(&voice).or(self.last_language.as_ref());
+
+      if words.language_clear == Some(false)
+        && spoken != Some(language)
+        && unconfirmed.as_ref() != Some(language)
+      {
+        self.unconfirmed.insert(voice, language.clone());
+
+        return;
+      }
+
+      if self.last_languages.get(&voice) != Some(language) {
+        self.last_said.remove(&voice);
+      }
+
+      // The words as heard, not as put right, are what the sound says to the ear.
+      if let Some(sound) = sound
+        && words.words_sure
+        && words.text.chars().count() <= MOST_LINE
+      {
+        let (wav, text) = (turn::wav(sound), words.text.clone());
+
+        self.last_said.insert(voice, Arc::new(api::Before { wav, text }));
+      }
+
+      self.last_languages.insert(voice, language.clone());
+      self.last_language = Some(language.clone());
+    }
+
+    self.last_lines.insert(voice, text.chars().take(MOST_LINE).collect());
+  }
+
   // The lines a sound of `samples` of the voice `number` is heard after: none for a long one, else that voice's last
   // line and as many of the latest lines told as there is room for.
   fn lines_for(&self, samples: usize, number: Option<u32>) -> Vec<String> {
@@ -583,6 +688,13 @@ impl<'a> Talk<'a> {
           .or(self.last_language.as_ref())
           .cloned();
         let short = samples as u64 <= MOST_SHORT;
+        let before = number.filter(|_| short).and_then(|number| {
+          self.last_said.get(&Tracked {
+            tracker: self.tracker,
+            number,
+          })
+        });
+        let before = before.cloned();
 
         async move {
           let waited = Instant::now();
@@ -592,56 +704,19 @@ impl<'a> Talk<'a> {
           };
           let card_wait_ms = waited.elapsed().as_millis() as u64;
           let called = Instant::now();
-          let hear = async |onward: Option<&Onward>, names: &[String], lines: &[String], spoken: Option<&str>| {
-            let beside = api::Asked {
-              language: asked.language.as_deref(),
-              prefix: onward.map(|onward| onward.prefix.as_str()),
-              heard: onward.and_then(|onward| onward.heard.as_deref()),
-              names,
-              lines,
-              spoken,
-            };
-
-            api::hear(&served.context.clocks, address, &granted.shell, wav.clone(), beside).await
+          let spoken = spoken_before.as_deref().filter(|_| short && asked.language.is_none());
+          let beside = api::Asked {
+            language: asked.language.as_deref(),
+            prefix: onward.as_ref().map(|onward| onward.prefix.as_str()),
+            heard: onward.as_ref().and_then(|onward| onward.heard.as_deref()),
+            names: &names,
+            lines: &lines,
+            spoken,
+            before: before.as_deref().filter(|_| spoken.is_some()),
           };
-          let refused = |heard: &Result<Vec<u8>, api::Unspoken>| {
-            heard.as_ref().is_err_and(|why| why.status == Some(StatusCode::BAD_REQUEST))
-          };
-          let mut onward = onward.as_ref();
-          let mut spoken = spoken_before.as_deref().filter(|_| short && asked.language.is_none());
-          let mut heard = hear(onward, &names, &lines, spoken).await;
-          // Whether lines or names went with the hearing that answered.
-          let mut after_context = !names.is_empty() || !lines.is_empty();
-
-          // A node whose speech server is not up to date refuses `spoken`, `heard`, `lines` or `names`, and the part is
-          // still to be heard.
-          if spoken.is_some() && refused(&heard) {
-            eprintln!("voice: the speech server on {} refused the language spoken, so none goes with the part", granted.node);
-            spoken = None;
-            heard = hear(onward, &names, &lines, spoken).await;
-          }
-
-          if onward.is_some_and(|onward| onward.heard.is_some()) && refused(&heard) {
-            eprintln!(
-              "voice: the speech server on {} refused the language heard, so the part is heard afresh",
-              granted.node
-            );
-            onward = None;
-            heard = hear(onward, &names, &lines, spoken).await;
-          }
-
-          if !lines.is_empty() && refused(&heard) {
-            eprintln!("voice: the speech server on {} refused the lines, so none go with the part", granted.node);
-            heard = hear(onward, &names, &[], spoken).await;
-            after_context = !names.is_empty();
-          }
-
-          if !names.is_empty() && refused(&heard) {
-            eprintln!("voice: the speech server on {} refused the names, so none are listened for", granted.node);
-            heard = hear(onward, &[], &[], spoken).await;
-            after_context = false;
-          }
-
+          // Whether lines or names went with the hearing that answered is told beside it.
+          let (heard, after_context) =
+            heard_down(&served.context.clocks, address, &granted, &wav, beside).await;
           let heard = heard.map_err(|why| Unheard::from(speech_api::refused(&granted.node, why)))?;
           let mut heard: crate::wire::Hearing = serde_json::from_slice(&heard).map_err(|why| {
             Refused::failed(format!("on {}: the speech server answered no hearing: {why}", granted.node))
@@ -669,6 +744,7 @@ impl<'a> Talk<'a> {
             text: heard.text,
             language: heard.language,
             language_sure: heard.language_sure,
+            language_clear: heard.language_clear,
             words_sure: !doubted,
             timings: heard.timings,
           })
@@ -692,6 +768,7 @@ impl<'a> Talk<'a> {
             text: text.trim().to_owned(),
             language: None,
             language_sure: None,
+            language_clear: None,
             words_sure: true,
             timings: json!({ "hearMs": called.elapsed().as_millis() as u64, "service": id, "provider": form }),
           })
@@ -1228,8 +1305,11 @@ impl<'a> Talk<'a> {
       opening,
       began,
       ended,
+      samples,
+      shared,
       ..
     } = cut;
+    let sound = (!shared && BEFORE_SOUND.contains(&(samples.len() as u64))).then_some(samples);
     let voice = Tracked {
       tracker: self.tracker,
       number: owner,
@@ -1260,6 +1340,7 @@ impl<'a> Talk<'a> {
           owner,
           opening,
           pauses,
+          sound,
         }
       }
       .boxed(),
@@ -1452,6 +1533,8 @@ async fn talk(
     last_lines: HashMap::new(),
     last_languages: HashMap::new(),
     last_language: None,
+    unconfirmed: HashMap::new(),
+    last_said: HashMap::new(),
     expected: Arc::new(
       asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
     ),
@@ -1616,15 +1699,7 @@ async fn talk(
               };
 
               talk.resting = more.then_some((id, settled.ended));
-              // A line whose language is in doubt would lead the next short sound of its voice the same way.
-              if words.language_sure != Some(false) {
-                talk.last_lines.insert(settled.voice, text.chars().take(MOST_LINE).collect());
-
-                if let Some(language) = &words.language {
-                  talk.last_languages.insert(settled.voice, language.clone());
-                  talk.last_language = Some(language.clone());
-                }
-              }
+              talk.carry(settled.voice, &text, &words, settled.sound.as_deref());
 
               let language = words
                 .language

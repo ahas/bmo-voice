@@ -175,6 +175,7 @@ pub(super) async fn hearings(
           seconds: *seconds,
           language: None,
           language_sure: None,
+          language_clear: None,
           timings: json!({ "hearMs": hear_ms, "service": id, "provider": reached.form }),
           speaker: None,
         })

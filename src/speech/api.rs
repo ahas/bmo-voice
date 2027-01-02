@@ -470,10 +470,19 @@ pub struct Asked<'a> {
   pub lines: &'a [String],
   /// The language the speaker was last surely heard in, where `language` names none.
   pub spoken: Option<&'a str>,
+  /// What the speaker last said in it, taken with `spoken` alone.
+  pub before: Option<&'a Before>,
+}
+
+/// A sound a voice said and the words heard in it, which a short sound of the voice may be heard to go on from.
+#[derive(Debug)]
+pub struct Before {
+  pub wav: Vec<u8>,
+  pub text: String,
 }
 
 /// What the speech server at `address` on a node hears in a WAV, its JSON answer as it wrote it, within the speech
-/// answer's clock. Lines make the body JSON, so they stand in no URL.
+/// answer's clock. What was said before makes the body JSON, so it stands in no URL.
 pub async fn hear(
   clocks: &Clocks,
   address: &str,
@@ -488,6 +497,7 @@ pub async fn hear(
     names,
     lines,
     spoken,
+    before,
   } = asked;
   let url = speech_url(address, "/v1/audio/transcriptions");
   let mut url = reqwest::Url::parse(&url).map_err(|why| silent(address, why))?;
@@ -507,13 +517,19 @@ pub async fn hear(
       .query_pairs_mut()
       .extend_pairs(asked.into_iter().filter_map(|(name, said)| Some((name, said?))));
   }
-  let body = if lines.is_empty() {
+  let body = if lines.is_empty() && before.is_none() {
     node::Sent {
       kind: "audio/wav",
       bytes: sound,
     }
   } else {
-    node::Sent::json(&json!({ "audio": BASE64.encode(sound), "lines": lines }))
+    let mut body = json!({ "audio": BASE64.encode(sound), "lines": lines });
+
+    if let Some(before) = before {
+      body["before"] = json!({ "audio": BASE64.encode(&before.wav), "text": before.text });
+    }
+
+    node::Sent::json(&body)
   };
   let asked = async {
     let (status, body) = node::speech_on_node(node, "POST", url.as_str(), Some(body), HEARING_AGAIN)

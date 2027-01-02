@@ -766,8 +766,14 @@ a written line as it is made. A fourth times the words of a kept sound.
   with `heard`, the language they were heard in, and it drops them where it now clearly hears another; a server that
   refuses `heard` hears the sound again from its start. A sound of up to 3 s goes with `spoken`, the language its
   voice, or for a voice not yet surely heard the talk, was last surely heard in; a server that refuses it hears the
-  sound again without it. What a service does with no language is under
-  「A registered speech service」.
+  sound again without it. A short part surely in another language than that, but not clearly so (`languageClear` false,
+  `docs/voice-plan.md`, 「The speech server」), is told as any part and moves neither the language nor the voice's line
+  that later sounds go with, unless the voice's next part is in that language too. It also goes with `before`, where
+  the voice itself has one: the sound and the words, as heard, of its latest part of 1.6 to 5 s that was passed on,
+  in the language it was surely heard in, that no other voice and no unnumbered speech stands in. The talk holds one for
+  each voice, in memory alone, lets it go when that voice's language changes and with the stream, and sends it in the
+  body of the node's call alone; a server that refuses it hears the sound without it. What a service does with no language
+  is under 「A registered speech service」.
 - **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is listened for as
   written, as every language's reading of it says and as the reading rules say it (`docs/voice-plan.md`,
   「How names are said」), repeats are dropped, and the spellings of the first four names that add one are listened for, in the words so far as in a part's. The speech server
@@ -783,7 +789,8 @@ a written line as it is made. A fourth times the words of a kept sound.
   leaves none. Any other text is passed over. A caller may put first the line the speaker was last heard saying in an
   earlier talk; as each message replaces the last, it sends that line again for as long as it should stand. The line
   counts among the 3, and is the first left out. A sound of up to 3 s goes to the speech server after the first 200
-  characters of the last part told of the same voice whose `languageSure` was not false, where the talk has one, and
+  characters of the last part told of the same voice whose `languageSure` was not false and that moved or kept its
+  language, where the talk has one, and
   then those lines, 3 in all, the oldest of the message's left out first; the part's words go with no message too
   (`docs/voice-plan.md`, 「The speech server」). The talk holds both in memory,
   puts them in no journal and no URL, and sends them in the body of the node's call alone, whose file on the node is

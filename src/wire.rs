@@ -350,6 +350,10 @@ pub struct Hearing {
   /// Whether the words of a short sound whose language is unsure are likely, where the speech server says.
   #[serde(default, rename = "wordsLikely", skip_serializing_if = "Option::is_none")]
   pub words_likely: Option<bool>,
+  /// Whether a short sound surely in another language than the speaker's last is clearly so, where the speech server
+  /// says; absent counts as true.
+  #[serde(default, rename = "languageClear", skip_serializing_if = "Option::is_none")]
+  pub language_clear: Option<bool>,
   /// What the hearing took, stage by stage.
   pub timings: Value,
   /// Who spoke, where the hearing named a talk and the speaker could be told apart; absent otherwise.

@@ -31,6 +31,7 @@ import importlib.util
 import io
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -677,12 +678,16 @@ class AutoModelForMultimodalLM(Model):
         if self.device == "cuda" and os.path.exists("hearer-full"):
             raise RuntimeError("CUDA out of memory")
 
-    def __call__(self, input_ids, attention_mask, prompt, prompts, samples, position_ids, use_cache, logits_to_keep):
+    def __call__(self, input_ids, attention_mask, prompt, prompts, samples, position_ids, use_cache,
+                 logits_to_keep=None):
         self.room()
 
         # The decoding that goes on from the cache numbers each row from its own start.
         for places, seen in zip(position_ids, attention_mask):
             assert places[seen == 1].tolist() == list(range(seen.sum())), "a padded row is numbered from the padding"
+
+        if not use_cache:
+            return self.going_on(input_ids, attention_mask, samples)
 
         # The names are weighed where the prompts end, or at the place asked, and the rest of each row is written on.
         written = [AutoProcessor.tokenizer.decode_written([token for token, seen in zip(row, mask) if seen])
@@ -710,6 +715,20 @@ class AutoModelForMultimodalLM(Model):
         ended[:, 1, first] = says.get("certainty", 0.0)
 
         return Named(ended, Cache(written, samples, len(input_ids[0]), ahead=True))
+
+    def going_on(self, input_ids, attention_mask, samples):
+        '''The chances of each row's whole text, all of it at the token its end is guessed from: "goes_on" by the
+        words written after the turn.'''
+        written = [bytes(token for token, seen in zip(row, mask) if seen and token < 256).decode()
+                   for row, mask in zip(input_ids.tolist(), attention_mask.tolist())]
+        after = [one.split("<asr_text>")[-1] for one in written]
+        said(going_on=after, after=samples)
+        logits = np.zeros((len(written), len(input_ids[0]), END + 1)).view(Scores)
+
+        for row, one in enumerate(after):
+            logits[row, -2, END] = told().get("goes_on", {}).get(one, -100.0)
+
+        return Named(logits, None)
 
     def generate(self, input_ids, attention_mask, max_new_tokens, output_logits, return_dict_in_generate, prompt=None,
                  prompts=None, samples=None, past_key_values=None, logits_processor=()):
@@ -3016,6 +3035,91 @@ class HearingTest(ServerCase):
                 self.assertEqual(self.hear(self.spoken(), query)[0], 400, query)
         finally:
             says.unlink(missing_ok=True)
+
+    def test_a_short_sound_surely_in_another_language_than_spoken_says_whether_clearly(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+
+        def clear(gap: float, query: str = "?spoken=ko", seconds: float = 1.5, after: str = "English",
+                  lines: list[str] = ["Bring the lantern."], plain: float = 8.0) -> bool | None:
+            says.write_text(json.dumps({"plain": "Yes.", "named": "Yes.", "named_language": after,
+                                        "naming": {"plain": {"English": 0.0, "Korean": -plain},
+                                                   "named": {"English": 0.0 if after == "English" else -gap,
+                                                             "Korean": -gap if after == "English" else 0.0}}}))
+            sound = self.spoken(seconds=seconds)
+            answer = self.hear_after(lines, sound, query) if lines else self.hear(sound, query)
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1].get("languageClear")
+
+        try:
+            self.assertEqual((clear(2.1), clear(1.9)), (True, False))
+            # One over 1.6 s named surely by its sound alone, though what was said before leans to the one spoken.
+            self.assertEqual(clear(1.0, seconds=2.9, after="Korean"), False)
+            # Nothing is said of the language spoken, of one not spoken of, or with nothing said before.
+            self.assertEqual((clear(1.9, "?spoken=en"), clear(1.9, ""), clear(1.9, lines=[])), (None, None, None))
+        finally:
+            says.unlink(missing_ok=True)
+
+    def before(self, seconds: float = 2.0, text: str = "Light the stove.") -> dict:
+        return {"audio": base64.b64encode(self.spoken(seconds=seconds)).decode(), "text": text}
+
+    def test_a_short_sound_not_clearly_in_another_language_may_go_on_from_what_was_said_before(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+        spaced, joined = "Light the stove. Ne.", "Light the stove.Ne."
+
+        def heard(gap: float = 1.9, odds: tuple[float, float] = (0.3, 0.3), before: bool = True, **told) -> tuple:
+            says.write_text(json.dumps({
+                "plain": {"Korean": "Ne.", "English": "Yeah."}, "named": {"English": "Yeah."},
+                "named_language": "English",
+                "naming": {"plain": {"English": 0.0, "Korean": -8.0}, "named": {"English": 0.0, "Korean": -gap}},
+                "goes_on": {spaced: math.log(odds[0]), joined: math.log(odds[1])}} | told))
+            body = {"audio": base64.b64encode(self.spoken()).decode(), "lines": ["Light the stove."]}
+            body |= {"before": self.before()} if before else {}
+            answer = self.hear(json.dumps(body).encode(), "?spoken=ko", kind="application/json")
+            self.assertEqual(answer[0], 200, answer)
+
+            return tuple(answer[1].get(key) for key in ("text", "language", "languageSure", "languageClear"))
+
+        other = ("Yeah.", "English", True)
+
+        try:
+            # Written with a space or without, the two add up to half or more, or do not.
+            self.assertEqual(heard(), ("Ne.", "Korean", True, None))
+            # Both sounds, 2 s and 1.5 s, are heard as one.
+            self.assertEqual([one["after"] for one in self.asked() if "going_on" in one][-1], 56_000)
+            self.assertEqual(heard(odds=(0.2, 0.2)), (*other, False))
+            # One clearly in another language, and one with nothing said before, are not asked about.
+            asked = len([one for one in self.asked() if "going_on" in one])
+            self.assertEqual(heard(gap=2.1), (*other, True))
+            self.assertEqual(heard(before=False), (*other, False))
+            # Nor is one with no words in it, which stays empty, or one written the same in both languages.
+            self.assertEqual(heard(ending={"English": -5.0})[0], "")
+            self.assertEqual(heard(plain={"Korean": "yeah", "English": "Yeah."}), (*other, False))
+            self.assertEqual(len([one for one in self.asked() if "going_on" in one]), asked)
+        finally:
+            says.unlink(missing_ok=True)
+
+    def test_what_was_said_before_is_refused_past_its_bounds(self) -> None:
+        self.start()
+        self.wait_hearer()
+        audio = base64.b64encode(self.spoken()).decode()
+
+        def answered(before, query: str = "?spoken=ko") -> int:
+            body = {"audio": audio, "lines": [], "before": before}
+
+            return self.hear(json.dumps(body).encode(), query, kind="application/json")[0]
+
+        self.assertEqual(answered(self.before(5.0, "a" * 200)), 200)
+
+        for before in (self.before(5.1), self.before(text="a" * 201), self.before(text=" "), None,
+                       {"audio": audio}, {"audio": "not base64!", "text": "a"}, {"audio": audio, "text": 1}):
+            self.assertEqual(answered(before), 400, str(before)[:80])
+
+        self.assertEqual(answered(self.before(), ""), 400)
 
     def test_the_likely_words_of_an_unsure_short_sound_are_those_made_without_the_lines(self) -> None:
         self.start()
