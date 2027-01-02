@@ -434,8 +434,9 @@ words the voice is handed, a caller's own `spoken` among them, do not.
   heard in, is given, it is written in before theirs, and in theirs' place where they name none. `spoken` beside a
   `language` is refused.
 - **`wordsLikely` is told of a sound of up to 3 s heard after lines or names whose language is unsure:** whether the
-  answer made without them is likely token for token, its end included, by the threshold of `synth/speech.toml`. A
-  likely one is the text.
+  answer made without them is likely token for token, its end included, by the threshold of `synth/speech.toml`, and
+  the answer made after them holds the same words, letter case, punctuation and spacing aside. A likely one is the
+  text.
 - **`languageSure` is true** where the query named the language, where the sound alone and after the context name the
   same one, and otherwise only where the sound's own naming is strong, its seconds counted as 4 at most. A sound over
   3 s is sure as well where the naming is fair and the answered words are likely.

@@ -22,7 +22,7 @@ Every request carries the server's bearer token:
   base64 and up to 3 lines of up to 200 characters said just before, which a sound of up to 3 s is heard after and
   nothing keeps; `spoken`, taken without a `language`, is the language the speaker was last surely heard in, which such
   a sound may be written in; where its language stays unsure, `wordsLikely` says whether the words written without
-  what was said before are likely;
+  what was said before are likely and those written after it are the same, letter case, punctuation and spacing aside;
 - `POST /v1/audio/alignments` `{audio, units}`: a WAV or OGG/Opus in base64 and the words said in it, in order, answered
   as `{marks: [{text, start_ms, end_ms}]}`, the aligner's (`voice-aligner.py`) on the processor; a sound that cannot be
   read is a 422 `unreadable-sound` and an aligner that cannot be asked a 503 `aligner-away`;
@@ -69,7 +69,8 @@ usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> -
 
 The aligner is told by `ALIGNER_WORD_CONFIDENCE` and `ALIGNER_LINE_CONFIDENCE`, the least the model's score of a word's
 time and of a whole line may be for it to be taken. `HEARING_WORDS_LIKELY_AT_LEAST` is the least the mean log
-probability of an answer's tokens may be for the words of a sound of an unsure language to be likely.
+probability of an answer's tokens may be for the words of a sound of an unsure language to be likely, which also
+takes the same words from the answer made after what was said before.
 """
 
 import argparse
@@ -91,6 +92,7 @@ import textwrap
 import threading
 import time
 import tomllib
+import unicodedata
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -706,7 +708,9 @@ class Hearer:
         the words are likely, told of a short sound heard after lines or names whose language is unsure, and the device
         they were heard on. A held card is asked to carry on first, as before a piece, so a resting turn is not
         taken for an idle one. A language given starts the answer in it; otherwise the model names one, which for a
-        short sound is weighed against the one it names after the lines and names. A prefix is what was heard of a long
+        short sound is weighed against the one it names after the lines and names. The words of a short sound of an unsure
+        language are likely where the answer made without them is, token for token, and the one made after them holds the
+        same words. A prefix is what was heard of a long
         sound's start, in the given language or in `heard_in`: the answer goes on from it unless the sound is clearly
         named another, and the words handed back are both. A short sound is answered empty where no words are heard in it, and where
         lines said before or names to listen for are given, a second answer is made after them beside the first; where
@@ -741,7 +745,7 @@ class Hearer:
                 return self._words([start + answers[0]])[0], name, sure, None
 
             plain, followed = self._words(answers[:2])
-            likely = None if sure else self._words_likely(logits, answers[0])
+            likely = None if sure else same_words(plain, followed) and self._words_likely(logits, answers[0])
 
             if likely:
                 return plain, name, sure, likely
@@ -1014,6 +1018,14 @@ class Following:
         rows[self.first:self.first + 3] = plain, after, after
 
         return torch.stack(rows)
+
+
+def same_words(first: str, second: str) -> bool:
+    """Whether two answers differ at most in letter case, punctuation and spacing."""
+    def bare(text: str) -> str:
+        return "".join(mark for mark in text.casefold() if unicodedata.category(mark)[0] not in "PZ")
+
+    return bare(first) == bare(second)
 
 
 def most_short(plain: str, followed: str, names: list[str], after_lines: bool) -> float:

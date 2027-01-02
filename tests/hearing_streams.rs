@@ -1174,6 +1174,42 @@ async fn an_unsure_short_part_is_passed_on_where_its_words_are_likely_and_it_sou
   }
 }
 
+/// Gives a sound under 3 s too low a score for speech, whoever speaks in it.
+#[derive(Debug)]
+struct Unsteady;
+
+impl Ears for Unsteady {
+  fn voices(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<[bool; VOICES]>, String>> {
+    Amplitudes.voices(file, samples)
+  }
+
+  fn sounds(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
+    if samples.len() < 3 * 16_000 {
+      Box::pin(async { Ok(vec![0.0; CLASSES]) })
+    } else {
+      Amplitudes.sounds(file, samples)
+    }
+  }
+}
+
+#[tokio::test]
+async fn a_short_sound_is_asked_for_speech_with_silence_after_it() {
+  let scratch = Scratch::new().await;
+  let stand = stand_hearing(&scratch, stub(0.95, true), Arc::new(Unsteady)).await;
+  let mut socket = open(stand.engine, UNNAMED, TOKEN, None).await.expect("the socket opens");
+
+  *stand.server.says.lock().unwrap() = vec![(0, "Maybe later.")];
+  *stand.server.language_sure.lock().unwrap() = Some(false);
+  *stand.server.words_likely.lock().unwrap() = Some(true);
+
+  // The silence adds no speech: the second speaker's sound stays short of it.
+  for (who, text) in [(FIRST, "Maybe later."), (SECOND, "")] {
+    let (part, _) = said_part(&stand, &mut socket, 400, who).await;
+
+    assert_eq!((&part["text"], &part["languageSure"]), (&json!(text), &json!(false)), "{part}");
+  }
+}
+
 #[tokio::test]
 async fn a_short_part_heard_after_nothing_keeps_its_words_however_unsure() {
   let scratch = Scratch::new().await;

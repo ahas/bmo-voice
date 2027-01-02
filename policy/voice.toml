@@ -129,7 +129,7 @@ sound_told_after_ms = 3000
 sound_again_after_seconds = 30
 sounds_most = 3
 # The words of a short sound heard in an unsure language are passed on where the speech server holds them likely and the
-# tagger gives a class of speech at least this.
+# tagger, asked of the sound with silence after it up to `sound_window_ms`, gives a class of speech at least this.
 words_speech_at_least = 0.8
 
 # How a voice from a game's or a video's loudspeaker is told from a person's (docs/boundary-api.md, 「The policy」):

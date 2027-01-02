@@ -29,7 +29,7 @@ version = "0.2.0"
 
 # Qwen3-ASR (Apache-2.0), what the server hears an utterance with, run by the transformers Applio's requirements pin. The
 # words of a short sound whose language is unsure are likely where the mean log probability of their tokens reaches
-# `words_likely_at_least`.
+# `words_likely_at_least` and the answer heard after what was said before holds the same words.
 [hearing]
 model = "Qwen/Qwen3-ASR-1.7B-hf"
 revision = "bcd2b5b7f32b480ab5790554cfa8347f246a14f3"

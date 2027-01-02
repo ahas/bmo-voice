@@ -833,9 +833,9 @@ a written line as it is made. A fourth times the words of a kept sound.
   to 3 s heard by the speech server after lines or names, or for a longer sound in a language other than the one its
   voice was last surely heard in, or, for a voice not yet surely heard, the one last surely heard in the talk: the
   part is told with an empty `text` and no `pauses`. Absent counts as true. A short sound's words are passed on all
-  the same where the speech server holds them likely and the sound tagger gives a class of speech in
-  `policy/sounds.toml` at least `words_speech_at_least` (「The policy」); `languageSure` stays false, so they lead no
-  later hearing.
+  the same where the speech server holds them likely and the sound tagger, asked of the sound with silence after it up
+  to `sound_window_ms`, gives a class of speech in `policy/sounds.toml` at least `words_speech_at_least`
+  (「The policy」); `languageSure` stays false, so they lead no later hearing.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed`, `settledMs`, from the cut to the telling, and
   `behindMs`, the sound received that the talk had not yet taken in at the cut.
 - **A part's `pauses`** are `[{"from","at"}]`, the lulls its speaker went on after, absent where none is told: `from`
@@ -1510,7 +1510,7 @@ The same table holds how a talk's other sounds are told (「Spoken talk」): `so
 `sound_least_ms`, `sound_starts`, `sound_ends`, `sound_ends_after_ms`, `sound_told_after_ms`,
 `sound_again_after_seconds` and `sounds_most`.
 It also holds `words_speech_at_least`, the probability of speech from which the likely words of a short sound of an
-unsure language are passed on.
+unsure language are passed on, a sound shorter than `sound_window_ms` judged with silence after it up to that length.
 And `words`, how the model that tells the words so far is run: `workers`, the threads that run it, `threads`, the
 threads each of its hearings takes, and `niceness`, the priority they stand at, below the rest of the service's.
 A voice of a live talk is a device's where it goes on speaking while a known person does: every voice's utterances

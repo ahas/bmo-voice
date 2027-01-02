@@ -3024,18 +3024,21 @@ class HearingTest(ServerCase):
 
         def heard(end: float, gap: float = 1.0, seconds: float = 1.5, **told) -> tuple:
             # Every token is certain but the end, so the mean over "Yes." and it is a fifth of the end's.
+            named = told.pop("named", "yes!")
             says.write_text(json.dumps({
-                "plain": "Yes.", "named": "Bring.", "named_language": "English",
+                "plain": "Yes.", "named": named, "named_language": "English",
                 "naming": {"plain": {"Korean": 0.0, "English": -gap}, "named": {"English": 0.0}},
-                "likelihood": {"Yes.": end, "Bring.": 0.0}} | told))
+                "likelihood": {named: 0.0, "Yes.": end}} | told))
             answer = self.hear_after(["Bring the lantern."], self.spoken(seconds=seconds), "")
             self.assertEqual(answer[0], 200, answer)
 
             return answer[1]["text"], answer[1].get("wordsLikely")
 
         try:
+            # The answer after the lines differs in letter case and punctuation alone.
             self.assertEqual(heard(-0.7), ("Yes.", True))
-            self.assertEqual(heard(-0.8), ("Bring.", False))
+            self.assertEqual(heard(-0.8), ("yes!", False))
+            self.assertEqual(heard(-0.7, named="Bring."), ("Bring.", False))
             # A sound with no words in it is empty however likely its answer.
             self.assertEqual(heard(-0.7, ending={"English": -5.0}), ("", None))
             # A sure or a long sound is told nothing of its words.

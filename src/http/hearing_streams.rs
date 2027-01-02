@@ -256,10 +256,13 @@ impl From<Refused> for Unheard {
 }
 
 // Whether the sound model hears speech in a WAV, asked of a short sound of an unsure language before its likely words
-// are passed on.
+// are passed on. A sound shorter than its window is judged with silence after it.
 async fn speech_heard(context: &Context, wav: &[u8]) -> bool {
   let tagged = async {
-    let samples = turn::samples(wav)?;
+    let mut samples = turn::samples(wav)?;
+    let window = (POLICY.live.sound_window_ms * PER_MS) as usize;
+
+    samples.resize(samples.len().max(window), 0.0);
 
     context.ears.0.sounds(context.settings.sounds_file(), samples).await
   };
